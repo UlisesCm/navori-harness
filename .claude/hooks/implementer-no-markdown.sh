@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:0695dd1a83d86d15bd06fac8126625bd6fb76e3a00837fa8f3182c5d88513ff3 impl=sha256:fb60a2548b0bb538456e800d1919e037cffe04cd37d8f67b88ceda14beec6648
-# navori:managed start id="implementer-no-markdown-base" hash="f35c891d" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:1ae32568b64bffed74a5f3929d5da23c8b0f304309ab4db8a6f2a92435ccdf7a impl=sha256:b8e41da0758a0bb3a978e1e3f01f29277e1fc42c7acf55827a362f9f3a30a195
+# navori:managed start id="implementer-no-markdown-base" hash="573092b2" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -41,6 +41,11 @@ fi
 # header). The Bash write-verb rules (redirect, tee, sed -i, cp/mv) read the
 # command as TEXT, per inert segment (#2087): heredoc bodies and `-m`/`--body`
 # values are data, but a command that also runs an interpreter is read whole.
+# A target in balanced quotes (`> 'a.md'`) counts as the path. The payload of `sh -c`,
+# `eval`, `$(...)` or backticks is opaque text: one that holds a write verb onto a Markdown
+# path blocks (#2100), a read of it does not. A Python `os.system`/`os.popen` beside a
+# Markdown literal is a write API for the interpreter rule, so it blocks even when it only
+# reads. Still best-effort: a path built at runtime (`> "$f"`) and a script file stay out.
 # Interpreter checks require a Markdown literal and a recognizable write API;
 # unrelated reads/writes in the same command can still false-positive. Dynamic
 # paths, external scripts, and unenumerated runners (`dd`, `rsync`, `git apply`)
@@ -1272,23 +1277,26 @@ navori_inert_skeleton
 navori_inert_live
 navori_inert_segments
 MD_EXT='\.(md|mdx)'
+# The target of a write verb: a bare word, or one in BALANCED quotes (`> 'a.md'`, #2100). An
+# unbalanced quote never matches, so `grep -n "> a.md" docs` and `echo '>a.md'` stay permitted.
+MD_TARGET="([^[:space:];&|]*${MD_EXT}|\"[^\"[:space:];&|]*${MD_EXT}\"|'[^'[:space:];&|]*${MD_EXT}')"
 
 # 1. Output redirection: `>`, `>>`, `>|` onto a `.md`/`.mdx` target. Reads `scan`,
 # not `segments`: the split rewrites `|`, which `>|` needs.
-if printf '%s' "$scan" | grep -qiE ">>?\\|?[[:space:]]*[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$scan" | grep -qiE ">>?\\|?[[:space:]]*${MD_TARGET}([[:space:]]|;|&|\\||\$)"; then
   block "redirección hacia un archivo .md/.mdx"
 fi
 
 # 2. `tee` (append or overwrite) onto a `.md`/`.mdx` target.
-if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+${MD_TARGET}([[:space:]]|;|&|\\||\$)"; then
   block "'tee' hacia un archivo .md/.mdx"
 fi
 
 # 3. In-place rewrite: `sed -i`/`sed --in-place`, `perl -i`.
-if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${MD_TARGET}([[:space:]]|;|&|\\||\$)"; then
   block "'sed -i' sobre un archivo .md/.mdx"
 fi
-if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*${MD_TARGET}([[:space:]]|;|&|\\||\$)"; then
   block "'perl -i' sobre un archivo .md/.mdx"
 fi
 
@@ -1296,8 +1304,30 @@ fi
 # temp file, then move it onto the managed path). Anchored on the LAST operand
 # of the invocation (greedy `.*` before the final `[[:space:]]`), since that is
 # where `cp`/`mv` read their destination. Per segment, so it cannot reach across `&&`.
-if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])(cp|mv)[[:space:]]+.*[[:space:]][^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])(cp|mv)[[:space:]]+.*[[:space:]]${MD_TARGET}([[:space:]]|;|&|\\||\$)"; then
   block "'cp'/'mv' hacia un archivo .md/.mdx"
+fi
+
+# 4b. Indirect execution (#2100): the payload of `sh -c '…'`, `eval '…'`, `$(…)` or backticks is
+# opaque text the rules above cannot split, so its Markdown target is followed by a quote, `)` or a
+# backtick instead of a blank. When such a form is present, a write verb whose target is a Markdown
+# path with ANY of those closers blocks — the rule errs toward blocking, as the interpreter rule
+# does. Reads (`bash -c 'cat a.md'`, `$(cat a.md)`) carry no write verb and stay permitted. It
+# reads `live`: `scan` turns `(` into a blank, which hides `$(`. A form inside single quotes
+# (`grep '$(x > a.md)' f`) is over-read, the accepted side.
+_q="'"
+_dq='"'
+_bt='`'
+INDIRECT='(^|[;&|[:space:](])([^[:space:];&|]*/)?(bash|sh|zsh|dash|ksh|ash)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[a-zA-Z]*c([[:space:]]|$)|(^|[;&|[:space:](])eval[[:space:]]|\$\(|`'
+LOOSE_TARGET="[^[:space:];&|]*${MD_EXT}([[:space:];&|)${_q}${_dq}${_bt}]|\$)"
+if printf '%s' "$live" | grep -qiE "$INDIRECT"; then
+  if printf '%s' "$live" | grep -qiE ">>?\\|?[[:space:]]*${LOOSE_TARGET}" ||
+    printf '%s' "$live" | grep -qiE "(^|[^[:alnum:]_])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+${LOOSE_TARGET}" ||
+    printf '%s' "$live" | grep -qiE "(^|[^[:alnum:]_])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${LOOSE_TARGET}" ||
+    printf '%s' "$live" | grep -qiE "(^|[^[:alnum:]_])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*${LOOSE_TARGET}" ||
+    printf '%s' "$live" | grep -qiE "(^|[^[:alnum:]_])(cp|mv)[[:space:]]+.*[[:space:]]${LOOSE_TARGET}"; then
+    block "ejecución indirecta con escritura hacia un archivo .md/.mdx"
+  fi
 fi
 
 # 5. Interpreter writes (#1129). Inspect text only: never execute supplied
@@ -1307,7 +1337,7 @@ fi
 interpreter_cmd=$(printf '%s' "$cmd" | tr '\n' ' ')
 INTERPRETER='(^|[;&|[:space:]])([^[:space:];&|]*/)?(python([0-9]+(\.[0-9]+)*)?|node|ruby|perl|deno|bun)([[:space:]]|$)'
 MD_LITERAL="${MD_EXT}(['\"]|[[:space:]]|$)"
-WRITE_API='(^|[^[:alnum:]_])(writeFile(Sync)?|appendFile(Sync)?|writeTextFile(Sync)?|write_text|write_bytes|copyFile(Sync)?|cpSync|renameSync)[[:space:]]*\(|shutil[[:space:]]*\.[[:space:]]*(copy|copy2|copyfile|copyfileobj|copytree|move)[[:space:]]*\(|os[[:space:]]*\.[[:space:]]*(rename|renames|replace)[[:space:]]*\(|\.[[:space:]]*(rename|replace)[[:space:]]*\([^,()]*\)'
+WRITE_API='(^|[^[:alnum:]_])(writeFile(Sync)?|appendFile(Sync)?|writeTextFile(Sync)?|write_text|write_bytes|copyFile(Sync)?|cpSync|renameSync)[[:space:]]*\(|shutil[[:space:]]*\.[[:space:]]*(copy|copy2|copyfile|copyfileobj|copytree|move)[[:space:]]*\(|os[[:space:]]*\.[[:space:]]*(rename|renames|replace|system|popen)[[:space:]]*\(|\.[[:space:]]*(rename|replace)[[:space:]]*\([^,()]*\)'
 FILE_WRITE='(File|Bun)[[:space:]]*\.[[:space:]]*(write|binwrite)[[:space:]]*\('
 OPEN_WRITE="(^|[^[:alnum:]_])open[[:space:]]*\\([^)]*,[[:space:]]*(mode[[:space:]]*=[[:space:]]*)?['\"]([wax][bt+]*|r[bt]*\\+|[+]?>>?)['\"]"
 if printf '%s' "$interpreter_cmd" | grep -qE "$INTERPRETER" &&

@@ -292,6 +292,10 @@ fn edited_paths(engine: Engine, values: &[String]) -> Vec<String> {
 struct Rules {
     /// `grep -qiE` rules 1–4, in order, with the reason each blocks with.
     write: Vec<(Regex, &'static str)>,
+    /// `INDIRECT`: the live command holds `sh -c`, `eval`, `$(` or a backtick.
+    indirect: Regex,
+    /// Rule 4b: a write verb onto a Markdown path closed the way an opaque payload closes it.
+    loose: Vec<Regex>,
     interpreter: Regex,
     md_literal: Regex,
     /// `WRITE_API|FILE_WRITE|OPEN_WRITE` with `[[:alnum:]]` as ASCII, and as Unicode.
@@ -300,44 +304,64 @@ struct Rules {
 }
 
 const MD_EXT: &str = r"\.(md|mdx)";
+/// A write target: a bare word, or one in BALANCED quotes (`> 'a.md'`, #2100).
+const MD_TARGET: &str =
+    r#"([^[:space:];&|]*\.(md|mdx)|"[^"[:space:];&|]*\.(md|mdx)"|'[^'[:space:];&|]*\.(md|mdx)')"#;
+/// A Markdown path inside an opaque payload: closed by a blank, an operator, a quote, `)` or a
+/// backtick.
+const LOOSE_TARGET: &str = r#"[^[:space:];&|]*\.(md|mdx)([[:space:];&|)'"`]|$)"#;
+/// `sh -c`, `eval`, `$(`, a backtick: text the shell runs but the segment rules cannot split.
+const INDIRECT: &str = r"(^|[;&|[:space:](])([^[:space:];&|]*/)?(bash|sh|zsh|dash|ksh|ash)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[a-zA-Z]*c([[:space:]]|$)|(^|[;&|[:space:](])eval[[:space:]]|\$\(|`";
 const TAIL: &str = r"([[:space:]]|;|&|\||$)";
 
 fn rules(locale: Locale) -> Result<Rules, regex::Error> {
     let write = [
         (
-            format!(r">>?\|?[[:space:]]*[^[:space:];&|]*{MD_EXT}{TAIL}"),
+            format!(r">>?\|?[[:space:]]*{MD_TARGET}{TAIL}"),
             "redirección hacia un archivo .md/.mdx",
         ),
         (
-            format!(
-                r"(^|[;&|[:space:]])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+[^[:space:];&|]*{MD_EXT}{TAIL}"
-            ),
+            format!(r"(^|[;&|[:space:]])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+{MD_TARGET}{TAIL}"),
             "'tee' hacia un archivo .md/.mdx",
         ),
         (
             format!(
-                r"(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*{MD_EXT}{TAIL}"
+                r"(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*{MD_TARGET}{TAIL}"
             ),
             "'sed -i' sobre un archivo .md/.mdx",
         ),
         (
             format!(
-                r"(^|[;&|[:space:]])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*{MD_EXT}{TAIL}"
+                r"(^|[;&|[:space:]])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*{MD_TARGET}{TAIL}"
             ),
             "'perl -i' sobre un archivo .md/.mdx",
         ),
         (
-            format!(
-                r"(^|[;&|[:space:]])(cp|mv)[[:space:]]+.*[[:space:]][^[:space:];&|]*{MD_EXT}{TAIL}"
-            ),
+            format!(r"(^|[;&|[:space:]])(cp|mv)[[:space:]]+.*[[:space:]]{MD_TARGET}{TAIL}"),
             "'cp'/'mv' hacia un archivo .md/.mdx",
         ),
     ];
-    let write_api = r#"(^|[^[:alnum:]_])(writeFile(Sync)?|appendFile(Sync)?|writeTextFile(Sync)?|write_text|write_bytes|copyFile(Sync)?|cpSync|renameSync)[[:space:]]*\(|shutil[[:space:]]*\.[[:space:]]*(copy|copy2|copyfile|copyfileobj|copytree|move)[[:space:]]*\(|os[[:space:]]*\.[[:space:]]*(rename|renames|replace)[[:space:]]*\(|\.[[:space:]]*(rename|replace)[[:space:]]*\([^,()]*\)|(File|Bun)[[:space:]]*\.[[:space:]]*(write|binwrite)[[:space:]]*\(|(^|[^[:alnum:]_])open[[:space:]]*\([^)]*,[[:space:]]*(mode[[:space:]]*=[[:space:]]*)?['"]([wax][bt+]*|r[bt]*\+|[+]?>>?)['"]"#;
+    let loose = [
+        format!(r">>?\|?[[:space:]]*{LOOSE_TARGET}"),
+        format!(r"(^|[^[:alnum:]_])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+{LOOSE_TARGET}"),
+        format!(
+            r"(^|[^[:alnum:]_])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*{LOOSE_TARGET}"
+        ),
+        format!(
+            r"(^|[^[:alnum:]_])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*{LOOSE_TARGET}"
+        ),
+        format!(r"(^|[^[:alnum:]_])(cp|mv)[[:space:]]+.*[[:space:]]{LOOSE_TARGET}"),
+    ];
+    let write_api = r#"(^|[^[:alnum:]_])(writeFile(Sync)?|appendFile(Sync)?|writeTextFile(Sync)?|write_text|write_bytes|copyFile(Sync)?|cpSync|renameSync)[[:space:]]*\(|shutil[[:space:]]*\.[[:space:]]*(copy|copy2|copyfile|copyfileobj|copytree|move)[[:space:]]*\(|os[[:space:]]*\.[[:space:]]*(rename|renames|replace|system|popen)[[:space:]]*\(|\.[[:space:]]*(rename|replace)[[:space:]]*\([^,()]*\)|(File|Bun)[[:space:]]*\.[[:space:]]*(write|binwrite)[[:space:]]*\(|(^|[^[:alnum:]_])open[[:space:]]*\([^)]*,[[:space:]]*(mode[[:space:]]*=[[:space:]]*)?['"]([wax][bt+]*|r[bt]*\+|[+]?>>?)['"]"#;
     Ok(Rules {
         write: write
             .into_iter()
             .map(|(pattern, reason)| Ok((locale.ere(&pattern)?, reason)))
+            .collect::<Result<_, regex::Error>>()?,
+        indirect: locale.ere(INDIRECT)?,
+        loose: loose
+            .into_iter()
+            .map(|pattern| locale.ere(&pattern))
             .collect::<Result<_, regex::Error>>()?,
         interpreter: locale.ere(
             r"(^|[;&|[:space:]])([^[:space:];&|]*/)?(python([0-9]+(\.[0-9]+)*)?|node|ruby|perl|deno|bun)([[:space:]]|$)",
@@ -508,6 +532,14 @@ pub fn evaluate(
             return Ok(block((*reason).to_owned()));
         }
     }
+    // Rule 4b (#2100): an opaque payload (`sh -c`, `eval`, `$(`, backticks) with a write verb onto
+    // a Markdown path. Reads `live`, not `scan`: the scan turns `(` into a blank.
+    let live = live.to_ascii_lowercase();
+    if any_line(&rules.indirect, &live) && rules.loose.iter().any(|regex| any_line(regex, &live)) {
+        return Ok(block(
+            "ejecución indirecta con escritura hacia un archivo .md/.mdx".to_owned(),
+        ));
+    }
     let flat = cmd.replace('\n', " ");
     let clues = any_line(&rules.interpreter, &flat)
         && any_line(&rules.md_literal, &flat.to_ascii_lowercase());
@@ -583,7 +615,17 @@ mod tests {
         assert!(blocks("cat a | tee -a notes.mdx"));
         assert!(blocks("sed -i '' s/a/b/ readme.md"));
         assert!(blocks("cp a.txt b.md"));
+        assert!(blocks("echo x > 'a.md'") && blocks("echo x | tee \"a.md\""));
+        assert!(blocks("cp a.txt 'b.md'") && blocks("sed -i s/a/b/ \"a.md\""));
         assert!(!blocks("cat notes.md"));
+        assert!(
+            !blocks("echo x > 'a.txt'") && !blocks("echo '>a.md'") && !blocks("grep \"> a.md\" d")
+        );
+        assert!(rules.indirect.is_match("bash -c 'x'") && rules.indirect.is_match("echo $(x)"));
+        assert!(!rules.indirect.is_match("echo x"));
+        let loose = |cmd: &str| rules.loose.iter().any(|r| r.is_match(cmd));
+        assert!(loose("bash -c 'echo x > a.md'") && loose("$(cp a b.md)"));
+        assert!(!loose("bash -c 'cat a.md'") && !loose("$(cat a.md)"));
         Ok(())
     }
 }
