@@ -148,6 +148,27 @@ describe("validate", () => {
     );
   });
 
+  it("accepts an introducedBy reached through MERGE_HEAD while a merge is being concluded", () => {
+    const f = fixture();
+    const merge = spawnSync(
+      "git",
+      [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "merge",
+        "-q",
+        "--no-commit",
+        "--no-ff",
+        "side",
+      ],
+      { cwd: f.repo, encoding: "utf8" },
+    );
+    expect(merge.status, merge.stderr).toBe(0);
+    expect(check(f, valid(f, { introducedBy: f.sideBranch }))).toEqual([]);
+  });
+
   it("rejects a non-sha introducedBy", () => {
     const f = fixture();
     expect(check(f, valid(f, { introducedBy: "main" })).join("\n")).toMatch(/40-hex/);
