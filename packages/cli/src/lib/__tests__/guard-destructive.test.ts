@@ -415,10 +415,14 @@ echo exit=$?; git status --porcelain; git log -1 --stat --format='%H%n%s'`;
     });
 
     // #1557: rule 6d reads an interpreter heredoc body as shell, so a lone apostrophe
-    // in python prose leaves a quote open and the command is blocked. That false
-    // positive is known and kept (any "this is interpreter body" model diverges from
-    // bash and opens a bypass); what changed is the reason: unparseable quoting is
-    // reported as such, not as a confirmed "shell rewrite of a managed file".
+    // in python prose leaves a quote open and the command is blocked. 0081 narrows that
+    // false positive without adopting a "this is interpreter body" model: the body is
+    // skipped only when an independent read of the command confirms where every quoted
+    // heredoc starts and ends, nothing in the command names a shell (`sh`, `bash`, `eval`,
+    // `source`, `exec`, `xargs`, quotes dropped), and the body holds no copy verb, wrapper
+    // or `$` indirection. Everything else (P1-P15, a body with a `cp`, a shell anywhere)
+    // still reads the body as shell. Either way the reason is reported as unparseable
+    // quoting, not as a confirmed "shell rewrite of a managed file".
     describe("unparseable quoting is blocked with its own message (#1557)", () => {
       const parseMsg = "could not parse the quoting of this command";
       const parseRoute =
@@ -499,6 +503,47 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
         ["P13", String.raw`echo \$'\'; cp x CLAUDE.md; echo '\'`, 2],
         ["P14", String.raw`echo $$$'\'; cp x CLAUDE.md; echo '\'`, 2],
         ["P15", `echo "\`printf "\`\npython3 - <<B\n"; cp x CLAUDE.md\nB`, 2],
+        // 0081: the same shapes with a quoted delimiter, and a shell spawned by an interpreter
+        // on a file an inert body wrote: the body-free retry must not reach them.
+        ["P6 quoted", `echo "\`printf "\`; python3 - <<'B'\n"; cp x CLAUDE.md\nB`, 2],
+        ["P15 quoted", `echo "\`printf "\`\npython3 - <<'B'\n"; cp x CLAUDE.md\nB`, 2],
+        [
+          "perl spawns sh on a file the body wrote",
+          `cat > f <<'EOF'\necho it's\ncp x CLAUDE.md\nEOF\nperl -e "system(qq(sh f))"`,
+          2,
+        ],
+        [
+          "python spawns sh on a file the body wrote",
+          `cat > f <<'EOF'\necho it's\ncp x CLAUDE.md\nEOF\npython3 -c 'import os; os.system("sh f")'`,
+          2,
+        ],
+        [
+          "/bin/cp in a body run through os.system",
+          `cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/cp x CLAUDE.md\nE\npython3 -c 'import os; os.system(open("f").read())'`,
+          2,
+        ],
+        [
+          "/bin/mv in a body run through os.system",
+          `cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/mv x .claude/settings.json\nE\npython3 -c 'import os; os.system(open("f").read())'`,
+          2,
+        ],
+        ["python3 quoted heredoc, apostrophe and a cp", py("it's a cp of x"), 2],
+        [
+          "python3 body with a $ indirection",
+          `cat > f <<'EOF'\nit's\n$CP x CLAUDE.md\nEOF\npython3 f`,
+          2,
+        ],
+        // 0081 permits: an inert body with an apostrophe and no copy verb or shell.
+        [
+          "python3 heredoc, apostrophe and &str, no verb",
+          "python3 - <<'EOF'\nfn f(x: &str) -> &str { it's }\nEOF",
+          0,
+        ],
+        [
+          "cat heredoc with an apostrophe, then python3 -I",
+          "cat > f <<'EOF'\nit's a note\nEOF\npython3 -I - <<'EOF'\nprint(1)\nEOF",
+          0,
+        ],
       ];
       it.each(cases)("%s", (_name: string, command: string, expected: number) => {
         expect(runGuardScript(ownedGuard, command, env)).toBe(expected);
