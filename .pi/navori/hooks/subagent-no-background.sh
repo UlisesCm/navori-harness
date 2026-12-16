@@ -1,5 +1,19 @@
-# navori:managed start id="subagent-no-background-base" hash="b038c7ec" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:e7ed817657d43e414acc0cf9d18447773cf1edc8514b6e0a16034a7023ae8bb8 impl=sha256:33c169c157fab517cfe70fea2adfc5ec5241fc86598ed4189d886f2a0842a5df
+# navori:managed start id="subagent-no-background-base" hash="23529b99" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
+# navori:native-runtime start
+if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
+  if nv_native=$(command -v navori-rust 2>/dev/null); then
+    nv_out=$(if "$nv_native" hook --via-script "$0" "$@"; then nv_status=0; else nv_status=$?; fi; printf '.%s' "$nv_status")
+    nv_rc=${nv_out##*.}; nv_out=${nv_out%.*}
+    case "$nv_rc" in
+      0|1|2) printf '%s' "$nv_out" >&1 || exit 2; exit "$nv_rc" ;;
+      3|126|127) if [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: subagent-no-background native runtime unavailable or deferred' >&2; exit 1; fi ;;
+      *) printf '%s\n' 'navori: subagent-no-background could not evaluate this call (native runtime failed); confirm it manually' >&2 || :; exit 2 ;;
+    esac
+  elif [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: subagent-no-background native runtime unavailable or deferred' >&2; exit 1; fi
+fi
+# navori:native-runtime end
 #
 # PreToolUse(Bash|Monitor) guard — the mechanical half of the "no backgrounding
 # inside a subagent" rule (`implementer.md:43`, `reviewer.md:79`,
