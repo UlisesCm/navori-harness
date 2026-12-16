@@ -35,7 +35,7 @@
 #   - everything else asks (exit 0 with an `ask` answer): the call can still be confirmed.
 set -euo pipefail
 
-nv_payload_fields="tool_input.command"
+nv_payload_fields="permission_mode tool_input.command"
 payload_load() { :; }
 # navori:include extract-cmd
 

@@ -1,19 +1,5 @@
-# navori:native-hook v=1 file=sha256:97b9355de6ae5dd9712ed493086b6db6f3ee4b23119d0bf465858bb301b78746 impl=sha256:a655e3a9898a7a3dbad32a0d07d7e8d45aef94628cdcf5fc19ccc098a5623efb
-# navori:managed start id="autonomy-guard-base" hash="94e295a7" version="0.13.2" source="@navori/core"
+# navori:managed start id="autonomy-guard-base" hash="28662e37" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
-# navori:native-runtime start
-if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
-  if nv_native=$(command -v navori-rust 2>/dev/null); then
-    nv_out=$(if "$nv_native" hook --via-script "$0" --shadow "$@"; then nv_status=0; else nv_status=$?; fi; printf '.%s' "$nv_status")
-    nv_rc=${nv_out##*.}; nv_out=${nv_out%.*}
-    case "$nv_rc" in
-      0|1|2) printf '%s' "$nv_out" >&1 || exit 2; exit "$nv_rc" ;;
-      3|126|127) if [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: autonomy-guard native runtime unavailable or deferred' >&2; exit 1; fi ;;
-      *) printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"navori: autonomy-guard could not evaluate this call (native runtime failed); confirm it manually"}}' >&1 || exit 2; exit 0 ;;
-    esac
-  elif [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: autonomy-guard native runtime unavailable or deferred' >&2; exit 1; fi
-fi
-# navori:native-runtime end
 #
 # PreToolUse(Bash) guard of spec 0073 R5 and R6. It is rendered only into projects that declare
 # the `autonomy` key in `navori.config.json`, and only for Claude Code and Pi; Codex gets no hook
@@ -50,7 +36,7 @@ fi
 #   - everything else asks (exit 0 with an `ask` answer): the call can still be confirmed.
 set -euo pipefail
 
-nv_payload_fields="tool_input.command"
+nv_payload_fields="permission_mode tool_input.command"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
