@@ -272,7 +272,7 @@
       "mode": "shadow",
       "gating": true,
       "blocks": {
-        "autonomy-guard-base": "sha256:b4754451db6a62db404a460df69b75b352070e2d84edf6d40975a71d88771c65"
+        "autonomy-guard-base": "sha256:8e424d59c6d81a42d2bc4a8d4a0bae6285d1bdec1ef98933072e993705fe4ef4"
       },
       "impl": "sha256:a655e3a9898a7a3dbad32a0d07d7e8d45aef94628cdcf5fc19ccc098a5623efb"
     },
