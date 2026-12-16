@@ -15435,7 +15435,8 @@ requirements through `quality-attributes`. Neither replaces this verdict.
 `auditor` **challenges** in fresh context (or the orchestrator, with `auditor` off) — falsify, never
 propose or polish. The orchestrator **decides**: READY / CONCERNS / BLOCKED, always its call
 regardless of who proposed or challenged — synthesis is never delegated. With planning tiers on, at
-level 2 the user picks among the surviving options before that verdict.
+level 2 a chooser picks among the surviving options before that verdict, following `navori plan
+classify`'s `Approval:` line: the orchestrator for a score-only level 2, the user when a floor applies.
 
 ## The three failures this exists to prevent
 
