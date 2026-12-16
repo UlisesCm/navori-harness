@@ -20,12 +20,21 @@ about gaps in it (see "Merge and director log, E3").
   "mergeMethod": "merge",            // "merge" | "squash" | "rebase"; default "merge"
   "delivery": "pr",                  // "commit" | "pr" | "merge"; default "pr" (see "Delivery")
   "knownReds": [
-    { "workflow": "CI", "job": "e2e-macos", "issue": 1234, "expires": "2026-12-31" }
+    { "workflow": "CI", "job": "e2e-macos", "issue": 1234, "expires": "2026-12-31" },
+    { "job": "Workers Builds: my-app", "issue": 1240, "expires": "2026-12-31" }
   ]
 }
 ```
 
 - Any invalid value fails and names its key path, for example `autonomy.mode`.
+- `knownReds[].workflow` is optional (spec 0081). Leave it out for a check that has no workflow: a
+  check run posted by a GitHub app (for example Cloudflare's "Workers Builds") or a commit status.
+  Such an entry tolerates only a red check with no workflow and that exact name; an entry with
+  `workflow` never tolerates a check without one, and the other way round. When present, `workflow`
+  must be a non-empty string (`""` and `null` fail). The residual: any workflow-less check with that
+  exact name is tolerated, whichever app posts it; the open issue and the expiry still apply. Entries
+  with `workflow` keep their consent hash. A 0.13.1 binary requires `workflow`, so it reads such a
+  config as invalid and refuses the merge; it never misreads it.
 - `off`: nothing is granted. Without the key, render and behaviour are unchanged.
 - `routine`: accepted and validated, but in E1 it grants nothing beyond `off`. Its Pi extension
   behaviour belongs to Spec 0065 and is not shipped here.
@@ -300,7 +309,8 @@ The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merg
    --no-renames origin/<base>...<sha>`, so both sides of a rename count. A failed fetch, another
    commit or a failed diff refuses.
 9. Checks: every red is an exact, unexpired `knownReds` entry of the base whose issue is open
-   (`red-outside-known-reds`, `red-expired`, `red-issue-closed`). Pending checks (`pending-checks`)
+   (`red-outside-known-reds`, `red-expired`, `red-issue-closed`). A refusal names the check as
+   `workflow/job`, or by its job alone when it has no workflow. Pending checks (`pending-checks`)
    and a PR with no checks (`no-checks`) refuse. So does a list of 100 checks or more
    (`checks-unreadable`): `gh pr view` pages `statusCheckRollup`, and a red could be past the page.
 

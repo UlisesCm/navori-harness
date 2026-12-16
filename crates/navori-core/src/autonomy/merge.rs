@@ -603,11 +603,16 @@ fn check_checks(
     }
     let mut tolerated = Vec::new();
     for check in pr.checks.iter().filter(|c| c.state == CheckState::Failed) {
-        let name = format!("{}/{}", check.workflow, check.job);
-        let Some(red) = reds
-            .iter()
-            .find(|r| r.workflow == check.workflow && r.job == check.job)
-        else {
+        let name = if check.workflow.is_empty() {
+            check.job.clone()
+        } else {
+            format!("{}/{}", check.workflow, check.job)
+        };
+        // A check with no workflow (GitHub-app check, commit status) matches only an entry with
+        // no `workflow`, and the other way round.
+        let Some(red) = reds.iter().find(|r| {
+            r.workflow.as_deref().unwrap_or_default() == check.workflow && r.job == check.job
+        }) else {
             return Err(Refusal::new(
                 Condition::RedOutside,
                 format!("{name} is red and is not in the knownReds of the base"),
@@ -774,7 +779,7 @@ mod tests {
 
     fn red(workflow: &str, job: &str, issue: u64, expires: &str) -> KnownRed {
         KnownRed {
-            workflow: workflow.to_owned(),
+            workflow: (!workflow.is_empty()).then(|| workflow.to_owned()),
             job: job.to_owned(),
             issue,
             expires: expires.to_owned(),
@@ -1159,6 +1164,53 @@ mod tests {
             f.pr.checks.push(check("CI", "e2e", CheckState::Failed));
             f.issues.insert(3, false);
         });
+    }
+
+    #[test]
+    fn autonomy_merge_workflowless_reds_match_only_workflowless_checks() {
+        // App check run (empty workflowName) or StatusContext: both reach here with workflow "".
+        let mut fake = eligible();
+        fake.pr
+            .checks
+            .push(check("", "Workers Builds", CheckState::Failed));
+        fake.reds = vec![red("", "Workers Builds", 3, "2999-01-01")];
+        let done = run(
+            &fake,
+            &Request {
+                pr: 9,
+                feature: "x",
+            },
+        )
+        .expect("merges");
+        assert_eq!(done.tolerated, ["Workers Builds#3"]);
+        // The same job name under a real workflow is not tolerated.
+        let refusal = refuses(eligible(), Condition::RedOutside, |f| {
+            f.pr.checks
+                .push(check("CI", "Workers Builds", CheckState::Failed));
+            f.reds = vec![red("", "Workers Builds", 3, "2999-01-01")];
+        });
+        assert!(refusal.message.starts_with("CI/Workers Builds is red"));
+        // An entry with a workflow never tolerates a workflow-less check.
+        let refusal = refuses(eligible(), Condition::RedOutside, |f| {
+            f.pr.checks
+                .push(check("", "Workers Builds", CheckState::Failed));
+            f.reds = vec![red("CI", "Workers Builds", 3, "2999-01-01")];
+        });
+        assert!(refusal.message.starts_with("Workers Builds is red"));
+        // Expiry and issue still apply, and the name drops the empty workflow.
+        let refusal = refuses(eligible(), Condition::RedExpired, |f| {
+            f.pr.checks
+                .push(check("", "Workers Builds", CheckState::Failed));
+            f.reds = vec![red("", "Workers Builds", 3, "2026-12-04")];
+        });
+        assert!(refusal.message.starts_with("Workers Builds is red"));
+        let refusal = refuses(eligible(), Condition::RedClosed, |f| {
+            f.pr.checks
+                .push(check("", "Workers Builds", CheckState::Failed));
+            f.reds = vec![red("", "Workers Builds", 3, "2999-01-01")];
+            f.issues.insert(3, false);
+        });
+        assert!(refusal.message.starts_with("Workers Builds is red"));
     }
 
     #[test]
