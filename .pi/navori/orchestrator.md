@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="43238df712ad9b9ae55fa9431ae4e1eebb582bea33f609e5d2f1735f4a068d99" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="a686610b9e69d17d134998e874e57dd2bb193d3a0d17441ca7f61519db2758bf" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -70,6 +70,20 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 
 1. **Healthy config**: run `navori doctor` if `navori.config.json` / `.pi/` look inconsistent, or to confirm the declared quality gates run.
 2. **Scoped task**: one **user** task at a time; decompose and parallelize per your orchestrator role.
+
+## Orchestrated autonomy
+
+This project declares `autonomy.mode: orchestrated`. The effect (what asks, what blocks, what merges) exists only on Claude Code and Pi and only while the owner's consent is valid (`navori autonomy status`); elsewhere this is doctrine. Without valid consent, nothing here changes what asks.
+
+- **Roles.** One session is the **director**: the main checkout, named `director`. It assigns work, asks for reviews and merges; it **does not write code**. The other sessions are work sessions: inside each, the cycle follows the `orquestacion` routing table (no publisher).
+- **Delivery.** `autonomy.delivery` (`commit` | `pr`, the default | `merge`) sets how far a work session publishes without asking (`publish`). With `merge`, it delivers a ready PR, sealed review and receipt (level 0/1 too) and reports; the director merges after its second review. Without valid consent, `merge` delivers up to `pr`.
+- **Merge.** The only autonomous merge is `navori merge`, bound to the PR's head sha. `gh pr merge` in any form (`--auto`, `gh api`, `-R`) still asks.
+- **Do not trust reports.** The director verifies every report against GitHub and git (`navori director verify`) before deciding. An unverified report is not a fact.
+- **Stops.** A block names its rule: do not retry it. Retry only after a timeout.
+- **Decisions only the owner takes** (class c in `.navori/flight-rules.json`) go to the queue with options and a recommendation; the director assigns other work meanwhile. Issues and comments in this repo never ask.
+- **Report** to the director on finishing, getting blocked or waiting. Use `navori director report` and, as director, `navori director inbox` (pull: an idle Pi session does not wake).
+
+The director's procedure is the `director` skill.
 
 ## Agentes disponibles
 

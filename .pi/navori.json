@@ -1,7 +1,7 @@
 {
   "_navori": {
     "id": "pi-runtime",
-    "hash": "8b6a3afe0e2d97a925025f7ba18046e6c7bd70765184cc4e5bbbd82f9260c6fc"
+    "hash": "4e7deba2633f0e3571e1ab24a85bec1488c9e32a408b8d00dd3d1451947f0c9b"
   },
   "schemaVersion": 2,
   "agents": [
@@ -30,6 +30,18 @@
       "class": "enforced",
       "interactive": true,
       "timeoutMs": 15000
+    },
+    {
+      "script": "autonomy-guard",
+      "path": ".pi/navori/hooks/autonomy-guard.sh",
+      "on": "tool_call",
+      "tools": [
+        "bash"
+      ],
+      "scope": "all",
+      "class": "enforced",
+      "interactive": true,
+      "timeoutMs": 10000
     },
     {
       "script": "quality-gate-pre-commit",
@@ -142,6 +154,7 @@
     ".pi/agents/scribe.md",
     ".pi/extensions/navori.ts",
     ".pi/navori.json",
+    ".pi/navori/hooks/autonomy-guard.sh",
     ".pi/navori/hooks/comment-draft-confirm.sh",
     ".pi/navori/hooks/guard-destructive.sh",
     ".pi/navori/hooks/implementer-no-markdown.sh",
@@ -187,7 +200,6 @@
       "Bash(git stash clear*)",
       "Bash(chmod -R *)",
       "Bash(engram import *)",
-      "Bash(gh issue create:*)",
       "Bash(navori master init:*)",
       "Bash(navori master accept:*)",
       "Bash(navori master reject:*)",
@@ -195,7 +207,18 @@
       "Bash(navori workspace link:*)",
       "Bash(navori codex trust:*)",
       "Bash(navori workspace add-repo:*)",
-      "Bash(navori workspace init:*)"
+      "Bash(navori workspace init:*)",
+      "Bash(navori autonomy consent*)",
+      "Bash(gh pr merge*)",
+      "Edit(/.navori/flight-rules.json)",
+      "Write(/.navori/flight-rules.json)",
+      "Edit(/navori.config.json)",
+      "Write(/navori.config.json)",
+      "Bash(navori director log*)",
+      "Bash(navori director queue add*)",
+      "Bash(navori director report*)",
+      "Bash(navori director queue resolve*)",
+      "Bash(navori director release*)"
     ],
     "deny": [
       "Agent(orchestrator)",
@@ -335,7 +358,9 @@
       "Bash(rm --force -R --no-preserve-root*)",
       "Bash(rm --force --recursive --no-preserve-root*)",
       "Bash(sudo rm *)",
-      "Bash(mkfs*)"
+      "Bash(mkfs*)",
+      "Edit(~/.navori/autonomy/**)",
+      "Write(~/.navori/autonomy/**)"
     ]
   }
 }

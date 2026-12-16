@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:fb390e829cee80e491ceaaa3f38dceab635d2133df0770693097193c65704882 impl=sha256:a33568a2fe03bb59ea3b680969f8eb0a2f40c4be13a8d81ce1377dc90693a21d
-# navori:managed start id="pr-publisher-confirm-base" hash="c0dff20f" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:b40f4a1ffc95713db5982fb1299058b925c03d206d98a235c73d8d7067abf147 impl=sha256:a33568a2fe03bb59ea3b680969f8eb0a2f40c4be13a8d81ce1377dc90693a21d
+# navori:managed start id="pr-publisher-confirm-base" hash="fc86ccaa" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -905,7 +905,7 @@ navori_pr_fast_green() {
 # Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
 # (always resolved: an absent key renders its default `pr`) and the PR target. Unrendered, they stay
 # a literal placeholder: never `pr`/`merge` and never a branch, so the draft arm asks.
-navori_pr_delivery='pr'
+navori_pr_delivery='merge'
 navori_pr_target='dev'
 # The draft arm: succeeds only for ONE `gh pr create` segment that is a draft (`--draft`, `--draft=true`,
 # `-d`), names no repo or head, and whose EXPLICIT `--base`/`-B` equals the PR target (no base would open

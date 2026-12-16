@@ -1,7 +1,7 @@
 {
   "$navori": {
     "managed": true,
-    "version": "0.13.1",
+    "version": "0.13.2",
     "notes": "Archivo generado por navori. NO editar a mano — los cambios se pierden en el próximo `navori render`. Per-user / per-machine permissions van a settings.local.json (gitignored)."
   },
   "attribution": {
@@ -19,6 +19,12 @@
             "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-destructive.sh\"; # navori:native-runtime start\nif [ \"${NAVORI_HOOK_IMPL:-}\" != shell ]; then\n  if nv_native=$(command -v navori-rust 2>/dev/null); then\n    nv_out=$(if \"$nv_native\" hook --via-command 'PreToolUse' \"$f\"; then nv_status=0; else nv_status=$?; fi; printf '.%s' \"$nv_status\")\n    nv_rc=${nv_out##*.}; nv_out=${nv_out%.*}\n    case \"$nv_rc\" in\n      0|1|2) printf '%s' \"$nv_out\" >&1 || exit 2; exit \"$nv_rc\" ;;\n      3|126|127) if [ \"${NAVORI_HOOK_IMPL:-}\" = rust ]; then printf '%s\\n' 'navori: guard-destructive native runtime unavailable or deferred' >&2; exit 1; fi ;;\n      *) printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: guard-destructive could not evaluate this call (native runtime failed); confirm it manually\"}}' >&1 || exit 2; exit 0 ;;\n    esac\n  elif [ \"${NAVORI_HOOK_IMPL:-}\" = rust ]; then printf '%s\\n' 'navori: guard-destructive native runtime unavailable or deferred' >&2; exit 1; fi\nfi\n# navori:native-runtime end\nbash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/guard-destructive.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
             "timeout": 10,
             "statusMessage": "navori: guard-destructive"
+          },
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/autonomy-guard.sh\"; # navori:native-runtime start\nif [ \"${NAVORI_HOOK_IMPL:-}\" != shell ]; then\n  if nv_native=$(command -v navori-rust 2>/dev/null); then\n    nv_out=$(if \"$nv_native\" hook --via-command 'PreToolUse' \"$f\" --shadow; then nv_status=0; else nv_status=$?; fi; printf '.%s' \"$nv_status\")\n    nv_rc=${nv_out##*.}; nv_out=${nv_out%.*}\n    case \"$nv_rc\" in\n      0|1|2) printf '%s' \"$nv_out\" >&1 || exit 2; exit \"$nv_rc\" ;;\n      3|126|127) if [ \"${NAVORI_HOOK_IMPL:-}\" = rust ]; then printf '%s\\n' 'navori: autonomy-guard native runtime unavailable or deferred' >&2; exit 1; fi ;;\n      *) printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: autonomy-guard could not evaluate this call (native runtime failed); confirm it manually\"}}' >&1 || exit 2; exit 0 ;;\n    esac\n  elif [ \"${NAVORI_HOOK_IMPL:-}\" = rust ]; then printf '%s\\n' 'navori: autonomy-guard native runtime unavailable or deferred' >&2; exit 1; fi\nfi\n# navori:native-runtime end\nbash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/autonomy-guard.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
+            "timeout": 10,
+            "statusMessage": "navori: autonomy-guard"
           },
           {
             "type": "command",
@@ -337,7 +343,13 @@
       "Bash(bun lint:*)",
       "Bash(bun typecheck:*)",
       "Bash(bun run format:*)",
-      "Bash(bun format:*)"
+      "Bash(bun format:*)",
+      "Bash(navori autonomy status*)",
+      "Bash(gh issue create:*)",
+      "Bash(navori merge:*)",
+      "Bash(navori director status*)",
+      "Bash(navori director inbox*)",
+      "Bash(navori director verify*)"
     ],
     "ask": [
       "Bash(rm -rf *)",
@@ -380,7 +392,18 @@
       "Bash(navori workspace link:*)",
       "Bash(navori codex trust:*)",
       "Bash(navori workspace add-repo:*)",
-      "Bash(navori workspace init:*)"
+      "Bash(navori workspace init:*)",
+      "Bash(navori autonomy consent*)",
+      "Bash(gh pr merge*)",
+      "Edit(/.navori/flight-rules.json)",
+      "Write(/.navori/flight-rules.json)",
+      "Edit(/navori.config.json)",
+      "Write(/navori.config.json)",
+      "Bash(navori director log*)",
+      "Bash(navori director queue add*)",
+      "Bash(navori director report*)",
+      "Bash(navori director queue resolve*)",
+      "Bash(navori director release*)"
     ],
     "deny": [
       "Agent(orchestrator)",
@@ -520,7 +543,9 @@
       "Bash(rm --force -R --no-preserve-root*)",
       "Bash(rm --force --recursive --no-preserve-root*)",
       "Bash(sudo rm *)",
-      "Bash(mkfs*)"
+      "Bash(mkfs*)",
+      "Edit(~/.navori/autonomy/**)",
+      "Write(~/.navori/autonomy/**)"
     ]
   },
   "effortLevel": "medium"

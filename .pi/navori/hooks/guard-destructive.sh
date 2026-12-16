@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:7414f627c1e101c8732e86d4e7f4f621a34c9f5f6f6c2a84dc6a4cb4636116f5 impl=sha256:5ef440793cabf8dcbb901dcdbe55e6bc3e402511710e0af9e69e66b9e53affaa
-# navori:managed start id="guard-destructive-base" hash="877c3a6f" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:7144e13fef2dcb5d8e5839d8745d8b4f833f82cbf0eb5818db40d4dc25ab1d0b impl=sha256:5ef440793cabf8dcbb901dcdbe55e6bc3e402511710e0af9e69e66b9e53affaa
+# navori:managed start id="guard-destructive-base" hash="5266c255" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -733,7 +733,6 @@ ask git stash drop
 ask git stash clear
 ask chmod -R
 ask engram import
-ask gh issue create
 ask navori master init
 ask navori master accept
 ask navori master reject
@@ -741,7 +740,14 @@ ask navori plan escalation-reset
 ask navori workspace link
 ask navori codex trust
 ask navori workspace add-repo
-ask navori workspace init'
+ask navori workspace init
+ask navori autonomy consent
+ask gh pr merge
+ask navori director log
+ask navori director queue add
+ask navori director report
+ask navori director queue resolve
+ask navori director release'
 # Exact, newline-delimited resolved render placements; `-` means no inventory.
 nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .agents/skills/author-skill/SKILL.md
@@ -749,6 +755,7 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .agents/skills/clack/SKILL.md
 .agents/skills/context-intake/SKILL.md
 .agents/skills/debug-failure/SKILL.md
+.agents/skills/director/SKILL.md
 .agents/skills/dominio/SKILL.md
 .agents/skills/follow-up-prs/SKILL.md
 .agents/skills/locate-code/SKILL.md
@@ -781,6 +788,8 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .claude/context/10-orquestacion.md
 .claude/context/20-agentes-disponibles.md
 .claude/context/30-arranque-sesion.md
+.claude/context/90-autonomia.md
+.claude/hooks/autonomy-guard.sh
 .claude/hooks/bash-outcome-watch.sh
 .claude/hooks/comment-draft-confirm.sh
 .claude/hooks/critical-paths-guard.sh
@@ -805,6 +814,7 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .claude/skills/clack/SKILL.md
 .claude/skills/context-intake/SKILL.md
 .claude/skills/debug-failure/SKILL.md
+.claude/skills/director/SKILL.md
 .claude/skills/dominio/SKILL.md
 .claude/skills/follow-up-prs/SKILL.md
 .claude/skills/locate-code/SKILL.md
@@ -832,6 +842,7 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .pi/agents/scribe.md
 .pi/extensions/navori.ts
 .pi/navori.json
+.pi/navori/hooks/autonomy-guard.sh
 .pi/navori/hooks/comment-draft-confirm.sh
 .pi/navori/hooks/guard-destructive.sh
 .pi/navori/hooks/implementer-no-markdown.sh
