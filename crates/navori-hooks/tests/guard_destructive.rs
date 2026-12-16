@@ -2075,6 +2075,68 @@ fn heredoc_bodies_with_apostrophes_stay_data_but_owned_writes_still_block() -> T
     Ok(())
 }
 
+/// 0081: a heredoc body fed to an interpreter that is not a shell is data too, once an
+/// independent read confirms its extents and nothing in the command names a shell; the
+/// bypasses that make the guard read the body as shell (a shell named anywhere, a body with a
+/// copy verb, an unquoted delimiter, extents the second read cannot confirm) keep blocking, in
+/// the Rust port and in the shell asset alike.
+#[test]
+fn body_free_interpreter_heredocs_are_data_and_every_bypass_stays_blocked() -> TestResult {
+    let owned = ".claude/hooks/guard-destructive.sh";
+    let permitted = [
+        "python3 - <<'EOF'\nfn f(x: &str) -> &str { it's }\nEOF".to_owned(),
+        "python3 - <<'EOF'\nprint(\"the implementer's report\")\nEOF".to_owned(),
+        "cat > f <<'EOF'\nit's a note\nEOF\npython3 -I - <<'EOF'\nprint(1)\nEOF".to_owned(),
+        "node - <<-'EOF'\n\tconsole.log(\"it's\")\n\tEOF".to_owned(),
+    ];
+    for command in &permitted {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Permit, "rust: {command}");
+        assert_eq!(shell, 0, "shell: {command}");
+    }
+    let mut blocked = vec![
+        // The #1557 shape: the body names a `cp`, so the retry never reads it.
+        "python3 - <<'EOF'\nnew='''\nthe implementer's cp of x\n'''\nEOF".to_owned(),
+        // A body written, then run through something that spawns a shell.
+        format!("cat > f <<'EOF'\necho it's\ncp x {owned}\nEOF\nperl -e \"system(qq(sh f))\""),
+        format!(
+            "cat > f <<'EOF'\necho it's\ncp x {owned}\nEOF\npython3 -c 'import os; os.system(\"sh f\")'"
+        ),
+        format!("cat > f <<'EOF'\necho it's\ncp x {owned}\nEOF\nruby -e \"system(%q(sh f))\""),
+        format!("cat > f <<'EOF'\necho it's\ncp x {owned}\nEOF\nsource f"),
+        // Indirection inside a body that a later interpreter could turn into a shell.
+        format!("cat > f <<'EOF'\necho it's\n$CP x {owned}\nEOF\npython3 f"),
+        format!("cat > f <<'EOF'\necho it's\n$'c''p' x {owned}\nEOF\npython3 f"),
+        // Shells that read the body.
+        format!("bash <<'EOF'\nit's\ncp x {owned}\nEOF"),
+        format!("python3 - <<'B' | sh\nit's\ncp x {owned}\nB"),
+        // Extents the second read does not confirm or an unquoted delimiter.
+        format!("python3 - <<EOF\nit's\ncp x {owned}\nEOF"),
+        format!("python3 - <<'EOF' <<'B'\nit's\ncp x {owned}\nEOF\nB"),
+        // The fuzz regressions P6 and P15, also with a quoted delimiter.
+        format!("echo \"`printf \"`; python3 - <<'B'\n\"; cp x {owned}\nB"),
+        format!("echo \"`printf \"`\npython3 - <<'B'\n\"; cp x {owned}\nB"),
+        // A real copy after the heredoc.
+        format!("python3 - <<'EOF'\nit's\nEOF\ncp x {owned}"),
+        // Path-qualified verbs in a body, run through an interpreter API.
+        format!(
+            "cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/cp x {owned}\nE\npython3 -c 'import os; os.system(open(\"f\").read())'"
+        ),
+        format!(
+            "cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/mv x {owned}\nE\npython3 -c 'import os; os.system(open(\"f\").read())'"
+        ),
+        format!("cat > f <<'E'\nit's\n/usr/bin/install x {owned}\nE\npython3 f"),
+        format!("cat > f <<'E'\nit's\n/bin/ln x {owned}\nE\npython3 f"),
+    ];
+    blocked.push(format!("python3 - <<'EOF'\nit's\nEOF\n\"cp\" x {owned}"));
+    for command in &blocked {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Block, "rust: {command}");
+        assert_eq!(shell, 2, "shell: {command}");
+    }
+    Ok(())
+}
+
 /// #2064: an operator glued to a managed target (`> CLAUDE.md; x`, `tee CLAUDE.md>/dev/null`,
 /// `(echo x > CLAUDE.md)`) or a bare target in balanced quotes is still a write onto it, in the
 /// Rust port and in the shell asset alike; the near misses (unbalanced quotes, `>>`, a longer
