@@ -323,12 +323,13 @@ Navori 不会猜测——它会询问，或使用 `--scout=<model> --scout-effor
 - `qualityGate.nativeHooks`（布尔值）：声明项目的原生 pre-commit 已运行 `fast`；`quality-gate-pre-commit` hook 因此只跳过自己的质量门步骤。
 - `plugins.<id>.nativeHook`（布尔值）：声明原生 git hook 会运行该插件的检查，因此不注册对应 hook（脚本仍会安装）。
 
-## Codex 沙箱与密钥读取的配置键
+## Codex 沙箱与权限的配置键
 
-两者均为可选项；不设置时渲染结果不变。
+以下均为可选项；不设置时渲染结果不变。
 
 - `codex.sandboxMode`（`"read-only"` | `"workspace-write"` | `"danger-full-access"`，默认 `"danger-full-access"`）：写入 `.codex/config.toml` 的 `sandbox_mode`。`workspace-write` 还会写入 `[sandbox_workspace_write]` 并设置 `network_access = false`；仅在 `danger-full-access` 时才出现完全访问警告。Codex 的规则和 hook 仍只覆盖终端命令。
 - `permissions.denySecretReads`（布尔值，默认 `false`）：在 `.claude/settings.json` 中加入 `Read` deny 规则：`Read(**/.env)` 和 `Read(**/.env.*)`（涵盖 `.env.local`、`.env.production`、`.env.*.local`），其后是 `!` 例外 `Read(!**/.env.example)`、`Read(!**/.env.sample)` 和 `Read(!**/.env.template)`，使模板文件保持可读。Claude Code 将以 `!` 开头的 deny 模式视为对同一列表中前面 `path` 规则的 gitignore 取反（见 [Permissions](https://code.claude.com/docs/en/permissions#special-characters-and--negation)）；allow 规则做不到这一点。这些规则覆盖 Claude 的文件工具（Grep/Glob 为尽力而为）以及 Claude Code 能分析的 Bash 命令，并不是操作系统级边界：需要边界请使用沙箱。仅限 Claude：Codex 和 Pi 没有按路径的读取权限，因此在 Codex 下 `render` 会给出警告。
+- `permissions.allow` 和 `permissions.ask`（规则数组，默认为空）：采用 Claude Code 语法（`Tool` 或 `Tool(spec)`）的项目规则，例如 `"allow": ["Bash(gh pr view:*)", "Bash(git worktree:*)"]`，用于编排式自主的日常命令。`render` 将其追加在核心规则和质量门禁规则之后。`allow` 仅作用于 Claude；`ask` 也会写入 Codex（其中含内部通配符的规则会被丢弃）和 Pi。与核心 `ask`/`deny` 或自主原则冲突的规则（例如 `Bash(gh pr merge *)`，应通过 `navori merge`）会让 `render`/`sync` 以原因 `permission-rules` 停止且不写入任何内容。宽泛规则会给出警告：`Bash(*)`、`Bash(cd *)`、`Bash(bash *)`、`Bash(python3 -c *)` 等启动器、规则中间的 `*`，以及覆盖受保护文件的路径规则。该检查只是安全带：真正的边界是 Claude Code 的 deny > ask > allow 优先级加上 `autonomy-guard`。
 
 ## `progress/current.md` 大小上限
 

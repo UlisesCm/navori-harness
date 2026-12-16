@@ -825,5 +825,34 @@
       "crates/navori-core/tests/containment.rs::commit_containment_dangling_leaf_refuses_the_whole_batch",
       "crates/navori-core/src/init/tests.rs::migrate_containment_snapshot_skips_nested_links"
     ]
+  },
+  {
+    "id": "gate-probe-verdict-line",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "#2129",
+    "introducedBy": "e66989f9f1a971ca561efc1c95528ec12ffe406a",
+    "reason": "gate probe prints one verdict line on stdout in every mode (hit or miss, --clean and --index included); the pinned TS stays silent and answers only with the exit code. Exit codes are unchanged.",
+    "rustTests": [
+      "crates/navori-cli/tests/unmodeled.rs::gate_probe_prints_a_verdict_and_the_leaves_answer_help"
+    ],
+    "cases": {
+      "gate-probe:sin-cache": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:sin-cache-clean": "sha256:a73f529d9406e30ce618f2ee472e142551678bdda714132b59204d40354b3dbe",
+      "gate-probe:sin-config": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:fuera-del-checkout": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:limpio": "sha256:aad6df6ef6d5f65217d85083547b83abf9f114b2f492ad5cc127db0e6c447f93",
+      "gate-probe:limpio-index": "sha256:17de75a04ee15794d4e82e0475e2644ef9108e8da0295c592b370938363e5eaa",
+      "gate-probe:limpio-clean": "sha256:96abfbad4d8104c84636452a8ce3aecde8fcfa118610a921cb7b852f85af850b",
+      "gate-probe:limpio-cwd-subdir": "sha256:96abfbad4d8104c84636452a8ce3aecde8fcfa118610a921cb7b852f85af850b",
+      "gate-probe:full-cubre-fast": "sha256:96abfbad4d8104c84636452a8ce3aecde8fcfa118610a921cb7b852f85af850b",
+      "gate-probe:sucio": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:sucio-index": "sha256:17de75a04ee15794d4e82e0475e2644ef9108e8da0295c592b370938363e5eaa",
+      "gate-probe:sucio-clean": "sha256:a73f529d9406e30ce618f2ee472e142551678bdda714132b59204d40354b3dbe",
+      "gate-probe:sucio-staged-index": "sha256:0ab5b1fa90645fdecfc7f5235c023e05b05b7081b113c9bce9dfaac4efc1b949",
+      "gate-probe:untracked-clean": "sha256:a73f529d9406e30ce618f2ee472e142551678bdda714132b59204d40354b3dbe",
+      "gate-probe:record-ilegible": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:flag-no-portado": "sha256:aad6df6ef6d5f65217d85083547b83abf9f114b2f492ad5cc127db0e6c447f93"
+    }
   }
 ]

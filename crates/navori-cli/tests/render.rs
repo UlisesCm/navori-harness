@@ -376,6 +376,63 @@ fn render_without_apply_performs_no_real_operation() -> TestResult {
     Ok(())
 }
 
+/// #2129: a project `permissions.allow` rule that clashes with the autonomy doctrine stops
+/// `render --apply` before anything is written; the preview exits 0 and says what would happen.
+#[test]
+fn render_refuses_a_clashing_permission_rule_and_writes_nothing() -> TestResult {
+    let dir = scratch("permission-clash")?;
+    let repo = dir.join("repo");
+    let home = dir.join("home");
+    let backups = dir.join("backups");
+    for path in [&repo, &home.join(".navori"), &backups] {
+        fs::create_dir_all(path)?;
+    }
+    fs::write(
+        repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","gitignoreHarness":"full","permissions":{"allow":["Bash(gh pr merge *)","Bash(cd *)"]}}"#,
+    )?;
+    let canonical = fs::canonicalize(&repo)?;
+    fs::write(
+        home.join(".navori/registry.json"),
+        format!(r#"{{"repos":[{{"path":{canonical:?},"name":"demo"}}]}}"#),
+    )?;
+    let run = |args: &[&str]| {
+        Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+            .args(args)
+            .current_dir(&repo)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("NAVORI_BACKUP_ROOT", &backups)
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .output()
+    };
+    let before = [snapshot(&repo)?, snapshot(&backups)?];
+    let preview = run(&["render"])?;
+    assert_eq!(preview.status.code(), Some(0), "{preview:?}");
+    let stderr = String::from_utf8(preview.stderr)?;
+    assert!(stderr.contains("render --apply would refuse"), "{stderr}");
+    assert!(stderr.contains("Bash(gh pr merge *)"), "{stderr}");
+    let apply = run(&["render", "--apply"])?;
+    assert_eq!(apply.status.code(), Some(1), "{apply:?}");
+    let text = format!(
+        "{}{}",
+        String::from_utf8(apply.stdout)?,
+        String::from_utf8(apply.stderr)?
+    );
+    for needle in [
+        "permissions.allow",
+        "Bash(gh pr merge *)",
+        "Bash(gh pr merge*)",
+        "navori merge",
+    ] {
+        assert!(text.contains(needle), "{needle}: {text}");
+    }
+    assert_eq!(before, [snapshot(&repo)?, snapshot(&backups)?]);
+    Ok(())
+}
+
 /// With `claude` among the engines, `render`, `sync --dry-run` and `remove` stay native: the
 /// decoy TS CLI (exit 97, writes a marker) never runs.
 #[test]

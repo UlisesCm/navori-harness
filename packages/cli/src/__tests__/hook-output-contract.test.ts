@@ -577,6 +577,12 @@ describe("el checker rechaza los canales que el evento descarta", () => {
     expect(
       commandMode('f="hook.sh"; exec bash "$f" native-profile; echo "hook.sh cannot be parsed"'),
     ).toBe("native-profile");
+    // #2129: the missing-script clause sits before `exec bash "$f"` and carries no such literal.
+    expect(
+      commandMode(
+        `f="hook.sh"; [ -f "$f" ] || { echo 'navori: hook.sh is missing'; exit 1; }; bash -n "$f" && exec bash "$f" native-profile; echo "hook.sh cannot be parsed"`,
+      ),
+    ).toBe("native-profile");
     expect(emittedLiterals(guarded.replace('"$mode"', '"$payload"'), "lifecycle")).toHaveLength(1);
   });
 

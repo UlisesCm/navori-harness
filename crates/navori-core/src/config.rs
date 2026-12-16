@@ -755,7 +755,7 @@ mod unknown_keys {
             // about them. They stay out of the schema below like `autonomy`: the render reads
             // them raw and handles an invalid value itself.
             ("codex", &rule(&["sandboxMode"])),
-            ("permissions", &rule(&["denySecretReads"])),
+            ("permissions", &rule(&["denySecretReads", "allow", "ask"])),
             (
                 "project",
                 &Rule {

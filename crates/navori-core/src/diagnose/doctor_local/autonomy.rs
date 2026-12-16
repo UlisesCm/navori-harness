@@ -13,6 +13,7 @@ use crate::autonomy::consent::{self, State};
 use crate::autonomy::flight_rules::{self, FlightRulesError};
 use crate::autonomy::github::Gh;
 use crate::autonomy::overlay::has_key;
+use crate::autonomy::{Delivery, Mode};
 use crate::config::Config;
 use crate::process::{Env, ProcessRunner};
 use crate::render::presets::load_preset;
@@ -47,6 +48,17 @@ pub struct Facts {
     pub flight_rules: Option<String>,
     /// Pi is an engine and its render lacks the autonomy guard or the file lane: why.
     pub pi_lane: Option<String>,
+    /// Autonomy delivers PRs and a `qualityGate` kind cannot run: `fast`/`full` and why.
+    pub gates_not_plain: Vec<(&'static str, GateProblem)>,
+}
+
+/// Why `navori gate <kind>` refuses to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateProblem {
+    /// `qualityGate.<kind>` is unset or blank.
+    NotSet,
+    /// It is not a plain command chain (the trimmed command).
+    NotPlain(String),
 }
 
 /// One warning.
@@ -70,6 +82,13 @@ pub enum Finding {
     FlightRules(String),
     /// Pi's render lacks the autonomy guard or the Edit/Write lane.
     PiLane(String),
+    /// `navori gate <kind>` refuses to run, so no green record backs the PRs autonomy opens.
+    GateNotPlain {
+        /// `fast` or `full`.
+        kind: &'static str,
+        /// Why it refuses.
+        problem: GateProblem,
+    },
 }
 
 /// The warnings of `facts`, in a fixed order.
@@ -107,6 +126,15 @@ pub fn findings(facts: &Facts) -> Vec<Finding> {
     out.extend(facts.stale_consent.map(Finding::StaleConsent));
     out.extend(facts.flight_rules.clone().map(Finding::FlightRules));
     out.extend(facts.pi_lane.clone().map(Finding::PiLane));
+    out.extend(
+        facts
+            .gates_not_plain
+            .iter()
+            .map(|(kind, problem)| Finding::GateNotPlain {
+                kind,
+                problem: problem.clone(),
+            }),
+    );
     out
 }
 
@@ -189,7 +217,58 @@ pub fn row(finding: &Finding) -> String {
         ),
         Finding::FlightRules(why) => format!("flight rules: {why}"),
         Finding::PiLane(why) => why.clone(),
+        Finding::GateNotPlain { kind, problem } => {
+            let pr = if *kind == "full" { "ready" } else { "draft" };
+            let tail = format!(
+                "pr-publisher-confirm finds no green {kind} and asks before a main-session {pr} gh pr create"
+            );
+            match problem {
+                GateProblem::NotSet => format!(
+                    "qualityGate.{kind} is not set: navori gate {kind} refuses to run, so {tail}"
+                ),
+                GateProblem::NotPlain(command) => format!(
+                    "qualityGate.{kind} is not a plain command chain ({command}): navori gate {kind} refuses it, so {tail}; move env vars or wrappers into a package script"
+                ),
+            }
+        }
     }
+}
+
+/// The gate kinds `navori gate` would refuse, when autonomy delivers PRs on its own.
+fn gates_not_plain(
+    config: &Config,
+    autonomy: &crate::autonomy::Autonomy,
+) -> Vec<(&'static str, GateProblem)> {
+    use crate::js_json::JsValue;
+    if autonomy.mode == Mode::Off || autonomy.delivery == Delivery::Commit {
+        return Vec::new();
+    }
+    let gate = |kind: &str| -> String {
+        let JsValue::Object(root) = &config.data else {
+            return String::new();
+        };
+        match root.get("qualityGate") {
+            Some(JsValue::Object(gates)) => match gates.get(kind) {
+                Some(JsValue::String(text)) => text.to_rust().unwrap_or_default(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        }
+    };
+    ["fast", "full"]
+        .into_iter()
+        .filter_map(|kind| {
+            let command = gate(kind);
+            let command = command.trim();
+            if command.is_empty() {
+                Some((kind, GateProblem::NotSet))
+            } else if !crate::config::is_safe_gate_chain(command) {
+                Some((kind, GateProblem::NotPlain(command.to_owned())))
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -251,6 +330,7 @@ pub fn scan(
         stale_consent: None,
         flight_rules: None,
         pi_lane: None,
+        gates_not_plain: Vec::new(),
     };
     if engines_include_pi(&config.data) {
         facts.pi_lane = pi_lane_problem(cwd);
@@ -259,6 +339,7 @@ pub fn scan(
         Err(error) => facts.invalid_key = Some(error.to_string()),
         Ok(None) => {}
         Ok(Some(autonomy)) => {
+            facts.gates_not_plain = gates_not_plain(config, &autonomy);
             let gh = Gh { runner, env, cwd };
             for branch in &autonomy.integration_branches {
                 let rules = match gh.branch_rule_types(branch) {
@@ -328,7 +409,71 @@ mod tests {
             stale_consent: None,
             flight_rules: None,
             pi_lane: None,
+            gates_not_plain: Vec::new(),
         }
+    }
+
+    fn autonomy(mode: Mode, delivery: Delivery) -> crate::autonomy::Autonomy {
+        crate::autonomy::Autonomy {
+            mode,
+            delivery,
+            delivery_declared: false,
+            integration_branches: Vec::new(),
+            merge_method: crate::autonomy::MergeMethod::Merge,
+            known_reds: Vec::new(),
+        }
+    }
+
+    fn config_with(gates: &str) -> Config {
+        Config {
+            data: crate::js_json::parse(&format!(r#"{{"qualityGate":{gates}}}"#)).expect("json"),
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn gate_not_plain_warns_per_kind_when_autonomy_delivers() {
+        let config =
+            config_with(r#"{"fast":"bun run check","full":"GATE_NO_STATUS=1 bun run gate"}"#);
+        for mode in [Mode::Routine, Mode::Orchestrated] {
+            for delivery in [Delivery::Pr, Delivery::Merge] {
+                let found = gates_not_plain(&config, &autonomy(mode, delivery));
+                assert_eq!(
+                    found,
+                    [(
+                        "full",
+                        GateProblem::NotPlain("GATE_NO_STATUS=1 bun run gate".to_owned())
+                    )]
+                );
+            }
+        }
+        let mut facts = clean();
+        facts.gates_not_plain =
+            gates_not_plain(&config, &autonomy(Mode::Orchestrated, Delivery::Pr));
+        let rows: Vec<String> = findings(&facts).iter().map(row).collect();
+        assert!(rows[0].contains(
+            "qualityGate.full is not a plain command chain (GATE_NO_STATUS=1 bun run gate)"
+        ));
+        assert!(rows[0].contains("ready gh pr create"));
+    }
+
+    #[test]
+    fn no_gate_warning_with_mode_off_or_delivery_commit_or_plain_chains() {
+        let bad = config_with(r#"{"fast":"A=1 bun run x","full":"A=1 bun run y"}"#);
+        assert!(gates_not_plain(&bad, &autonomy(Mode::Off, Delivery::Pr)).is_empty());
+        assert!(gates_not_plain(&bad, &autonomy(Mode::Orchestrated, Delivery::Commit)).is_empty());
+        let plain = config_with(r#"{"fast":"bun run check:fast","full":"cd app && bun check"}"#);
+        assert!(gates_not_plain(&plain, &autonomy(Mode::Orchestrated, Delivery::Pr)).is_empty());
+    }
+
+    #[test]
+    fn an_unset_full_says_not_set() {
+        let config = config_with(r#"{"fast":"bun run check"}"#);
+        let found = gates_not_plain(&config, &autonomy(Mode::Orchestrated, Delivery::Pr));
+        assert_eq!(found, [("full", GateProblem::NotSet)]);
+        let mut facts = clean();
+        facts.gates_not_plain = found;
+        assert!(row(&findings(&facts)[0]).contains("qualityGate.full is not set"));
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {

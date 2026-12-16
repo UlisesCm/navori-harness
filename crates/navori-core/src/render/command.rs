@@ -1642,6 +1642,31 @@ fn commit_prune(
     Ok(committed.real_writes)
 }
 
+/// The verdict on the project's `permissions.allow` / `permissions.ask` (#2129), over the enabled
+/// plugins; shared by render, the preview and doctor so none can disagree.
+#[must_use]
+pub fn checked_permission_rules(config: &JsValue) -> crate::render::project_permissions::Checked {
+    let plugins = match config {
+        JsValue::Object(object) => object.get("plugins").cloned(),
+        _ => None,
+    };
+    let enabled = load_enabled_plugins(plugins.as_ref())
+        .map(|loaded| loaded.loaded)
+        .unwrap_or_default();
+    crate::render::project_permissions::check(config, &enabled)
+}
+
+/// The refusal lines for the project's `permissions.allow` / `permissions.ask`; empty when all
+/// are valid.
+#[must_use]
+pub fn rejected_permission_rules(config: &JsValue, lang: Lang) -> Vec<String> {
+    checked_permission_rules(config)
+        .errors
+        .iter()
+        .map(|finding| crate::render::project_permissions::message(finding, lang))
+        .collect()
+}
+
 /// `runRender(cwd, { dryRun: apply.is_none() })` on the root at `repo_root`, read through
 /// `view`, which must show the disk `apply` writes to.
 ///
@@ -1657,6 +1682,14 @@ pub fn run_render(
     let lang = config.lang();
     let floor = config.harness_version();
     let force = options.force;
+    // #2129: a project permission rule that clashes with the autonomy doctrine or a core deny
+    // stops an apply before anything is written; a preview reports it through the CLI.
+    if apply.is_some() {
+        let errors = rejected_permission_rules(&config.data, lang);
+        if !errors.is_empty() {
+            return Err(RenderError::Thrown(errors.join("\n")));
+        }
+    }
     // Containment preflight over the whole plan (root, workspaces, prune, the config record):
     // one refused path stops the run before its first backup or write, so nothing is half done.
     // It runs the same read-only planning pass a preview runs.

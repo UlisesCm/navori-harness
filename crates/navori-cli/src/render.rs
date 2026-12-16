@@ -692,6 +692,15 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
             stderr.push('\n');
         }
     }
+    // #2129: a preview cannot refuse (nothing is written), so it tells what `--apply` would.
+    if preview_only {
+        for line in navori_core::render::command::rejected_permission_rules(
+            &admitted.config.data,
+            admitted.config.lang(),
+        ) {
+            stderr.push_str(&format!("render --apply would refuse: {line}\n"));
+        }
+    }
     let plan = if preview_only {
         preview
     } else {
