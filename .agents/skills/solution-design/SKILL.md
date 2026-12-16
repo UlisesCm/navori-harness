@@ -12,11 +12,7 @@ metadata:
   maxWords: 1251
 ---
 
-<<<<<<< HEAD
-<!-- navori:managed id="solution-design" hash="a6863c80" version="0.13.2" source="@navori/core" fmkeys="name,description,metadata" -->
-=======
 <!-- navori:managed id="solution-design" hash="93bdb6c9" version="0.13.2" source="@navori/core" fmkeys="name,description,metadata" -->
->>>>>>> origin/dev
 # solution-design — decide what to build, then try to break it
 
 ## When to use this skill
