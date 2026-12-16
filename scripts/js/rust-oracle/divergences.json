@@ -831,7 +831,7 @@
     "kind": "cli",
     "rustOnly": true,
     "ref": "#2129",
-    "introducedBy": "e66989f9f1a971ca561efc1c95528ec12ffe406a",
+    "introducedBy": "18f8dfa75f64c82d8b104d62b18b711009b3f873",
     "reason": "gate probe prints one verdict line on stdout in every mode (hit or miss, --clean and --index included); the pinned TS stays silent and answers only with the exit code. Exit codes are unchanged.",
     "rustTests": [
       "crates/navori-cli/tests/unmodeled.rs::gate_probe_prints_a_verdict_and_the_leaves_answer_help"
