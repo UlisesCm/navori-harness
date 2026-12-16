@@ -2984,3 +2984,57 @@ fn the_utf8_check_rejects_invalid_bytes_under_zsh_without_emulate() -> TestResul
     assert_eq!(String::from_utf8(output.stdout)?, "11111000");
     Ok(())
 }
+
+const PROBES_SCRIPT: &str = r#"
+set -euo pipefail
+block() { exit 1; }
+source "$1/inert-skeleton.sh"
+for _ in $(seq "$2"); do
+  for cmd in 'echo $(date)' 'git commit -m "it'"'"'s fine $(rm -rf / ) it'"'"'s"' 'bash -c "echo hi"'; do
+    navori_inert_skeleton
+    navori_inert_live
+    printf '%s%s ' "$_hd_whole" "$_hd_tell"
+  done
+done
+"#;
+
+/// #2121: the substitution probes and the tell must not read a match as no-match when the CPU is
+/// loaded (a `| grep -q` pipeline under `pipefail` fails with SIGPIPE once `grep` quits early).
+#[test]
+fn the_inert_probes_keep_their_verdict_with_the_cpu_loaded() -> TestResult {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    const ITERATIONS: usize = 150;
+    let stop = Arc::new(AtomicBool::new(false));
+    let load: Vec<_> = (0..thread::available_parallelism().map_or(4, usize::from) * 2)
+        .map(|_| {
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            })
+        })
+        .collect();
+    let output = Command::new("bash")
+        .args(["-c", PROBES_SCRIPT, "probes"])
+        .arg(partials())
+        .arg(ITERATIONS.to_string())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    stop.store(true, Ordering::Relaxed);
+    for handle in load {
+        handle.join().map_err(|_| "load thread panicked")?;
+    }
+    let output = output?;
+    assert!(output.status.success(), "the probe shell failed");
+    // Per iteration: whole+tell for the `$(` outside quotes, the one inside double quotes, the tell.
+    let expected = "10 10 01 ".repeat(ITERATIONS);
+    assert_eq!(String::from_utf8(output.stdout)?, expected);
+    Ok(())
+}

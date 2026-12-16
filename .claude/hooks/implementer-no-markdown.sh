@@ -1,19 +1,5 @@
-# navori:native-hook v=1 file=sha256:1ae32568b64bffed74a5f3929d5da23c8b0f304309ab4db8a6f2a92435ccdf7a impl=sha256:b8e41da0758a0bb3a978e1e3f01f29277e1fc42c7acf55827a362f9f3a30a195
-# navori:managed start id="implementer-no-markdown-base" hash="573092b2" version="0.13.2" source="@navori/core"
+# navori:managed start id="implementer-no-markdown-base" hash="9f7b231a" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
-# navori:native-runtime start
-if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
-  if nv_native=$(command -v navori-rust 2>/dev/null); then
-    nv_out=$(if "$nv_native" hook --via-script "$0" "$@"; then nv_status=0; else nv_status=$?; fi; printf '.%s' "$nv_status")
-    nv_rc=${nv_out##*.}; nv_out=${nv_out%.*}
-    case "$nv_rc" in
-      0|1|2) printf '%s' "$nv_out" >&1 || exit 2; exit "$nv_rc" ;;
-      3|126|127) if [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: implementer-no-markdown native runtime unavailable or deferred' >&2; exit 1; fi ;;
-      *) printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"navori: implementer-no-markdown could not evaluate this call (native runtime failed); confirm it manually"}}' >&1 || exit 2; exit 0 ;;
-    esac
-  elif [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: implementer-no-markdown native runtime unavailable or deferred' >&2; exit 1; fi
-fi
-# navori:native-runtime end
 #
 # PreToolUse(Bash|Edit|Write|NotebookEdit) guard — the mechanical half of R1
 # (spec 0030, #985): the `implementer` does not write Markdown. Blocks a
@@ -1137,7 +1123,7 @@ navori_inert_live() {
 # Over-reading here only falls back to scanning the whole command, i.e. to the
 # pre-#462 behaviour: the safe side.
 _hd_whole=0
-if printf '%s' "$skeleton" | sed -E "s/'[^']*'//g" | grep -qE '\$\(|`'; then
+if grep -qE '\$\(|`' <<<"$(printf '%s' "$skeleton" | sed -E "s/'[^']*'//g")"; then
   _hd_whole=1
 else
   # Fast path, same idea as the `<<` one above: probe 2 costs two processes on
@@ -1145,7 +1131,7 @@ else
   # somewhere in the first place.
   case "$skeleton" in
     *'$('* | *'`'*)
-      if printf '%s' "$skeleton" | grep -oE '"[^"]*"' | grep -qE '\$\(|`'; then
+      if grep -qE '\$\(|`' <<<"$(printf '%s' "$skeleton" | grep -oE '"[^"]*"')"; then
         _hd_whole=1
       fi
       ;;
@@ -1202,7 +1188,7 @@ _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Z
 # over-reads, which only fall back to the whole command: `echo "a; $(date)"` (unquoting exposes
 # the `;`) and a leading `v=$(node -v)` (the inner `node` follows the `VAR=` prefix).
 _hd_tell=0
-if _hd_tell_text "$skeleton" | grep -qE "$_hd_exec"; then
+if grep -qE "$_hd_exec" <<<"$(_hd_tell_text "$skeleton")"; then
   _hd_tell=1
 fi
 if [ "$_hd_whole" = 1 ] || [ "$_hd_tell" = 1 ]; then
