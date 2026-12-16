@@ -544,7 +544,7 @@ describe("Pi plugin projection", () => {
     // The rendered extension grants the same tools per role.
     const extension = read(both.dir, ".pi/extensions/navori.ts");
     const granted = (role: string): string[] => {
-      const set = new RegExp(`^  ${role}: new Set\\((\\[.*\\])\\),$`, "m").exec(extension)![1]!;
+      const set = new RegExp(`^  ${role}: new Set\\((\\[.*\\])\\),$`, "m").exec(extension)![1]!; // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- `role` is a literal role name written in this test
       return (JSON.parse(set) as string[]).filter((name) => name.startsWith("navori_")).sort();
     };
     expect(["scout", "implementer", "reviewer", "auditor", "architect"].map(granted)).toEqual([
