@@ -3002,8 +3002,8 @@ done
 /// loaded (a `| grep -q` pipeline under `pipefail` fails with SIGPIPE once `grep` quits early).
 #[test]
 fn the_inert_probes_keep_their_verdict_with_the_cpu_loaded() -> TestResult {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     const ITERATIONS: usize = 150;
     let stop = Arc::new(AtomicBool::new(false));
