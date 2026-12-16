@@ -829,7 +829,7 @@
   {
     "id": "receipt-sign-requires-green-full",
     "ref": "#2110",
-    "introducedBy": "e66989f9f1a971ca561efc1c95528ec12ffe406a",
+    "introducedBy": "2fa4e715fc1d6761f94ab2c4a1a241c85772f982",
     "reason": "A full receipt sign (explicit --gate-ran full, or no flag) refuses unless a green navori gate full ran on the same bytes in this checkout, and its gate is the base's qualityGate.full (a branch that changes its own gate is refused); the pinned TS signs without any gate evidence (#2108).",
     "kind": "module",
     "tests": [
