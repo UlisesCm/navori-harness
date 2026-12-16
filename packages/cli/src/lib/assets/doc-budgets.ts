@@ -86,7 +86,9 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   // repo's AGENTS.md shrank to the shared layer (1445 measured → ceil(1445 × 1.10) = 1590).
   "AGENTS.md": 1590,
   // Spec 0064 PR 2: the orchestrator layer Pi injects into the parent only (1251 measured → ×1.10).
-  ".pi/navori/orchestrator.md": 1547, // spec 0081: engram write line, 1406 measured → ceil(1406 × 1.10)
+  // spec 0081: engram write line, 1406 measured → ceil(1406 × 1.10).
+  // #2128: the repo declares `autonomy`, so render adds the autonomy section, 1682 measured → ceil(1682 × 1.05).
+  ".pi/navori/orchestrator.md": 1767,
 
   // Core managed blocks — auto-discovered from `core-assets/managed/`.
   // Entries recalibrated in #955 carry `// <measured> → <headroom>` at ×1.10.
