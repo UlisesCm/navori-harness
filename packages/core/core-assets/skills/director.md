@@ -30,7 +30,7 @@ Every command takes `--cwd <dir>`. `verify --merged` fetches the base and checks
 
 1. Run `navori director status`. Say what git, GitHub and the task list say, and what is next.
 2. Assign one task to each work session.<!-- navori:if onClaude --> `ListAgents` shows the sessions (by cwd under the repo); `SendMessage` carries the task; ask each for `notify_when_idle`.<!-- /navori:if --><!-- navori:if onPi --> Write each assignment as a file in the director outbox; a Pi session reads it on its next turn.<!-- /navori:if -->
-3. No tasks: say so and wait.
+3. No tasks: if the plan has pending steps, assign the next one unless it is class (c); without a plan, say so and wait. Between covered steps do not ask (`autonomia`, Keep going).
 
 ## Every report (R7)
 

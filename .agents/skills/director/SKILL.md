@@ -6,7 +6,7 @@ metadata:
   maxWords: 750
 ---
 
-<!-- navori:managed id="director" hash="d1d1595e" version="0.13.2" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="director" hash="aaacfdce" version="0.13.2" source="@navori/core" fmkeys="name,description,metadata" -->
 # Director — coordinating sessions without writing code
 
 The director is a session role, not an agent. It coordinates; it never edits code, never opens a PR and never runs the `implementer` cycle itself. Work sessions follow the `orquestacion` routing table.
@@ -31,7 +31,7 @@ Every command takes `--cwd <dir>`. `verify --merged` fetches the base and checks
 
 1. Run `navori director status`. Say what git, GitHub and the task list say, and what is next.
 2. Assign one task to each work session. Write each assignment as a file in the director outbox; a Pi session reads it on its next turn.
-3. No tasks: say so and wait.
+3. No tasks: if the plan has pending steps, assign the next one unless it is class (c); without a plan, say so and wait. Between covered steps do not ask (`autonomia`, Keep going).
 
 ## Every report (R7)
 
