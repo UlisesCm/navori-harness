@@ -565,7 +565,7 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
       ]);
       primeGuard(renderGuard("main"), [
         "true;git push --force main",
-        "git push --force feature",
+        "git push --force origin feature",
         "git -C /repo push --force origin main",
         'git commit -m "wip (full: format:check + test + lint)" && ' +
           "git push -u origin feat/mi-rama && gh pr create --base main --body x",
@@ -625,9 +625,9 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
       expect(runGuardScript(renderGuard("main"), cmd)).toBe(0);
     });
 
-    it("still allows `git push --force feature` (not the base branch, exit 0)", () => {
+    it("still allows `git push --force origin feature` (not the base branch, exit 0)", () => {
       const rendered = renderGuard("main");
-      expect(runGuardScript(rendered, "git push --force feature")).toBe(0);
+      expect(runGuardScript(rendered, "git push --force origin feature")).toBe(0);
     });
 
     it("blocks `x&&git commit --no-verify` past a tight `&&` boundary (exit 2)", () => {
@@ -845,7 +845,7 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
       { cmd: "git push origin +main", blocked: true, why: "force refspec to base" },
       { cmd: "true;git push --force main", blocked: true, why: "tight `;` boundary" },
       { cmd: "FOO=1 git push --force main", blocked: true, why: "VAR=val prefix" },
-      { cmd: "git push --force feature", blocked: false, why: "not the base branch" },
+      { cmd: "git push --force origin feature", blocked: false, why: "not the base branch" },
       { cmd: 'echo "a + b" && git push -u origin feat/x', blocked: false, why: "#307" },
     ];
 
