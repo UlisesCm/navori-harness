@@ -230,7 +230,7 @@ export function listedIn(suites, file) {
  * @returns {string[] | null}
  */
 export function parseSuiteList(text, name) {
-  const match = new RegExp(`export const ${name} = \\[([\\s\\S]*?)\\n?\\];`).exec(text);
+  const match = new RegExp(`export const ${name} = \\[([\\s\\S]*?)\\n?\\];`).exec(text); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- `name` is a suite-list identifier passed as a literal by this repo's own callers
   if (!match) return null;
   const body = match[1].split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
   return [...body.matchAll(/"([^"]+)"/g)].map((item) => item[1]);
