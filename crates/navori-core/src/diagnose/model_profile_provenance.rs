@@ -167,8 +167,7 @@ pub fn scan_model_profile_provenance(
             }
             "codex" => {
                 let (profiles, catalog) = codex_profile_rows(cwd, config, env)?;
-                let evidence = inspect_codex_catalog(catalog.as_deref().map(Path::new))
-                    .map_err(|_| Unmodeled)?;
+                let evidence = inspect_codex_catalog(catalog.as_deref().map(Path::new));
                 let catalog = object(vec![
                     ("status", text(evidence.status)),
                     ("slugs", strings(&evidence.slugs)),

@@ -12,7 +12,7 @@
 use std::path::Path;
 
 use crate::config::Config;
-use crate::diagnose::codex_health::{codex_home, read_codex_home_config};
+use crate::diagnose::codex_health::codex_home;
 use crate::diagnose::doctor_local::collect_hook_script_refs;
 use crate::diagnose::engine_inventory::{
     Location, location_preset, locations, plugin_hook_matcher, plugin_hooks, skill_engine,
@@ -24,6 +24,7 @@ use crate::markers::{CommentStyle, InjectStatus};
 use crate::posix;
 use crate::process::Env;
 use crate::render::codex_hooks::{ResolvedCodexHook, codex_hook_command, resolve_codex_hooks};
+use crate::render::codex_trust::read_home_config;
 use crate::render::codex_trust::{CodexTrustState, TrustStatus, trust_state_from};
 use crate::render::collect::DiskView;
 
@@ -762,7 +763,7 @@ pub fn build_engine_evidence(
                     Err(message) => return Err(EvidenceError::CodexHomeRelative(message)),
                 };
                 let home_config =
-                    read_codex_home_config(Path::new(&posix::join(&[&home, "config.toml"])))?;
+                    read_home_config(Path::new(&posix::join(&[&home, "config.toml"])));
                 Some(
                     trust_state_from(
                         home_config.as_ref(),

@@ -3,6 +3,9 @@
 //! is treated like absent: every hook `Untrusted` and the project untrusted.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::render::codex_catalog::codex_home;
 use crate::render::codex_hooks::{ResolvedCodexHook, codex_hook_command, codex_hook_hash};
@@ -86,10 +89,27 @@ pub fn default_codex_home_config_path() -> Option<PathBuf> {
     codex_home().map(|home| home.join("config.toml"))
 }
 
-/// `readCodexHomeConfig`: the parsed file, `None` when absent or not valid TOML.
-fn read_home_config(path: &Path) -> Option<toml::Table> {
+/// `readCodexHomeConfig`: the parsed file, `None` when absent, unreadable or not valid TOML.
+/// The single reader for render, doctor and status (#2081): a text this crate cannot parse, or
+/// one `smol-toml` (the TS reader) rejects, is absent, so every hook and the project are
+/// untrusted. `codex_trust_toml_parity.rs` pins the classes against the TS.
+#[must_use]
+pub fn read_home_config(path: &Path) -> Option<toml::Table> {
     let bytes = std::fs::read(path).ok()?;
-    String::from_utf8_lossy(&bytes).parse::<toml::Table>().ok()
+    let text = String::from_utf8_lossy(&bytes);
+    let table = text.parse::<toml::Table>().ok()?;
+    home_config_is_unambiguous(&text).then_some(table)
+}
+
+/// Whether the TS's reader takes a text this crate parses. They read the same on every class the
+/// parity test pins but one: a leap second (`23:59:60`) parses here and `smol-toml` rejects it,
+/// which would turn an untrusted project into a trusted one. Any `:60` time reads as absent,
+/// wherever it sits in the file. Render used to trust such a file; it now reports untrusted, as
+/// the TS does.
+fn home_config_is_unambiguous(text: &str) -> bool {
+    static LEAP_SECOND: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"[0-9]{2}:[0-9]{2}:60").ok());
+    LEAP_SECOND.as_ref().is_some_and(|re| !re.is_match(text))
 }
 
 fn table(value: Option<&toml::Value>) -> Option<&toml::Table> {
