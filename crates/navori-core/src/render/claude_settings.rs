@@ -1117,6 +1117,7 @@ mod tests {
     use crate::render::harness_plan::resolve_harness_plan;
 
     /// Runs `command` as `sh -c` with `CLAUDE_PROJECT_DIR` at `dir`, the shell implementation.
+    #[allow(clippy::expect_used, reason = "test assertions")]
     fn run_hook(command: &str, dir: &std::path::Path) -> (Option<i32>, String, String) {
         let out = std::process::Command::new("sh")
             .arg("-c")
@@ -1133,6 +1134,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::expect_used, reason = "test assertions")]
     fn a_missing_script_asks_with_its_own_reason() {
         use super::claude_hook_command;
         let dir = std::env::temp_dir().join(format!("navori-missing-hook-{}", std::process::id()));
