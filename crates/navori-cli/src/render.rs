@@ -329,13 +329,10 @@ pub fn registry_needs_refresh(home: &Path, cwd: &Path, name: Option<&str>) -> bo
 
 /// The cause of a render that stopped unmodeled: the product decision of the Codex engine when
 /// that is what stopped it (`CodexUnsupported`), `fallback` otherwise.
-pub(crate) fn delegate_cause(cwd: &Path, config: &Config, fallback: CauseId) -> CauseId {
-    match navori_core::render::codex_engine::codex_unsupported(&DiskView(cwd), &config.data) {
+pub(crate) fn delegate_cause(config: &Config, fallback: CauseId) -> CauseId {
+    match navori_core::render::codex_engine::codex_unsupported(&config.data) {
         Some(navori_core::render::codex_engine::CodexUnsupported::PluginHooks) => {
             CauseId::RenderCodexPluginHooks
-        }
-        Some(navori_core::render::codex_engine::CodexUnsupported::PluginScript) => {
-            CauseId::RenderCodexPluginScript
         }
         None => fallback,
     }
@@ -682,7 +679,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
             return Outcome::Exit(ExitCode::FAILURE);
         }
         Err(_) => {
-            return Outcome::Unmodeled(delegate_cause(&cwd, &admitted.config, CauseId::Render));
+            return Outcome::Unmodeled(delegate_cause(&admitted.config, CauseId::Render));
         }
     };
     let mut stderr = String::new();
