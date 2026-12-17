@@ -2113,12 +2113,44 @@ fn render_apply_containment_prune_never_deletes_through_a_link() -> TestResult {
     )?;
     let outside = snapshot(&case.outside)?;
     let out = case.world.run(&["render", "--apply", "--prune"])?;
-    assert!(out.status.code().is_some(), "{out:?}");
+    // The prune of a linked directory is refused, not fatal: the render itself still succeeds.
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         outside,
         snapshot(&case.outside)?,
         "nothing outside was removed"
     );
+    Ok(())
+}
+
+/// #2077: a relative `HOME` is not a home. `render --apply` stops before any write (exit 69,
+/// "not supported"), and nothing lands outside the repo, not even under the relative path.
+#[test]
+fn render_apply_with_a_relative_home_stops_before_writing_anything() -> TestResult {
+    let case = Contained::new("contain-relative-home")?;
+    let before = snapshot(&case.world.repo)?;
+    let outside = snapshot(&case.outside)?;
+    let backups = snapshot(&case.world.backups)?;
+    let out = Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+        .args(["render", "--apply"])
+        .current_dir(&case.world.repo)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", "relative-home")
+        .env("NAVORI_BACKUP_ROOT", &case.world.backups)
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()?;
+    assert_eq!(out.status.code(), Some(69), "{out:?}");
+    let stderr = String::from_utf8(out.stderr)?;
+    assert!(
+        stderr.contains("this case is not supported") && stderr.contains("Nothing was written"),
+        "{stderr}"
+    );
+    assert!(out.stdout.is_empty());
+    assert_eq!(before, snapshot(&case.world.repo)?, "the repo is untouched");
+    assert_eq!(outside, snapshot(&case.outside)?);
+    assert_eq!(backups, snapshot(&case.world.backups)?, "no backup either");
     Ok(())
 }
 
