@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:7144e13fef2dcb5d8e5839d8745d8b4f833f82cbf0eb5818db40d4dc25ab1d0b impl=sha256:5ef440793cabf8dcbb901dcdbe55e6bc3e402511710e0af9e69e66b9e53affaa
-# navori:managed start id="guard-destructive-base" hash="5266c255" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:9915b1d2c8eb791a89537631470f921083e610f50965d371fdf4dda0365d3667 impl=sha256:5ef440793cabf8dcbb901dcdbe55e6bc3e402511710e0af9e69e66b9e53affaa
+# navori:managed start id="guard-destructive-base" hash="d050b327" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -1363,7 +1363,7 @@ navori_inert_live() {
 # Over-reading here only falls back to scanning the whole command, i.e. to the
 # pre-#462 behaviour: the safe side.
 _hd_whole=0
-if printf '%s' "$skeleton" | sed -E "s/'[^']*'//g" | grep -qE '\$\(|`'; then
+if grep -qE '\$\(|`' <<<"$(printf '%s' "$skeleton" | sed -E "s/'[^']*'//g")"; then
   _hd_whole=1
 else
   # Fast path, same idea as the `<<` one above: probe 2 costs two processes on
@@ -1371,7 +1371,7 @@ else
   # somewhere in the first place.
   case "$skeleton" in
     *'$('* | *'`'*)
-      if printf '%s' "$skeleton" | grep -oE '"[^"]*"' | grep -qE '\$\(|`'; then
+      if grep -qE '\$\(|`' <<<"$(printf '%s' "$skeleton" | grep -oE '"[^"]*"')"; then
         _hd_whole=1
       fi
       ;;
@@ -1428,7 +1428,7 @@ _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Z
 # over-reads, which only fall back to the whole command: `echo "a; $(date)"` (unquoting exposes
 # the `;`) and a leading `v=$(node -v)` (the inner `node` follows the `VAR=` prefix).
 _hd_tell=0
-if _hd_tell_text "$skeleton" | grep -qE "$_hd_exec"; then
+if grep -qE "$_hd_exec" <<<"$(_hd_tell_text "$skeleton")"; then
   _hd_tell=1
 fi
 if [ "$_hd_whole" = 1 ] || [ "$_hd_tell" = 1 ]; then

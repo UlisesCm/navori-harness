@@ -4,7 +4,7 @@ description: Strict reviewer — approves or rejects a diff against CLAUDE.md an
 tools: Read, Glob, Grep, Bash, Write, mcp__codegraph__*, mcp__engram__mem_search, mcp__engram__mem_get_observation
 model: opus
 effort: low
-maxWords: 3053
+maxWords: 3084
 ---
 
 <!-- navori:managed id="reviewer-base" hash="10131a02" version="0.13.2" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->

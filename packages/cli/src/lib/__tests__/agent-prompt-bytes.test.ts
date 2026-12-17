@@ -31,7 +31,8 @@ const REPO_ROOT = resolve(HERE, "..", "..", "..", "..", "..");
 /** Max rendered bytes per agent, as `.claude/agents/<id>.md`. */
 const RENDERED_BYTE_CEILINGS: Readonly<Record<string, number>> = {
   // Prompt trim: measured 19,299 B × 1.05.
-  reviewer: 20_264,
+  // #2110: +173 B buy the one sentence telling the reviewer a full sign needs a recorded gate run (20,431 B).
+  reviewer: 20_440,
   // The publisher is no longer rendered in this repo (8ea37a6ae), so only the reviewer is measured.
 };
 
