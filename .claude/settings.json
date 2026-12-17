@@ -385,7 +385,6 @@
       "Bash(git stash clear*)",
       "Bash(chmod -R *)",
       "Bash(engram import *)",
-      "Bash(gh issue create:*)",
       "Bash(navori master init:*)",
       "Bash(navori master accept:*)",
       "Bash(navori master reject:*)",
