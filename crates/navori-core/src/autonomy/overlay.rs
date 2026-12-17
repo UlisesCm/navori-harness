@@ -127,6 +127,17 @@ fn add(list: &mut Vec<JsValue>, rules: &[&str]) {
     }
 }
 
+/// The doctrine's `ask` rules, whether or not the project declares `autonomy`: a project rule
+/// may never loosen them.
+pub(crate) fn doctrine_ask() -> impl Iterator<Item = &'static str> {
+    ASK.into_iter().chain(DIRECTOR_ASK)
+}
+
+/// The doctrine's `deny` rules (see [`doctrine_ask`]).
+pub(crate) fn doctrine_deny() -> impl Iterator<Item = &'static str> {
+    DENY.into_iter()
+}
+
 /// Appends the overlay of `config` to the three rule lists the shared collector produced. Without
 /// the key the lists are left as they are.
 pub fn apply(
@@ -137,9 +148,14 @@ pub fn apply(
 ) {
     if let Some(overlay) = permission_overlay(config) {
         add(allow, &overlay.allow);
+        // A rule the project itself lists in `permissions.ask` is its own choice, not the core's.
+        let user_ask = crate::render::project_permissions::user_ask(config);
         ask.retain(|item| {
             !matches!(item, JsValue::String(text)
-                if overlay.ask_remove.iter().any(|rule| text.to_rust().as_deref() == Some(*rule)))
+            if overlay.ask_remove.iter().any(|rule| {
+                text.to_rust().as_deref() == Some(*rule)
+                    && !user_ask.iter().any(|own| own == rule)
+            }))
         });
         add(ask, &overlay.ask);
         add(deny, &overlay.deny);
@@ -231,6 +247,17 @@ mod tests {
         apply(&config("{}"), &mut allow, &mut ask, &mut deny);
         assert_eq!(ask.len(), 1);
         assert!(allow.is_empty());
+    }
+
+    #[test]
+    fn autonomy_overlay_keeps_a_user_ask_for_issue_create() {
+        let (mut allow, mut deny) = (Vec::new(), Vec::new());
+        let mut ask = vec![JsValue::string(ISSUE_CREATE)];
+        let cfg = config(
+            r#"{"autonomy":{"mode":"orchestrated"},"permissions":{"ask":["Bash(gh issue create:*)"]}}"#,
+        );
+        apply(&cfg, &mut allow, &mut ask, &mut deny);
+        assert_eq!(ask.first(), Some(&JsValue::string(ISSUE_CREATE)));
     }
 
     fn built(config_text: &str) -> String {

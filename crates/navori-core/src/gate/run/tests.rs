@@ -792,6 +792,7 @@ fn forced(world: &World, repo: &Path, force: bool) -> (i32, String) {
     }
 }
 
+// Divergence: gate-full-last-full-state
 #[test]
 fn a_red_full_run_drops_the_full_green_of_its_bytes_and_writes_last_full() {
     let world = World::new("last-full");

@@ -1,8 +1,9 @@
 //! `navori gate probe [--index|--clean] [--cwd <dir>]`, native (spec 0059 D33, R56).
 //!
 //! Exit 0 on a cached green `fast` (or covering `full`) for these bytes, 1 otherwise; it never
-//! runs the chain and writes nothing. The only output is the advisory config warnings
-//! `readConfig` prints on stderr. Whatever Rust cannot reproduce exactly — an argv citty might
+//! runs the chain and writes nothing. It prints one verdict line on stdout in every mode (#2129:
+//! a bare exit 1 left the user guessing), plus the advisory config warnings `readConfig` prints on
+//! stderr. Whatever Rust cannot reproduce exactly — an argv citty might
 //! read differently, a config or record [`js_json`](navori_core::js_json) does not model —
 //! returns `None` before any output, and the invocation goes to the TS.
 
@@ -101,7 +102,7 @@ fn command(data: &JsValue, kind: &str) -> Result<Option<String>, ()> {
     }
 }
 
-/// What `gate probe` answers: exit code, stdout line (only `--full` prints one) and stderr lines.
+/// What `gate probe` answers: exit code, the stdout verdict line and stderr lines.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Answer {
     pub code: u8,
@@ -132,9 +133,19 @@ pub(crate) fn answer(
     mode: ProbeMode,
     full: bool,
 ) -> Option<Answer> {
+    let label = match mode {
+        _ if full => "navori gate probe --full",
+        ProbeMode::Clean => "navori gate probe --clean",
+        ProbeMode::Index => "navori gate probe --index",
+        _ => "navori gate probe",
+    };
     let miss = |warnings: Vec<String>| Answer {
         code: 1,
-        stdout: full.then(|| FULL_MISS.to_owned()),
+        stdout: Some(if full {
+            FULL_MISS.to_owned()
+        } else {
+            format!("{label}: no green fast gate for these bytes")
+        }),
         warnings,
     };
     let Ok(repo) = checkout_root(cwd, process_cwd, env) else {
@@ -148,7 +159,13 @@ pub(crate) fn answer(
     };
     let config = config::read(&bytes).ok()?;
     if !config::reuse_green(&config.data) {
-        return Some(miss(config.warnings));
+        let mut answer = miss(config.warnings);
+        if !full {
+            answer.stdout = Some(format!(
+                "{label}: no green fast gate for these bytes (qualityGate.reuseGreen is false)"
+            ));
+        }
+        return Some(answer);
     }
     if full {
         return Some(match cache::probe_full_clean(cwd, process_cwd, env) {
@@ -172,20 +189,22 @@ pub(crate) fn answer(
         process_cwd,
         env,
     };
-    let code = match cache::probe_green(mode, &commands, &ctx) {
-        Probe::Hit => 0,
-        Probe::Miss => 1,
-        Probe::Delegate => return None,
-    };
-    Some(Answer {
-        code,
-        stdout: None,
-        warnings: config.warnings,
-    })
+    match cache::probe_green(mode, &commands, &ctx) {
+        Probe::Hit => Some(Answer {
+            code: 0,
+            stdout: Some(format!("{label}: hit (cached green fast for these bytes)")),
+            warnings: config.warnings,
+        }),
+        Probe::Miss => Some(miss(config.warnings)),
+        Probe::Delegate => None,
+    }
 }
 
 /// Runs `args` (`gate probe …`); an argv it does not read is an unmodeled stop.
 pub fn run(call: &crate::NativeCall<'_>) -> crate::Outcome {
+    if let Some(help) = crate::gate::leaf_help(call.args) {
+        return crate::Outcome::Exit(help.emit());
+    }
     crate::outcome_or(run_args(call.args), crate::cause::CauseId::GateProbe)
 }
 

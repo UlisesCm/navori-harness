@@ -114,6 +114,9 @@ fn kind_of(args: &[OsString]) -> Option<GateKind> {
 
 /// Runs `args` (`gate fast|full …`), or stops with the cause that this version cannot answer.
 pub fn run(call: &crate::NativeCall<'_>) -> crate::Outcome {
+    if let Some(help) = crate::gate::leaf_help(call.args) {
+        return crate::Outcome::Exit(help.emit());
+    }
     match run_args(call.args) {
         Ok(code) => crate::Outcome::Exit(code),
         Err(id) => crate::Outcome::Unmodeled(id),

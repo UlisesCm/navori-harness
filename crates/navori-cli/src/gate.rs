@@ -74,9 +74,53 @@ const ROOT: Parent<'static> = Parent {
     version: Some(navori_core::VERSION),
 };
 
-/// `gate` alone (citty's missing-positional error) or `gate --help`/`-h`; `None` for anything
-/// else, or where the usage cannot be rendered like the TS.
+/// Flags of the `gate` leaf that take a value: a `--help` right after one is its value.
+const VALUE_FLAGS: [&str; 5] = ["cwd", "dir", "target", "review-feature", "review-nonce"];
+
+/// `gate <fast|full|probe|foreign> ... --help|-h` (#2129): the one `gate` leaf usage, the same
+/// text `gate --help` prints, because citty has a single leaf for every kind. Only a standalone
+/// token before `--` counts, never the value of a flag that takes one without `=`.
+pub(crate) fn leaf_help(args: &[OsString]) -> Option<Output> {
+    let [gate, kind, rest @ ..] = args else {
+        return None;
+    };
+    if gate != "gate" || !matches!(kind.to_str()?, "fast" | "full" | "probe" | "foreign") {
+        return None;
+    }
+    let mut takes_value = false;
+    for token in rest {
+        let token = token.to_str()?;
+        if takes_value {
+            takes_value = false;
+            continue;
+        }
+        match token {
+            "--" => return None,
+            "--help" | "-h" => return usage_with(None),
+            _ => {
+                takes_value = token
+                    .strip_prefix("--")
+                    .is_some_and(|name| VALUE_FLAGS.contains(&name));
+            }
+        }
+    }
+    None
+}
+
+/// The usage output, where it can be rendered like the TS (see the module doc).
+fn usage_with(error: Option<String>) -> Option<Output> {
+    let cwd = std::env::current_dir().ok()?;
+    cwd.to_str()?
+        .is_ascii()
+        .then(|| Output::usage(&GATE_LEAF, ROOT, error))
+}
+
+/// `gate` alone (citty's missing-positional error) or `gate --help`/`-h`, or a kind's `--help`;
+/// `None` for anything else, or where the usage cannot be rendered like the TS.
 fn usage(args: &[OsString]) -> Option<Output> {
+    if let Some(output) = leaf_help(args) {
+        return Some(output);
+    }
     let cwd = std::env::current_dir().ok()?;
     if !cwd.to_str()?.is_ascii() {
         return None;
@@ -144,7 +188,7 @@ fn route(call: &NativeCall<'_>, kind: &OsString, rest: &[OsString]) -> Outcome {
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
-    use super::{GATE_LEAF, ROOT, run, unknown_kind, usage};
+    use super::{GATE_LEAF, ROOT, leaf_help, run, unknown_kind, usage};
     use crate::cause::CauseId;
     use crate::help::{Paint, render_usage};
     use crate::{NativeCall, Outcome};
@@ -185,6 +229,35 @@ mod tests {
             unknown_kind("x"),
             "navori gate: unknown kind \"x\" (expected fast | full | probe | foreign)\n"
         );
+    }
+
+    #[test]
+    fn leaf_help_prints_the_gate_usage_for_every_kind() {
+        let cwd = std::env::current_dir().expect("cwd");
+        assert!(cwd.to_str().expect("utf8").is_ascii());
+        let expected = usage(&["gate".into(), "--help".into()]).expect("gate help");
+        for kind in ["fast", "full", "probe", "foreign"] {
+            for flag in ["--help", "-h"] {
+                let args: Vec<OsString> = vec!["gate".into(), kind.into(), flag.into()];
+                let help = leaf_help(&args).expect("leaf help");
+                assert_eq!((help.code, help.stderr.as_str()), (0, ""), "{kind} {flag}");
+                assert_eq!(help.stdout, expected.stdout, "{kind} {flag}");
+            }
+        }
+        let later: Vec<OsString> = ["gate", "full", "--force", "--help"]
+            .map(OsString::from)
+            .into();
+        assert!(leaf_help(&later).is_some());
+        // A flag value, after `--`, or a plain run is not a help request.
+        for other in [
+            &["gate", "probe", "--cwd", "--help"][..],
+            &["gate", "full", "--", "--help"],
+            &["gate", "fast"],
+            &["gate", "other", "--help"],
+        ] {
+            let args: Vec<OsString> = other.iter().map(OsString::from).collect();
+            assert!(leaf_help(&args).is_none(), "{other:?}");
+        }
     }
 
     #[test]

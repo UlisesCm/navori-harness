@@ -14014,25 +14014,25 @@ exit 0
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-destructive.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/guard-destructive.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-destructive.sh\"; [ -f \"$f\" ] || { printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/guard-destructive.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here\"}}'; exit 0; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/guard-destructive.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
             "timeout": 10,
             "statusMessage": "navori: guard-destructive"
           },
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/comment-draft-confirm.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/comment-draft-confirm.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/comment-draft-confirm.sh\"; [ -f \"$f\" ] || { printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/comment-draft-confirm.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here\"}}'; exit 0; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/comment-draft-confirm.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
             "timeout": 10,
             "statusMessage": "navori: comment-draft-confirm"
           },
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-publisher-confirm.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/pr-publisher-confirm.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-publisher-confirm.sh\"; [ -f \"$f\" ] || { printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/pr-publisher-confirm.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here\"}}'; exit 0; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/pr-publisher-confirm.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
             "timeout": 10,
             "statusMessage": "navori: pr-publisher-confirm"
           },
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/quality-gate-pre-commit.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/quality-gate-pre-commit.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/quality-gate-pre-commit.sh\"; [ -f \"$f\" ] || { printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/quality-gate-pre-commit.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here\"}}'; exit 0; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/quality-gate-pre-commit.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
             "timeout": 600,
             "statusMessage": "navori: quality-gate fast"
           }
@@ -14043,7 +14043,7 @@ exit 0
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/subagent-no-background.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/subagent-no-background.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/subagent-no-background.sh\"; [ -f \"$f\" ] || { printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/subagent-no-background.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here\"}}'; exit 0; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/subagent-no-background.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
             "timeout": 10,
             "statusMessage": "navori: subagent-no-background"
           }
@@ -14054,7 +14054,7 @@ exit 0
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/pii-egress-guard.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/pii-egress-guard.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/pii-egress-guard.sh\"; [ -f \"$f\" ] || { printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/pii-egress-guard.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here\"}}'; exit 0; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/pii-egress-guard.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
             "timeout": 10,
             "statusMessage": "navori: pii-egress-guard"
           }
@@ -14065,7 +14065,7 @@ exit 0
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/general-purpose-confirm.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/general-purpose-confirm.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/general-purpose-confirm.sh\"; [ -f \"$f\" ] || { printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/general-purpose-confirm.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here\"}}'; exit 0; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/general-purpose-confirm.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
             "timeout": 10,
             "statusMessage": "navori: general-purpose-confirm"
           }
@@ -14078,7 +14078,7 @@ exit 0
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/managed-drift-watch.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/managed-drift-watch.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/managed-drift-watch.sh\"; [ -f \"$f\" ] || { echo 'navori: .claude/hooks/managed-drift-watch.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here' >&2; exit 1; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/managed-drift-watch.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
             "timeout": 10,
             "statusMessage": "navori: managed-block drift"
           }
@@ -14089,7 +14089,7 @@ exit 0
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/subagent-stop-handoff.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/subagent-stop-handoff.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/subagent-stop-handoff.sh\"; [ -f \"$f\" ] || { echo 'navori: .claude/hooks/subagent-stop-handoff.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here' >&2; exit 1; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/subagent-stop-handoff.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
             "timeout": 15,
             "statusMessage": "navori: handoff check"
           }
@@ -14102,7 +14102,7 @@ exit 0
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/bash-outcome-watch.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/bash-outcome-watch.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/bash-outcome-watch.sh\"; [ -f \"$f\" ] || { echo 'navori: .claude/hooks/bash-outcome-watch.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here' >&2; exit 1; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/bash-outcome-watch.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
             "timeout": 10,
             "statusMessage": "navori: repeat failure advice"
           }
@@ -14115,7 +14115,7 @@ exit 0
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/session-start-context.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/session-start-context.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/session-start-context.sh\"; [ -f \"$f\" ] || { echo 'navori: .claude/hooks/session-start-context.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here' >&2; exit 1; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/session-start-context.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
             "timeout": 15,
             "statusMessage": "navori: session context"
           }
@@ -14127,7 +14127,7 @@ exit 0
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/worktree-reclaim.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/worktree-reclaim.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/worktree-reclaim.sh\"; [ -f \"$f\" ] || { echo 'navori: .claude/hooks/worktree-reclaim.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here' >&2; exit 1; }; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/worktree-reclaim.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
             "timeout": 30,
             "statusMessage": "navori: reclaim worktrees"
           }

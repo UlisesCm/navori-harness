@@ -841,5 +841,48 @@
       "crates/navori-core/src/diagnose/receipt.rs::governing_full_gate_follows_the_base",
       "crates/navori-oracle-tests/tests/acceptance_0070.rs::step_3b_a_red_full_gate_blocks_the_full_sign"
     ]
+  },
+  {
+    "id": "gate-full-last-full-state",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "#2110",
+    "introducedBy": "2fa4e715fc1d6761f94ab2c4a1a241c85772f982",
+    "reason": "A full gate run leaves .navori/state/gate/last-full.json (its last outcome, read by receipt sign to word a refusal); the pinned TS writes no such file.",
+    "rustTests": [
+      "crates/navori-core/src/gate/run/tests.rs::a_red_full_run_drops_the_full_green_of_its_bytes_and_writes_last_full"
+    ],
+    "cases": {
+      "gate-full:verde": "sha256:efbdc4cf48a473d4aaa967d3a3f4e2fa5428a02cb95dc334a8fb1761a8b5af41"
+    }
+  },
+  {
+    "id": "gate-probe-verdict-line",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "#2129",
+    "introducedBy": "18f8dfa75f64c82d8b104d62b18b711009b3f873",
+    "reason": "gate probe prints one verdict line on stdout in every mode (hit or miss, --clean and --index included); the pinned TS stays silent and answers only with the exit code. Exit codes are unchanged.",
+    "rustTests": [
+      "crates/navori-cli/tests/unmodeled.rs::gate_probe_prints_a_verdict_and_the_leaves_answer_help"
+    ],
+    "cases": {
+      "gate-probe:sin-cache": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:sin-cache-clean": "sha256:a73f529d9406e30ce618f2ee472e142551678bdda714132b59204d40354b3dbe",
+      "gate-probe:sin-config": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:fuera-del-checkout": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:limpio": "sha256:aad6df6ef6d5f65217d85083547b83abf9f114b2f492ad5cc127db0e6c447f93",
+      "gate-probe:limpio-index": "sha256:17de75a04ee15794d4e82e0475e2644ef9108e8da0295c592b370938363e5eaa",
+      "gate-probe:limpio-clean": "sha256:96abfbad4d8104c84636452a8ce3aecde8fcfa118610a921cb7b852f85af850b",
+      "gate-probe:limpio-cwd-subdir": "sha256:96abfbad4d8104c84636452a8ce3aecde8fcfa118610a921cb7b852f85af850b",
+      "gate-probe:full-cubre-fast": "sha256:96abfbad4d8104c84636452a8ce3aecde8fcfa118610a921cb7b852f85af850b",
+      "gate-probe:sucio": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:sucio-index": "sha256:17de75a04ee15794d4e82e0475e2644ef9108e8da0295c592b370938363e5eaa",
+      "gate-probe:sucio-clean": "sha256:a73f529d9406e30ce618f2ee472e142551678bdda714132b59204d40354b3dbe",
+      "gate-probe:sucio-staged-index": "sha256:0ab5b1fa90645fdecfc7f5235c023e05b05b7081b113c9bce9dfaac4efc1b949",
+      "gate-probe:untracked-clean": "sha256:a73f529d9406e30ce618f2ee472e142551678bdda714132b59204d40354b3dbe",
+      "gate-probe:record-ilegible": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:flag-no-portado": "sha256:aad6df6ef6d5f65217d85083547b83abf9f114b2f492ad5cc127db0e6c447f93"
+    }
   }
 ]

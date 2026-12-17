@@ -52,6 +52,7 @@ pub mod plan;
 pub mod plugin_scripts;
 pub mod plugins;
 pub mod presets;
+pub mod project_permissions;
 pub mod prose;
 pub mod prune;
 pub mod removable;
