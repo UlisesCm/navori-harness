@@ -884,5 +884,23 @@
       "gate-probe:record-ilegible": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
       "gate-probe:flag-no-portado": "sha256:aad6df6ef6d5f65217d85083547b83abf9f114b2f492ad5cc127db0e6c447f93"
     }
+  },
+  {
+    "id": "receipt-batch-surface",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "#2132",
+    "introducedBy": "c81999d0d9f06e50714c600416dc027b1c960132",
+    "reason": "receipt gains the native-only subcommand batch (prints the batch paths no member sealed review covers): the group usage line and command list name it. The pinned TS has no receipt batch.",
+    "rustTests": [
+      "crates/navori-cli/src/receipt_usage.rs::every_usage_is_the_ts_one_byte_for_byte"
+    ],
+    "cases": {
+      "receipt:group-no-command": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
+      "receipt:group-help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
+      "receipt:group-help-short": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
+      "receipt:group-unknown": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
+      "receipt:group-unknown-help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1"
+    }
   }
 ]

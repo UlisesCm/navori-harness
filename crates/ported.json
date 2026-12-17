@@ -54,6 +54,7 @@
     { "path": ["gate"], "flags": ["cwd", "clean", "dir", "force", "h", "help", "index", "review-feature", "review-nonce", "target"] },
     { "path": ["receipt", "sign"], "flags": ["cwd", "dir", "feature", "gate-ran", "h", "help", "json", "milestone", "phase", "spec", "target"] },
     { "path": ["receipt", "check"], "flags": ["cwd", "dir", "feature", "h", "help", "include-consumed", "json", "milestone", "phase", "spec", "target"] },
+    { "path": ["receipt", "batch"], "flags": ["cwd", "h", "help", "json", "member", "target"] },
     { "path": ["receipt", "gate"], "flags": ["cwd", "dir", "feature", "h", "help", "json", "milestone", "phase", "spec", "target"] },
     { "path": ["receipt", "ci"], "flags": ["cwd", "dir", "feature", "h", "help", "json", "pr", "target", "wait"] },
     { "path": ["receipt", "review", "begin"], "flags": ["cwd", "dir", "h", "help", "json", "target"] },

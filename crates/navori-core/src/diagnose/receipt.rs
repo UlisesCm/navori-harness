@@ -35,7 +35,7 @@ pub const LOCKFILES: [&str; 5] = [
 pub(super) const SCOPED_GATE: &str = "scoped";
 
 /// `PROGRESS_DIRS` (`primitives/progress-dirs.ts`).
-const PROGRESS_DIRS: [&str; 4] = [
+pub(super) const PROGRESS_DIRS: [&str; 4] = [
     ".claude/progress/",
     ".codex/progress/",
     ".navori/state/",
@@ -559,7 +559,13 @@ pub(super) fn read_receipt(path: &str) -> Step<Receipt> {
         return Err(Stop::Message("receipt is absent".into()));
     }
     let bytes = std::fs::read(path).map_err(|_| Stop::Unmodeled)?;
-    let text = String::from_utf8(bytes).map_err(|_| Stop::Unmodeled)?;
+    parse_receipt(&bytes)
+}
+
+/// `readReceiptFile`'s parsing half, over bytes the caller already read (so it can hash the very
+/// bytes it parses).
+pub(super) fn parse_receipt(bytes: &[u8]) -> Step<Receipt> {
+    let text = String::from_utf8(bytes.to_vec()).map_err(|_| Stop::Unmodeled)?;
     let mut lines = text.split('\n');
     let malformed = || Stop::Message("receipt is malformed".into());
     let first = lines.next().unwrap_or_default();

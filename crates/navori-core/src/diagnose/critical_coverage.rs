@@ -29,7 +29,7 @@ pub struct CriticalCoverage {
 }
 
 /// Whether `file` is inside the critical `entry`: a glob match, or the file or directory itself.
-fn entry_matches(entry: &str, file: &str) -> bool {
+pub(crate) fn entry_matches(entry: &str, file: &str) -> bool {
     if matches_critical_paths(&[file.to_owned()], &[entry.to_owned()]) {
         return true;
     }
@@ -60,6 +60,13 @@ fn strings(config: &Config, key: &str) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+/// `project.criticalPaths` then `project.criticalAreas`, as the coverage scan reads them.
+pub(crate) fn critical_entries(config: &Config) -> Vec<String> {
+    let mut entries = strings(config, "criticalPaths");
+    entries.extend(strings(config, "criticalAreas"));
+    entries
 }
 
 /// The coverage of `entries` over `files`, when it is above the threshold. Prose entries (no
@@ -155,8 +162,7 @@ pub fn scan_critical_coverage(
     runner: &dyn ProcessRunner,
     env: &Env,
 ) -> Result<Option<CriticalCoverage>, Unmodeled> {
-    let mut entries = strings(config, "criticalPaths");
-    entries.extend(strings(config, "criticalAreas"));
+    let entries = critical_entries(config);
     if entries.is_empty() {
         return Ok(None);
     }
