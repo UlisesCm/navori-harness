@@ -1,4 +1,4 @@
-# navori:native-hook v=1 file=sha256:741d2007b2223223a1cccf1b0ade99d0065f69833d8e14d76291bdef2be4162f impl=sha256:a655e3a9898a7a3dbad32a0d07d7e8d45aef94628cdcf5fc19ccc098a5623efb
+# navori:native-hook v=1 file=sha256:2926f085526a46387ce932aad94e09f011f9fe43919f94cca7d9c5f4e17ab170 impl=sha256:d39b532852e15358f0854a993bfc3b29e361135d1cc40512d08b445669577dd1
 # navori:managed start id="autonomy-guard-base" hash="df49526c" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
