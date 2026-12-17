@@ -900,7 +900,8 @@
       "receipt:group-help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
       "receipt:group-help-short": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
       "receipt:group-unknown": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
-      "receipt:group-unknown-help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1"
+      "receipt:group-unknown-help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
+      "surface:receipt_--help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1"
     }
   }
 ]
