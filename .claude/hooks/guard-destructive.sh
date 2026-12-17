@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:7db027b16da7f236c12ad5080197ea9b6d11f05fc8addd3d863815668d50ea42 impl=sha256:5ef440793cabf8dcbb901dcdbe55e6bc3e402511710e0af9e69e66b9e53affaa
-# navori:managed start id="guard-destructive-base" hash="0c264b48" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:ab0597b332f3942c3c0fedbf508772ebee9163191733fbe3ad61dfe88142b229 impl=sha256:71a8330ebb3a9bab10ef4a97ae71ea2aac62c02484ac443e6b4ffcc5fb2b09c9
+# navori:managed start id="guard-destructive-base" hash="1ba82d28" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -1361,7 +1361,8 @@ navori_inert_skeleton
 #
 # IDENTIFIERS. `git config user.email` and the comma-separated env var `NAVORI_PERSONAL_IDS`
 # (entries shorter than 4 characters are ignored; one longer than 1024 characters, after
-# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded). No identifier resolvable → no verdict.
+# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded; so is a list of more
+# than 256 identifiers, git email included, reusing the generic "could not verify" text). No identifier resolvable → no verdict.
 # Matching is a case-insensitive literal (`grep -iF`) of each identifier plus its URL-encoded
 # forms (`@`→`%40`, `+`→`%2B`, space→`%20`/`+`).
 #
@@ -1382,6 +1383,9 @@ navori_inert_skeleton
 #     cannot be recalled; the message names the rule and the source, and the route is a generic identifier.
 #   - a check that could not complete after the gate matched: hard — fail closed, nothing was verified.
 _pii_nl=$'\n'
+# Most identifiers (git email included) one evaluation looks for; more is "could not verify".
+# MUST equal `MAX_IDS` in crates/navori-hooks/src/shell/pii_egress.rs.
+_pii_max_ids=256
 # `é` as two bytes: `${#_pii_mb}` is 1 in a multibyte locale and 2 in C.
 _pii_mb=$'\303\251'
 # 0 when line $1 is valid UTF-8 (what Rust's `str::from_utf8` accepts) and at most 4098 bytes
@@ -1439,13 +1443,15 @@ _pii_local() {
   return 1
 }
 
+# The array is appended by index from 1 (`_l[_n]=`), never `+=(…)`: bash 3.2 copies the whole array
+# on each `+=(…)` (#1906). Index 1 is the first element in zsh too; bash simply leaves 0 unset.
 # Subshell body, last step: resolve the identifiers (at most one fork, only for an external
 # request) and look for them in text $1. Exit 0 no hit · 41 hit on git user.email · 42 hit on
 # NAVORI_PERSONAL_IDS.
 navori_pii_verdict() {
-  local _texts="$1" _ids="" _email _v _line _src _l=()
+  local _texts="$1" _ids="" _email _v _line _src _l=() _n=0
   _email=$(git config user.email 2>/dev/null || true)
-  [ "${#_email}" -lt 4 ] || _l+=("g:${_email}")
+  [ "${#_email}" -lt 4 ] || { _n=$((_n + 1)); _l[_n]="g:${_email}"; }
   if [ -n "${NAVORI_PERSONAL_IDS:-}" ]; then
     # Byte-wise split (`LC_ALL=C` on `tr` and on `read`): BSD `tr` stops at an invalid byte in a
     # UTF-8 locale, and Bash 5.2's `read` swallows the newline after an incomplete sequence
@@ -1453,10 +1459,12 @@ navori_pii_verdict() {
     while LC_ALL=C IFS= read -r _v; do
       _v="${_v#"${_v%%[![:space:]]*}"}"
       _v="${_v%"${_v##*[![:space:]]}"}"
-      [ "${#_v}" -lt 4 ] || _l+=("e:${_v}")
+      [ "${#_v}" -lt 4 ] || { _n=$((_n + 1)); _l[_n]="e:${_v}"; }
     done <<<"$(printf '%s' "$NAVORI_PERSONAL_IDS" | LC_ALL=C tr ',' '\n')"
   fi
   [ "${#_l[@]}" -gt 0 ] || exit 0
+  # More than the cap: could not verify, before any grep (native: `MAX_IDS`, same value).
+  [ "${#_l[@]}" -le "$_pii_max_ids" ] || exit 1
   _ids=$(printf '%s\n' "${_l[@]}")
   # Multibyte locale: a line over the byte cap, or one that is not valid UTF-8, is "could not
   # verify" before anything is matched or cut (native: `pii_egress::verdict`, same order).
