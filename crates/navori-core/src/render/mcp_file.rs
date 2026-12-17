@@ -103,6 +103,44 @@ fn merge_server_entry(existing: Option<&JsValue>, desired: &JsValue) -> JsValue 
     JsValue::Object(out)
 }
 
+/// Whether this render leaves navori's own `.mcp.json` with no server in it: the file carries the
+/// `$navori` stamp (so nothing in it was ever the user's) and the plan rewrites it to an empty
+/// registry. A fresh render without the plugin has no such file, so the render deletes it.
+#[must_use]
+pub fn vacates_mcp_file(
+    view: &dyn RepoView,
+    enabled: &[LoadedPlugin],
+    disabled: &[LoadedPlugin],
+    floor: Option<&str>,
+    force: bool,
+    lang: Lang,
+) -> bool {
+    let Ok(Some(existing)) = read_if_exists(view, MCP_PATH) else {
+        return false;
+    };
+    let stamped = matches!(
+        js_json::parse(&existing),
+        Some(JsValue::Object(object))
+            if matches!(
+                object.get(OWNERSHIP_KEY),
+                Some(JsValue::Object(stamp)) if stamp.get("managed") == Some(&JsValue::Bool(true))
+            )
+    );
+    if !stamped {
+        return false;
+    }
+    let Ok(SettingsPlan::Write { content, .. }) =
+        plan_mcp_registration(view, enabled, disabled, floor, force, lang)
+    else {
+        return false;
+    };
+    let Some(JsValue::Object(next)) = js_json::parse(&content) else {
+        return false;
+    };
+    next.entries().len() == 1
+        && matches!(next.get("mcpServers"), Some(JsValue::Object(servers)) if servers.is_empty())
+}
+
 /// `planMcpRegistration(cwd, enabledPlugins, disabledPlugins, config, force)`.
 ///
 /// # Errors
