@@ -888,7 +888,7 @@
   {
     "id": "remove-matches-a-fresh-render",
     "ref": "#2102",
-    "introducedBy": "556566c27b43d7b63a1940217ec6764a29c76586",
+    "introducedBy": "5736d9a27e86749e962cd9f7e84caac321d57a88",
     "reason": "#2094, #2102: removing a managed block also takes the blank line that set it apart, so remove leaves the spacing a never-injected block has; a .mcp.json the render empties (navori's stamp, no server left) is deleted, so guard-destructive no longer lists it; and the scripts/ directory of .claude, .codex and .pi/navori goes once its last plugin script is removed. The pinned TS leaves the extra blank line, an empty {mcpServers} file with the stale guard signature, and the empty scripts/ directories.",
     "kind": "cli",
     "cases": {
