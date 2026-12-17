@@ -1375,6 +1375,46 @@ fn status_with_codex_survives_a_relative_codex_home_and_a_broken_catalog() -> Te
     Ok(())
 }
 
+/// A `models_cache.json` this CLI cannot model (a `__proto__` key) is read like a broken one: no
+/// slugs, the family fallback, a warning, and no stop (#2081, case 4).
+// Divergence: codex-catalog-unmodeled-is-empty
+#[test]
+fn render_with_an_unmodelable_models_cache_falls_back_with_a_warning() -> TestResult {
+    let fixture = Fixture::rendered("codex-catalog-unmodeled")?;
+    fs::write(
+        fixture.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude","codex"],"language":"en","models":{"implementer":"sonnet"}}"#,
+    )?;
+    fs::create_dir_all(fixture.home.join(".codex"))?;
+    let cache = fixture.home.join(".codex/models_cache.json");
+    fs::write(
+        &cache,
+        r#"{"__proto__":{},"models":[{"slug":"gpt-99-luna"}]}"#,
+    )?;
+    let out = fixture.run(&["render", "--apply"], &[("NO_COLOR", "1")])?;
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        format!("{stdout}{stderr}").contains("uses JSON this CLI cannot read"),
+        "{stdout}{stderr}"
+    );
+    let agent = fs::read_to_string(fixture.repo.join(".codex/agents/implementer.toml"))?;
+    assert!(
+        agent.contains("model = \"gpt-6-luna\""),
+        "the discarded catalog must not choose a model"
+    );
+    // The same file without the unmodelable key resolves through the catalog.
+    fs::write(&cache, r#"{"models":[{"slug":"gpt-99-luna"}]}"#)?;
+    let out = fixture.run(&["render", "--apply"], &[("NO_COLOR", "1")])?;
+    assert_eq!(out.status.code(), Some(0));
+    let agent = fs::read_to_string(fixture.repo.join(".codex/agents/implementer.toml"))?;
+    assert!(agent.contains("model = \"gpt-99-luna\""));
+    Ok(())
+}
+
 /// `doctor` with Codex and a relative `CODEX_HOME`: the TS throws after the intro (exit 1).
 #[test]
 fn doctor_with_codex_refuses_a_relative_codex_home() -> TestResult {

@@ -686,6 +686,22 @@
     "rustOnly": true
   },
   {
+    "id": "codex-catalog-unmodeled-is-empty",
+    "ref": "#2081",
+    "introducedBy": "5bd9bd48ac58aa1f7f6a137146bbd31a18b3a87b",
+    "reason": "A Codex models_cache.json that is valid JSON but that Rust's parser does not model (a __proto__ key, a lone surrogate, nesting past the parser's limit, an overflowing number) is read like invalid JSON: no slugs, so a family falls back to the rendered or last known model, with a render warning and the doctor diagnostic 'catalog not modelable'; the pinned TS reads the slugs it holds. Assumption, not verified against Codex source: Codex writes the file with serde_json, which never emits these constructs. The constructor family without a match still stops.",
+    "kind": "module",
+    "tests": [
+      "codex_profile_parity"
+    ],
+    "rustTests": [
+      "crates/navori-oracle-tests/tests/codex_profile_parity.rs::an_unmodelable_catalog_gives_no_slugs_where_the_ts_reads_them",
+      "crates/navori-core/src/render/codex_catalog.rs::a_catalog_this_parser_cannot_model_gives_no_slugs_and_its_own_diagnostic",
+      "crates/navori-cli/tests/render.rs::render_with_an_unmodelable_models_cache_falls_back_with_a_warning"
+    ],
+    "rustOnly": true
+  },
+  {
     "id": "tools-rust-shadow-retired",
     "ref": "spec 0071",
     "introducedBy": "e708e9e579152c65db28e6c95d17c0da2d7896e4",

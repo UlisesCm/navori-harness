@@ -24,6 +24,7 @@ use crate::markers::{CommentStyle, InjectStatus, extract_managed_content, read_m
 use crate::render::claude_settings::collect_shell_permission_rules;
 use crate::render::codex_agents::{CodexDelegate, collect_codex_agents};
 use crate::render::codex_agents_md::{agents_md_body_in, collect_agents_md, collect_orchestrator};
+use crate::render::codex_catalog::catalog_discarded;
 use crate::render::codex_config::build_codex_config_toml;
 use crate::render::codex_hooks::{codex_hook_extension_target, codex_installed_scripts};
 use crate::render::codex_orphans::{
@@ -320,6 +321,10 @@ fn prepare<'a>(
             if !warnings.contains(diagnostic) {
                 warnings.push(diagnostic.clone());
             }
+        }
+        // #2081: a catalog that parses as JSON but not in this parser gives no slugs.
+        if catalog_discarded(catalog.as_deref()) {
+            warnings.push(i18n::codex_catalog_not_modelable(lang).to_owned());
         }
     }
     // Spec 0043 R8: under `root` a workspace keeps no agents, no hooks and only the skills the

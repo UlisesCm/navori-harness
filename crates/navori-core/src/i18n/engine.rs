@@ -347,6 +347,19 @@ pub fn plugin_load_failed_codex(lang: Lang, id: &str, reason: &str) -> String {
     }
 }
 
+/// Rust-only (#2081): the model catalog is valid JSON this CLI cannot model, so no slug was read.
+#[must_use]
+pub const fn codex_catalog_not_modelable(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "El cat\u{e1}logo de modelos de Codex (models_cache.json) usa JSON que esta CLI no puede leer; se ignora y los modelos usan el \u{fa}ltimo valor conocido."
+        }
+        Lang::En => {
+            "The Codex model catalog (models_cache.json) uses JSON this CLI cannot read; it is ignored and models use the last known value."
+        }
+    }
+}
+
 /// `engine.presetNotFoundCodex(preset)`.
 #[must_use]
 pub fn preset_not_found_codex(lang: Lang, preset: &str) -> String {
