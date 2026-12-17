@@ -277,27 +277,15 @@ fn force_color_and_ci_do_not_delegate_remove() -> TestResult {
     Ok(())
 }
 
-/// Every file under `root` except `navori.config.json`, as path -> bytes. Directories are left out
-/// (a removal leaves the plugin's emptied directory, as a render always has) and the blank lines of
-/// a `CLAUDE.md` are dropped (the removed plugin block leaves one extra blank line).
+/// Every path under `root` except `navori.config.json`, as path -> bytes (a directory has none),
+/// compared byte for byte: a removal leaves what a fresh render without the plugin writes (#2094,
+/// #2102).
 fn rendered_files(root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, Box<dyn Error>> {
-    let mut out = BTreeMap::new();
-    for (path, (_, _, mut content)) in snapshot(root)? {
-        if path.starts_with("navori.config.json") || root.join(&path).is_dir() {
-            continue;
-        }
-        if path.file_name().is_some_and(|name| name == "CLAUDE.md") {
-            let text = String::from_utf8_lossy(&content);
-            content = text
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into_bytes();
-        }
-        out.insert(path, content);
-    }
-    Ok(out)
+    Ok(snapshot(root)?
+        .into_iter()
+        .filter(|(path, _)| !path.starts_with("navori.config.json"))
+        .map(|(path, (_, _, content))| (path, content))
+        .collect())
 }
 
 /// A monorepo admitted as `render --apply` admits it (#2078): `remove` exits 0 natively, drops the
@@ -405,5 +393,52 @@ fn remove_containment_refuses_a_dangling_leaf_link() -> TestResult {
         !missing.exists(),
         "nothing was created behind the link: {out:?}"
     );
+    Ok(())
+}
+
+const ALL_PLUGINS: [&str; 3] = ["tgrep", "codegraph", "acli"];
+
+/// `config` with every engine and the three plugins that touch the most (`tgrep` scripts,
+/// `codegraph` `.mcp.json`, `acli` blocks), minus `without`.
+fn all_engines_config(without: Option<&str>) -> String {
+    let plugins: Vec<String> = ALL_PLUGINS
+        .iter()
+        .filter(|id| Some(**id) != without)
+        .map(|id| format!(r#""{id}":{{"enabled":true}}"#))
+        .collect();
+    format!(
+        r#"{{"name":"demo","preset":"custom","engines":["claude","codex","pi"],"language":"en","plugins":{{{}}}}}"#,
+        plugins.join(",")
+    )
+}
+
+/// `remove <plugin>` leaves the whole tree (files, bytes and directories) a fresh render of the
+/// same config without that plugin writes, for each plugin and every engine (#2094, #2102).
+// Divergence: remove-matches-a-fresh-render
+#[test]
+fn remove_leaves_the_tree_of_a_fresh_render_without_the_plugin() -> TestResult {
+    for plugin in ALL_PLUGINS {
+        let fixture =
+            Fixture::rendered_with(&format!("tree-{plugin}"), &all_engines_config(None), &[])?;
+        let out = fixture.run(&["remove", plugin, "--yes"], &[("NO_COLOR", "1")])?;
+        assert_eq!(out.status.code(), Some(0), "{plugin}");
+        assert!(!fixture.marker.exists(), "{plugin}: handed to the TS");
+        let fresh = Fixture::rendered_with(
+            &format!("tree-{plugin}-fresh"),
+            &all_engines_config(Some(plugin)),
+            &[],
+        )?;
+        let after = rendered_files(&fixture.repo)?;
+        let fresh_files = rendered_files(&fresh.repo)?;
+        let differing: Vec<_> = after
+            .keys()
+            .chain(fresh_files.keys())
+            .filter(|path| after.get(*path) != fresh_files.get(*path))
+            .collect();
+        assert!(
+            differing.is_empty(),
+            "{plugin}: differs from a fresh render: {differing:?}"
+        );
+    }
     Ok(())
 }

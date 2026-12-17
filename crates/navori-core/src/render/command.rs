@@ -1462,6 +1462,38 @@ fn report_blocked_hoists(
     }
 }
 
+/// Drops the `scripts/` directory of an engine once the plugin script navori just removed from it
+/// leaves it empty (#2102). Only a direct parent of a removed file is tried, and a directory with
+/// anything left in it stays.
+fn sweep_emptied_script_dirs(
+    apply: &mut Apply<'_>,
+    repo_root: &Path,
+    removals: &[PendingRemoval],
+) -> Result<(), RenderError> {
+    let mut dirs: Vec<&str> = Vec::new();
+    for removal in removals.iter().filter(|r| !r.recursive) {
+        let Some((dir, file)) = removal.rel_path.rsplit_once('/') else {
+            continue;
+        };
+        if !file.is_empty()
+            && matches!(
+                dir,
+                ".claude/scripts" | ".codex/scripts" | ".pi/navori/scripts"
+            )
+            && !dirs.contains(&dir)
+        {
+            dirs.push(dir);
+        }
+    }
+    for dir in dirs {
+        apply
+            .repo
+            .remove_empty_dir(&repo_root.join(dir))
+            .map_err(|e| RenderError::Thrown(e.to_string()))?;
+    }
+    Ok(())
+}
+
 /// The target's `commit()`: Claude, then each other engine in config order, each with its own
 /// backup (left in its [`ExtraEngine::backup_path`]). Returns Claude's backup and the real
 /// writes across every engine.
@@ -1476,13 +1508,25 @@ pub fn commit_target(
 ) -> Result<(Option<String>, usize), RenderError> {
     let repo_root = scope.cwd;
     let (backup_path, mut real_writes) = match target.claude.as_mut() {
-        Some(claude) => commit_claude(apply, repo_root, claude, lang)?,
+        Some(claude) => {
+            let committed = commit_claude(apply, repo_root, claude, lang)?;
+            sweep_emptied_script_dirs(apply, repo_root, &claude.removals)?;
+            committed
+        }
         None => (None, 0),
     };
     for engine in &mut target.extra_engines {
         let (backup, writes) = match (engine.codex.as_mut(), engine.pi.as_mut()) {
-            (Some(codex), _) => commit_codex(apply, repo_root, codex, lang)?,
-            (_, Some(pi)) => commit_pi(apply, repo_root, pi, lang)?,
+            (Some(codex), _) => {
+                let committed = commit_codex(apply, repo_root, codex, lang)?;
+                sweep_emptied_script_dirs(apply, repo_root, &codex.removals)?;
+                committed
+            }
+            (_, Some(pi)) => {
+                let committed = commit_pi(apply, repo_root, pi, lang)?;
+                sweep_emptied_script_dirs(apply, repo_root, &pi.removals)?;
+                committed
+            }
             _ => commit_prose(apply, repo_root, &engine.plan, lang)?,
         };
         engine.backup_path = backup;

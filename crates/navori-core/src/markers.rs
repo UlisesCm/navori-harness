@@ -626,7 +626,9 @@ pub fn inject_managed_section(
     result(replaced, InjectStatus::Updated)
 }
 
-/// `removeManagedSection`: drops the block and one trailing newline.
+/// `removeManagedSection`: drops the block and one trailing newline. A block set apart by a blank
+/// line on each side (or by one before it at the end of the text) also takes one of them, so the
+/// neighbours keep the spacing they had before the block was injected (#2094).
 #[must_use]
 pub fn remove_managed_section(existing: &str, id: &str, style: CommentStyle) -> String {
     let Some(found) = find_marker(existing, id, style) else {
@@ -636,7 +638,17 @@ pub fn remove_managed_section(existing: &str, id: &str, style: CommentStyle) -> 
     if existing.as_bytes().get(end) == Some(&b'\n') {
         end += 1;
     }
-    format!("{}{}", &existing[..found.open_start], &existing[end..])
+    let head = &existing[..found.open_start];
+    let tail = &existing[end..];
+    if head.ends_with("\n\n") {
+        if let Some(rest) = tail.strip_prefix('\n') {
+            return format!("{head}{rest}");
+        }
+        if tail.is_empty() {
+            return head[..head.len() - 1].to_owned();
+        }
+    }
+    format!("{head}{tail}")
 }
 
 /// `removeExtensionSection`: also drops the blank line a hook-extension injection put in front

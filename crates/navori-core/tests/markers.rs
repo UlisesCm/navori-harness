@@ -1,7 +1,7 @@
 //! Marker primitives that do not depend on the parser (spec 0058 T10). The inject/remove parity
 //! lives in `navori-oracle-tests` (T11, T12).
 
-use navori_core::markers::remove_extension_section;
+use navori_core::markers::{CommentStyle, remove_extension_section, remove_managed_section};
 use navori_core::render::context::{Lang, Mode, RenderContext, max_semver};
 
 fn context(floor: Option<&str>) -> RenderContext {
@@ -83,4 +83,21 @@ fn removing_an_extension_block_keeps_every_user_line() -> Result<(), Box<dyn std
         assert_eq!(remove_extension_section(expected, id), expected, "{name}");
     }
     Ok(())
+}
+
+const BLOCK: &str =
+    "<!-- navori:managed id=\"x\" hash=\"h\" -->\nbody\n<!-- /navori:managed id=\"x\" -->";
+
+// Covers: R34
+// Divergence: remove-matches-a-fresh-render
+#[test]
+fn removing_a_block_keeps_the_spacing_of_a_never_injected_one() {
+    let remove = |text: &str| remove_managed_section(text, "x", CommentStyle::Html);
+    // Between two blocks or paragraphs: one blank line stays (#2094).
+    assert_eq!(remove(&format!("A\n\n{BLOCK}\n\nB\n")), "A\n\nB\n");
+    // Last in the file: the blank line before it goes too.
+    assert_eq!(remove(&format!("A\n\n{BLOCK}\n")), "A\n");
+    // Not set apart by blank lines: nothing else is touched.
+    assert_eq!(remove(&format!("A\n{BLOCK}\nB\n")), "A\nB\n");
+    assert_eq!(remove(&format!("A\n\n{BLOCK}\nB\n")), "A\n\nB\n");
 }
