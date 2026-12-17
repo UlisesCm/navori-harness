@@ -87,8 +87,7 @@ fn guarded_remove_ignores_the_floor_and_compares_only_against_the_cli() {
                 Some(version) if tuple(version) > tuple(cli) => {
                     assert_eq!(result, Err(Kept::Newer), "{cell}");
                 }
-                // The blank line that set the block apart goes with it (#2094; the TS leaves it).
-                Some(_) => assert_eq!(result, Ok("# Repo\n".to_owned()), "{cell}"),
+                Some(_) => assert_eq!(result, Ok("# Repo\n\n".to_owned()), "{cell}"),
             }
         }
     }

@@ -20,6 +20,7 @@ use std::path::Path;
 use crate::config::effective_config;
 use crate::i18n;
 use crate::js_json::JsValue;
+use crate::markers::tidy_removal_active;
 use crate::render::block_plan::{AssetStatus, PlanEntry, PlanOptions, UpdateAvailable};
 use crate::render::claude_files::{collect_claude_files_scoped, session_state_on};
 use crate::render::claude_md::plan_claude_md;
@@ -303,8 +304,9 @@ pub fn plan_claude_engine(
         .skills
         .extend(hoists.iter().map(|h| h.unit.clone()));
     // A `.mcp.json` this render empties is deleted below, so the seal never names it (#2102).
-    let mcp_vacated =
-        !trimmed && vacates_mcp_file(view, &enabled, &disabled, floor, options.force, lang);
+    let mcp_vacated = !trimmed
+        && tidy_removal_active()
+        && vacates_mcp_file(view, &enabled, &disabled, floor, options.force, lang);
     let mut excluded = options.extra_excluded.clone();
     if mcp_vacated {
         excluded.push(MCP_PATH.to_owned());

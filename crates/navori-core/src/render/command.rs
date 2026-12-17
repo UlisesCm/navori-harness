@@ -27,7 +27,7 @@ use crate::config::{Config, HarnessRecord, effective_config, record_harness_vers
 use crate::fs::{Fs, FsError, Syscall, node_message, write_file_atomic};
 use crate::i18n;
 use crate::js_json::{JsObject, JsValue};
-use crate::markers::InjectStatus;
+use crate::markers::{InjectStatus, tidy_removal_active};
 use crate::render::block_plan::PlanOptions;
 use crate::render::claude::{ClaudeEnginePlan, plan_claude_engine, plan_claude_skills};
 use crate::render::claude_skill::compose_fresh_claude_skill;
@@ -1470,6 +1470,9 @@ fn sweep_emptied_script_dirs(
     repo_root: &Path,
     removals: &[PendingRemoval],
 ) -> Result<(), RenderError> {
+    if !tidy_removal_active() {
+        return Ok(());
+    }
     let mut dirs: Vec<&str> = Vec::new();
     for removal in removals.iter().filter(|r| !r.recursive) {
         let Some((dir, file)) = removal.rel_path.rsplit_once('/') else {
