@@ -1090,6 +1090,8 @@ pub fn build_claude_settings(
             ]),
         )]),
     );
+    // The core base's own `ask` rules were not in the collected list the overlay saw.
+    crate::autonomy::overlay::remove_merged_asks(config, &mut s);
     coalesce_hook_matchers(&mut s);
     // `claudePlugins` -> `enabledPlugins`, after the permissions/hooks work so it cannot affect
     // either. Keys sorted by UTF-16 units (like JS `<`); `false` is kept (an explicit disable);
