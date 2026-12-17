@@ -7,7 +7,7 @@ effort: low
 maxWords: 3053
 ---
 
-<!-- navori:managed id="reviewer-base" hash="4f895be2" version="0.13.1" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->
+<!-- navori:managed id="reviewer-base" hash="4f895be2" version="0.13.2" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->
 # Reviewer Agent
 
 Review; **approve or reject**, never edit code.
