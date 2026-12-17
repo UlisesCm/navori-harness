@@ -1346,7 +1346,7 @@ fn status_with_term_linux_stops_unmodeled_unless_json() -> TestResult {
 
 /// `status` of a rendered Claude+Codex repo stays native where the TS dry run degrades to an
 /// unknown pending count (a relative `CODEX_HOME`) or reads a broken model catalog as empty; a
-/// Codex home `config.toml` the two TOML parsers may read differently stops with its own cause.
+/// Codex home `config.toml` that cannot be read is absent (untrusted), not a stop.
 #[test]
 fn status_with_codex_survives_a_relative_codex_home_and_a_broken_catalog() -> TestResult {
     let fixture = Fixture::rendered("status-codex")?;
@@ -1370,8 +1370,8 @@ fn status_with_codex_survives_a_relative_codex_home_and_a_broken_catalog() -> Te
     fs::write(fixture.home.join(".codex/config.toml"), "= broken\n")?;
     let out = fixture.run(&["status"], &[])?;
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(69), "{stderr}");
-    assert!(stderr.contains("(status-codex-home-config)"), "{stderr}");
+    assert_ne!(out.status.code(), Some(69), "{stderr}");
+    assert!(!stderr.contains("not supported"), "{stderr}");
     Ok(())
 }
 

@@ -671,19 +671,17 @@
     "rustOnly": true
   },
   {
-    "id": "codex-home-config-unmodeled",
-    "ref": "spec 0059",
-    "introducedBy": "6413d4a7c5030ddb285123c59c56782ba0947af2",
-    "reason": "doctor and status over a machine ~/.codex/config.toml that the two TOML parsers may read differently (invalid, or valid for only one of them) are not modeled: Rust stops with exit 69 and says 'codex: an invalid ~/.codex/config.toml is not supported yet' (causes doctor-codex-home-config, status-codex-home-config) before any output; the pinned TS reports. No repo checked uses codex.",
-    "kind": "cli",
-    "cases": {
-      "doctor:codex-home-config-invalid": "sha256:19e6a62da676b5b08ea62d33a34fc345cbf2ab7f3f882b84dbbe224146e633b9",
-      "doctor:codex-home-config-leap-second": "sha256:19e6a62da676b5b08ea62d33a34fc345cbf2ab7f3f882b84dbbe224146e633b9",
-      "status:codex-home-config-invalid": "sha256:963b8f8e3b604219db9c8d309375d1feb1ed50b80f900a7917b53f96363f1174",
-      "status:codex-home-config-leap-second": "sha256:963b8f8e3b604219db9c8d309375d1feb1ed50b80f900a7917b53f96363f1174"
-    },
+    "id": "codex-home-config-unparsed-is-untrusted",
+    "ref": "#2081",
+    "introducedBy": "5bd9bd48ac58aa1f7f6a137146bbd31a18b3a87b",
+    "reason": "A machine ~/.codex/config.toml that the toml crate cannot read, or that holds a leap second, is absent (every hook and the project untrusted) in render, doctor and status alike, through one reader; the TS reads it with smol-toml and, in three classes smol-toml takes and the toml crate rejects (an impossible day, a leap day on a non-leap year, a float overflow), says trusted where Rust says untrusted: the safe direction. Render used to trust a file with a leap second; it now reports untrusted, as the TS does.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_toml_parity"
+    ],
     "rustTests": [
-      "crates/navori-cli/src/unmodeled.rs::an_invalid_codex_home_config_says_what_is_not_supported"
+      "crates/navori-oracle-tests/tests/codex_trust_toml_parity.rs::rust_agrees_with_smol_toml_or_fails_closed_on_every_input",
+      "crates/navori-cli/tests/codex_home.rs::an_unreadable_codex_home_config_is_absent_everywhere"
     ],
     "rustOnly": true
   },
