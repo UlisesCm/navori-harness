@@ -1930,7 +1930,7 @@ Only after `APPROVED` and the sealed sidecar (below), run the command below with
 navori receipt sign --feature <feature> --target main --dir .navori/state/handoffs --json
 ```
 
-Continue only on `"status":"ok"`; any other output is an error and no receipt is handed off. `CHANGES_REQUESTED` never signs.
+Continue only on `"status":"ok"`; any other output is an error and no receipt is handed off. `CHANGES_REQUESTED` never signs. A full sign needs `navori gate full` run in THIS worktree over the signed bytes; the literal chain or split steps leave no record: sign `--gate-ran ci` or report `BLOCKED`.
 
 ### Delta re-sign (post-APPROVED)
 

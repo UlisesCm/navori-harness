@@ -148,6 +148,12 @@ fn snapshot(repo: &Path) -> Value {
     let mut files = serde_json::Map::new();
     if let Ok(entries) = fs::read_dir(repo.join(STATE)) {
         for entry in entries.flatten() {
+            // Rust-only evidence for `receipt sign` (#2110): the pinned TS writes no such file.
+            if support::declared("receipt-sign-requires-green-full")
+                && entry.file_name() == "last-full.json"
+            {
+                continue;
+            }
             let text = fs::read_to_string(entry.path()).unwrap_or_default();
             files.insert(
                 entry.file_name().to_string_lossy().into_owned(),

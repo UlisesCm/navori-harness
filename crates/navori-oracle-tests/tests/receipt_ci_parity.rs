@@ -21,6 +21,8 @@ use navori_core::diagnose::receipt_ci::{
     format_ci, verify_receipt_ci,
 };
 use navori_core::diagnose::receipt_sign::{Action, Invocation, execute};
+use navori_core::gate::run::{GateKind, GateOutcome, GateRun, run_gate};
+use navori_core::lockfile::LockOptions;
 use navori_core::plan::evidence::process_env;
 use navori_core::process::RealRunner;
 use serde_json::{Value, json};
@@ -186,7 +188,7 @@ fn base_checkout(base_config: &str) -> Tree {
     tree.write("a.txt", "a\n");
     tree.write("bun.lock", "lock\n");
     tree.write(".gitignore", "yarn.lock\n.navori/\n");
-    tree.write("package.json", "{}\n");
+    tree.write("package.json", "{\"scripts\":{\"ok\":\"echo hello\"}}\n");
     tree.write("navori.config.json", base_config);
     tree.git(&["init", "-q", "-b", "main"]);
     tree.git(&["add", "-A"]);
@@ -215,6 +217,22 @@ fn env_without_ambient() -> Vec<(OsString, OsString)> {
 fn sign(t: &Tree, kind: &'static str) {
     let env = env_without_ambient();
     let tree = t.text();
+    if kind == "full" {
+        // A full sign needs a green full gate on the same bytes (#2110).
+        let req = GateRun {
+            kind: GateKind::Full,
+            force: false,
+            cwd: &t.repo,
+            process_cwd: &t.repo,
+            env: &env,
+            now_millis: None,
+            lock: LockOptions::default(),
+        };
+        match run_gate(&req) {
+            GateOutcome::Done(done) => assert_eq!(done.exit_code, 0, "{}", done.stdout),
+            GateOutcome::Delegate(why) => panic!("the gate delegated: {why}"),
+        }
+    }
     let rendered = execute(&Invocation {
         action: Action::Sign,
         feature: FEATURE,

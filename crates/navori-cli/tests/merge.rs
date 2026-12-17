@@ -683,3 +683,27 @@ fn merge_and_director_are_native_roots_with_usage() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("PR"));
 }
+
+#[test]
+fn merge_reports_a_moved_base_gate_as_stale() -> TestResult {
+    let world = World::new("gatemoved", "merge")?;
+    world.second_review()?;
+    // The base gains a gate after the branch forked and after the receipt was signed.
+    let config = fs::read_to_string(world.repo.join("navori.config.json"))?.replacen(
+        "\"autonomy\"",
+        "\"qualityGate\":{\"fast\":\"true\",\"full\":\"true\"},\"autonomy\"",
+        1,
+    );
+    fs::write(world.repo.join("navori.config.json"), config)?;
+    git(&world.repo, &["commit", "-q", "-am", "chore: gate"])?;
+    git(&world.repo, &["push", "-q", "origin", "dev"])?;
+    let out = world.merge(&world.repo);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("the receipt is stale (gate)"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(world.merge_log().is_empty());
+    Ok(())
+}

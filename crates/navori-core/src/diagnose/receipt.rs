@@ -78,6 +78,45 @@ pub fn evidence_identity(cwd: &Path, gate: &str) -> Result<EvidenceIdentity, Unm
     })
 }
 
+/// Why a branch's `qualityGate.full` is not the base's (#2110).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateMismatch {
+    /// The branch did not touch the gate; the base moved after the fork. Updating the branch fixes it.
+    BaseMoved,
+    /// The branch itself changed or removed the gate: only the owner merges that.
+    BranchChanged,
+}
+
+/// The gate a full receipt proves (#2110): the base's. `base` and `fork` are `qualityGate.full` at
+/// the base tip and at the fork point (`None` when absent), `working` the branch's. A base without
+/// a gate leaves the branch's to govern (a PR may add one); equal gates are the same gate; any
+/// other difference is a [`GateMismatch`], told apart by whether the branch still has the fork
+/// point's gate. `fork` is only called on a difference; its error (an unreadable fork) is the
+/// caller's. Blank text counts as no gate.
+///
+/// # Errors
+/// `E` from `fork`.
+pub fn governing_full_gate<E>(
+    base: Option<&str>,
+    working: &str,
+    fork: impl FnOnce() -> Result<Option<String>, E>,
+) -> Result<Result<String, GateMismatch>, E> {
+    let text = |gate: Option<&str>| match gate {
+        Some(gate) if !js_trim(gate).is_empty() => gate.to_owned(),
+        _ => String::new(),
+    };
+    let base = text(base);
+    let working = text(Some(working));
+    if base.is_empty() || base == working {
+        return Ok(Ok(working));
+    }
+    Ok(Err(if text(fork()?.as_deref()) == working {
+        GateMismatch::BaseMoved
+    } else {
+        GateMismatch::BranchChanged
+    }))
+}
+
 /// One `drift` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Drift {
@@ -735,6 +774,47 @@ mod tests {
     #![allow(clippy::expect_used, clippy::panic, reason = "test fixture")]
 
     use super::*;
+
+    // Divergence: receipt-sign-requires-green-full
+    #[test]
+    fn governing_full_gate_follows_the_base() {
+        let gov = |base: Option<&str>, working: &str, fork: Option<&str>| {
+            governing_full_gate::<()>(base, working, || Ok(fork.map(str::to_owned)))
+                .expect("fork reads")
+        };
+        // No base gate (absent or blank): the branch's governs, a PR may add one.
+        assert_eq!(gov(None, "bun check", None), Ok("bun check".into()));
+        assert_eq!(gov(Some(" \n"), "bun check", None), Ok("bun check".into()));
+        assert_eq!(gov(None, "", None), Ok(String::new()));
+        // Equal gates.
+        assert_eq!(
+            gov(Some("bun check"), "bun check", None),
+            Ok("bun check".into())
+        );
+        // The base moved, the branch kept the fork's gate.
+        assert_eq!(
+            gov(Some("bun check && x"), "bun check", Some("bun check")),
+            Err(GateMismatch::BaseMoved)
+        );
+        // The branch changed or removed it.
+        assert_eq!(
+            gov(Some("bun check"), "true", Some("bun check")),
+            Err(GateMismatch::BranchChanged)
+        );
+        assert_eq!(
+            gov(Some("bun check"), "", Some("bun check")),
+            Err(GateMismatch::BranchChanged)
+        );
+        // The fork had none and the base added one: the branch is behind it.
+        assert_eq!(
+            gov(Some("bun check"), "", None),
+            Err(GateMismatch::BaseMoved)
+        );
+        // An unreadable fork is the caller's error; equal gates never ask for it.
+        let fails = governing_full_gate(Some("a"), "b", || Err::<Option<String>, _>("boom"));
+        assert_eq!(fails, Err("boom"));
+        assert!(governing_full_gate(Some("a"), "a", || Err::<Option<String>, _>("boom")).is_ok());
+    }
 
     #[test]
     fn raw_records_follow_the_ts_pattern() {

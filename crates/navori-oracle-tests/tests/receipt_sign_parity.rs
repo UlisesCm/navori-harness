@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use navori_core::diagnose::receipt_sign::{Action, Invocation, execute};
+use navori_core::gate::run::{GateKind, GateOutcome, GateRun, run_gate};
+use navori_core::lockfile::LockOptions;
 use navori_core::plan::evidence::process_env;
 use navori_core::process::RealRunner;
 use serde_json::json;
@@ -21,6 +23,7 @@ use support::{Shared, cli_module};
 
 const DIR: &str = ".navori/state/handoffs";
 const FEATURE: &str = "feat";
+/// A full sign needs a green run of it in the checkout (#2110): `package.json` carries the script.
 const GATE: &str = "bun run ok";
 const AMBIENT: [&str; 8] = [
     "NAVORI_AUDIT_HOST",
@@ -146,6 +149,7 @@ fn checkout(origin: Origin, docs: bool, ci: bool) -> Tree {
     tree.write("b.txt", b"b\n");
     tree.write("src/a.ts", b"a");
     tree.write("bun.lock", b"lock\n");
+    tree.write("package.json", br#"{"scripts":{"ok":"echo hello"}}"#);
     tree.write("specs/x/spec.md", b"# spec\n");
     tree.write(
         "specs/x/tasks.md",
@@ -242,8 +246,15 @@ fn ts(t: &Tree, c: &Call) -> Reply {
     }
 }
 
-/// `None` when Rust hands the invocation to the TS.
+/// `None` when Rust hands the invocation to the TS. A full sign (explicit or implicit) is first
+/// preceded by a green `gate full` on the same bytes, which the pinned TS never asks for (#2110,
+/// declared as `receipt-sign-requires-green-full`).
 fn rust(t: &Tree, c: &Call) -> Option<Reply> {
+    rust_with(t, c, true)
+}
+
+/// [`rust`], with or without the gate run that precedes a full sign.
+fn rust_with(t: &Tree, c: &Call, gate_first: bool) -> Option<Reply> {
     let mut env: Vec<(OsString, OsString)> = process_env()
         .into_iter()
         .filter(|(k, _)| !AMBIENT.iter().any(|a| k == a))
@@ -253,6 +264,23 @@ fn rust(t: &Tree, c: &Call) -> Option<Reply> {
         env.push(("CODEX_HOME".into(), t.base.join("codex").into()));
     }
     let tree = t.text();
+    if gate_first && !c.check && matches!(c.gate_ran, None | Some("full")) {
+        let req = GateRun {
+            kind: GateKind::Full,
+            force: false,
+            cwd: &t.repo,
+            process_cwd: &t.repo,
+            env: &env,
+            now_millis: None,
+            lock: LockOptions::default(),
+        };
+        match run_gate(&req) {
+            GateOutcome::Done(done) => {
+                assert_eq!(done.exit_code, 0, "{}{}", done.stdout, done.stderr)
+            }
+            GateOutcome::Delegate(why) => panic!("the gate delegated: {why}"),
+        }
+    }
     let rendered = execute(&Invocation {
         action: if c.check { Action::Check } else { Action::Sign },
         feature: FEATURE,
@@ -981,4 +1009,37 @@ fn a_config_readconfig_rejects_is_an_uncaught_throw_on_both_sides() {
         thrown("unreadable");
     }
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+}
+
+/// #2110: Rust refuses a full sign that no green full gate on these bytes backs; the pinned TS signs
+/// it. Declared divergence `receipt-sign-requires-green-full`; Rust's side is pinned in
+/// `gate::cache::tests::full_evidence_classifies_each_cause` and `acceptance_0070`.
+#[test]
+fn a_full_sign_without_a_green_gate_run_is_refused_by_rust_only() {
+    assert!(support::declared("receipt-sign-requires-green-full"));
+    let t = checkout(Origin::None, false, false);
+    dirty(&t);
+    let theirs = ts(&t, &sign());
+    assert_eq!((theirs.code, theirs.stdout.as_str()), (0, "OK\n"));
+    let before = files(&t);
+    reset(&t, &Files::new());
+    let ours = rust_with(&t, &sign(), false).expect("Rust answers natively");
+    assert_eq!(ours.code, 1, "{ours:?}");
+    assert!(
+        ours.stdout.contains("no full gate ran in this checkout"),
+        "{ours:?}"
+    );
+    assert!(files(&t).is_empty(), "a refusal writes no receipt");
+    // After a green run Rust signs the same bytes the TS did; an edit after it is refused again.
+    let signed = rust_with(&t, &sign(), true).expect("Rust answers natively");
+    assert_eq!(signed, theirs);
+    assert_eq!(files(&t), before);
+    t.write("c.txt", b"edited after the gate\n");
+    let stale = rust_with(&t, &sign(), false).expect("Rust answers natively");
+    assert!(
+        stale
+            .stdout
+            .contains("the last full gate ran on other bytes"),
+        "{stale:?}"
+    );
 }

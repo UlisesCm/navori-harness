@@ -827,6 +827,36 @@
     ]
   },
   {
+    "id": "receipt-sign-requires-green-full",
+    "ref": "#2110",
+    "introducedBy": "2fa4e715fc1d6761f94ab2c4a1a241c85772f982",
+    "reason": "A full receipt sign (explicit --gate-ran full, or no flag) refuses unless a green navori gate full ran on the same bytes in this checkout, and its gate is the base's qualityGate.full (a branch that changes its own gate is refused); the pinned TS signs without any gate evidence (#2108). A full gate run also leaves last-full.json (and a non-green one drops the full greens of its bytes), which the pinned TS does not write.",
+    "kind": "module",
+    "tests": [
+      "gate_run_parity",
+      "receipt_sign_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/gate/cache.rs::full_evidence_classifies_each_cause",
+      "crates/navori-core/src/diagnose/receipt.rs::governing_full_gate_follows_the_base",
+      "crates/navori-oracle-tests/tests/acceptance_0070.rs::step_3b_a_red_full_gate_blocks_the_full_sign"
+    ]
+  },
+  {
+    "id": "gate-full-last-full-state",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "#2110",
+    "introducedBy": "2fa4e715fc1d6761f94ab2c4a1a241c85772f982",
+    "reason": "A full gate run leaves .navori/state/gate/last-full.json (its last outcome, read by receipt sign to word a refusal); the pinned TS writes no such file.",
+    "rustTests": [
+      "crates/navori-core/src/gate/run/tests.rs::a_red_full_run_drops_the_full_green_of_its_bytes_and_writes_last_full"
+    ],
+    "cases": {
+      "gate-full:verde": "sha256:efbdc4cf48a473d4aaa967d3a3f4e2fa5428a02cb95dc334a8fb1761a8b5af41"
+    }
+  },
+  {
     "id": "gate-probe-verdict-line",
     "kind": "cli",
     "rustOnly": true,
