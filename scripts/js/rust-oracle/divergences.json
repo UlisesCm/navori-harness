@@ -640,20 +640,6 @@
     "rustOnly": true
   },
   {
-    "id": "codex-plugin-script-not-owned-unmodeled",
-    "ref": "spec 0059",
-    "introducedBy": "6413d4a7c5030ddb285123c59c56782ba0947af2",
-    "reason": "A plugin script destination under codex that exists and is not navori's (nor a newer navori's) is not modeled: Rust stops with exit 69 and says 'codex: a plugin script that navori does not own is not supported yet' (cause render-codex-plugin-script) before writing anything; the pinned TS renders the rest of the harness. No repo checked uses codex with such a file.",
-    "kind": "cli",
-    "cases": {
-      "codex-plugin:script-not-owned": "sha256:759d9aebd4857786bcd39b648634d5cd47631f67b79b69acb841d51f120cf5ee"
-    },
-    "rustTests": [
-      "crates/navori-cli/tests/render.rs::a_plugin_script_navori_does_not_own_stops_with_its_own_cause"
-    ],
-    "rustOnly": true
-  },
-  {
     "id": "conflict-markers-init-refresh",
     "ref": "spec 0071",
     "introducedBy": "0ca48a360b4a72b71091985d28a5fdfa8fd65f0a",

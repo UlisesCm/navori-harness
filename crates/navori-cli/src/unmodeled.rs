@@ -142,11 +142,6 @@ mod tests {
             hooks.contains("(render-codex-plugin-hooks). Nothing was written."),
             "{hooks}"
         );
-        let script = message("sync", CauseId::RenderCodexPluginScript, false);
-        assert!(
-            script.contains("codex: a plugin script that navori does not own is not supported yet"),
-            "{script}"
-        );
     }
 
     #[test]

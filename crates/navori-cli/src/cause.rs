@@ -241,9 +241,6 @@ causes! {
     RenderAll => "render-all",
     /// `render`/`sync` with Codex and a plugin that declares `hooks`. Not modeled on purpose.
     RenderCodexPluginHooks => "render-codex-plugin-hooks",
-    /// `render`/`sync` with Codex and a plugin script on disk that navori does not own. Not modeled
-    /// on purpose.
-    RenderCodexPluginScript => "render-codex-plugin-script",
     /// `sync` with an argv, config or plan this version does not read.
     Sync => "sync",
     /// `codex` reached through a manifest row instead of its group answer.
@@ -263,9 +260,6 @@ impl CauseId {
     pub const fn detail(self) -> Option<&'static str> {
         match self {
             Self::RenderCodexPluginHooks => Some("codex: plugin hooks are not supported yet"),
-            Self::RenderCodexPluginScript => {
-                Some("codex: a plugin script that navori does not own is not supported yet")
-            }
             Self::ConfigureProtoKey => {
                 Some("a `__proto__` key in navori.config.json is not supported")
             }
@@ -504,7 +498,6 @@ mod tests {
                 "render",
                 "render-all",
                 "render-codex-plugin-hooks",
-                "render-codex-plugin-script",
                 "sync",
                 "codex-group",
                 "master-group",
