@@ -23,7 +23,7 @@ diff --git a/packages/cli/src/engines/claude/build-settings.ts b/packages/cli/sr
 index ec08772e3..4c2641aa1 100644
 --- a/packages/cli/src/engines/claude/build-settings.ts
 +++ b/packages/cli/src/engines/claude/build-settings.ts
-@@ -103,8 +103,6 @@ const MASTER_PLAN_CONTEXT_HOOK_DEST = ".claude/hooks/master-plan-context.sh";
+@@ -103,8 +103,6 @@
  const MASTER_ACCEPT_CONFIRM_HOOK_DEST = ".claude/hooks/master-accept-confirm.sh";
  const SESSION_START_HOOK_DEST = ".claude/hooks/session-start-context.sh";
  const MODEL_ADVISOR_HOOK_DEST = ".claude/hooks/model-advisor.sh";
@@ -32,10 +32,36 @@ index ec08772e3..4c2641aa1 100644
  const SUBAGENT_STOP_HOOK_DEST = ".claude/hooks/subagent-stop-handoff.sh";
  const MANAGED_DRIFT_HOOK_DEST = ".claude/hooks/managed-drift-watch.sh";
  const ROUTING_WATCH_HOOK_DEST = ".claude/hooks/routing-watch.sh";
-@@ -621,38 +619,6 @@ export function buildClaudeSettings(
-     });
-   }
- 
+@@ -154,7 +152,20 @@
+         args,
+       }) + "\n"
+     : "";
+-  const run = `f="$CLAUDE_PROJECT_DIR/${scriptRel}"; ${nativeArm}bash -n "$f" 2>/dev/null && exec bash "$f"${args ? ` ${args}` : ""}; `;
++  // #2129: a script that does not exist gets its own reason, not the parse-failure one.
++  const missingWhat = /^[A-Za-z0-9._/-]+$/.test(scriptRel) ? scriptRel : "hook script";
++  const missingReason = `navori: ${missingWhat} is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here`;
++  const missing =
++    event === "PreToolUse"
++      ? `[ -f "$f" ] || { printf '%s\\n' '${JSON.stringify({
++          hookSpecificOutput: {
++            hookEventName: "PreToolUse",
++            permissionDecision: "ask",
++            permissionDecisionReason: missingReason,
++          },
++        })}'; exit 0; }; `
++      : `[ -f "$f" ] || { echo '${missingReason}' >&2; exit 1; }; `;
++  const run = `f="$CLAUDE_PROJECT_DIR/${scriptRel}"; ${nativeArm}${missing}bash -n "$f" 2>/dev/null && exec bash "$f"${args ? ` ${args}` : ""}; `;
+   const reason = `navori: ${scriptRel} cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply`;
+   if (event === "PreToolUse") {
+     const decision = JSON.stringify({
+@@ -617,38 +628,6 @@
+             ],
+           },
+         ],
+-      },
+-    });
+-  }
+-
 -  // The OTel events environment (#0021, R10/R11) — the third audit source.
 -  //
 -  // Tied to `audit.mode`, not to a per-session flag, because of WHEN the host
@@ -64,14 +90,10 @@ index ec08772e3..4c2641aa1 100644
 -        OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: "http/json",
 -        OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://127.0.0.1:4318/v1/logs",
 -        OTEL_LOGS_EXPORT_INTERVAL: "1000",
--      },
--    });
--  }
--
-   // #530: the drift watcher, the first of the harness's two PostToolUse hooks
-   // (the routing watcher below is the other). The guard
-   // above decides by the SHAPE of the command, so it covers the write verbs
-@@ -661,8 +627,8 @@ export function buildClaudeSettings(
+       },
+     });
+   }
+@@ -661,8 +640,8 @@
    // write, a `perl -i`, or a formatter surfaces too. Unconditional like the
    // guard: the freeze it detects is silent, and a defense that ships off
    // protects nobody. The "a PostToolUse hook would fire thousands of times"
@@ -82,7 +104,7 @@ index ec08772e3..4c2641aa1 100644
    // median of 13,692 recorded runs) unless a managed file actually changed.
    // (It was a find/mtime probe at ~10ms until that proved unreliable in CI and
    // was redesigned — see the COST section of the script's header.)
-@@ -828,60 +794,20 @@ export function buildClaudeSettings(
+@@ -828,60 +807,20 @@
      },
    });
  

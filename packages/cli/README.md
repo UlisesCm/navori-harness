@@ -352,12 +352,13 @@ the entire registry (preview mode unless `--apply` is set).
 - `qualityGate.nativeHooks` (boolean): declares that the project's native pre-commit already runs `fast`; the `quality-gate-pre-commit` hook skips only its gate step.
 - `plugins.<id>.nativeHook` (boolean): The native git hook runs the check for that plugin, so its hook is not registered (the scripts are still installed).
 
-## Config keys for Codex sandbox and secret reads
+## Config keys for Codex sandbox and permissions
 
-Both are opt-in; without them the render is unchanged.
+All are opt-in; without them the render is unchanged.
 
 - `codex.sandboxMode` (`"read-only"` | `"workspace-write"` | `"danger-full-access"`, default `"danger-full-access"`): the `sandbox_mode` written to `.codex/config.toml`. `workspace-write` also writes `[sandbox_workspace_write]` with `network_access = false`; the full-access warning appears only with `danger-full-access`. Codex rules and hooks still cover only terminal commands.
 - `permissions.denySecretReads` (boolean, default `false`): adds `Read` deny rules to `.claude/settings.json`: `Read(**/.env)` and `Read(**/.env.*)` (so `.env.local`, `.env.production`, `.env.*.local`), followed by the `!` carve-outs `Read(!**/.env.example)`, `Read(!**/.env.sample)` and `Read(!**/.env.template)` that keep templates readable. Claude Code treats a deny pattern starting with `!` as a gitignore negation of the earlier `path` rules in the same list (see [Permissions](https://code.claude.com/docs/en/permissions#special-characters-and--negation)); an allow rule cannot do that. The rules cover Claude's file tools (best effort for Grep/Glob) and the Bash commands Claude Code can analyze, not an OS boundary: use the sandbox for that. Claude only: Codex and Pi have no path-read permission, so `render` warns under Codex.
+- `permissions.allow` and `permissions.ask` (arrays of rules, default empty): project rules in Claude Code syntax (`Tool` or `Tool(spec)`), for example `"allow": ["Bash(gh pr view:*)", "Bash(git worktree:*)"]` for the routine commands of orchestrated autonomy. `render` adds them after the core and quality-gate rules. `allow` reaches Claude only; `ask` also reaches Codex (rules with an inner wildcard are dropped there) and Pi. A rule that clashes with a core `ask`/`deny` or with the autonomy doctrine (for example `Bash(gh pr merge *)`, which goes through `navori merge`) stops `render`/`sync` with an error naming the rule and writes nothing. Broad rules warn: `Bash(*)`, launchers such as `Bash(cd *)`, `Bash(bash *)` or `Bash(python3 -c *)`, a `*` in the middle of a rule, and path rules covering guarded files. The check is a seatbelt: the boundary is Claude Code's deny > ask > allow precedence plus `autonomy-guard`.
 
 ## `progress/current.md` size limit
 

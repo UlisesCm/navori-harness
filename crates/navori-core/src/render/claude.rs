@@ -628,6 +628,12 @@ pub fn plan_claude_engine(
     if !quality_gate_fast(&config) {
         warnings.push(i18n::quality_gate_hook_skipped(lang).to_owned());
     }
+    warnings.extend(
+        crate::render::project_permissions::check(&config, &enabled)
+            .warnings
+            .iter()
+            .map(|finding| crate::render::project_permissions::message(finding, lang)),
+    );
     warnings.extend(sub_blocks.warnings);
     warnings.extend(retirements.script_warnings);
     warnings.extend(sub_blocks.retired_warnings);
