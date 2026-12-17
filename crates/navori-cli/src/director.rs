@@ -65,6 +65,11 @@ const VERIFY: CommandDef = CommandDef {
             kind: ArgKind::String,
             description: "Feature slug: also check the sealed review and the receipt of the worktree",
         },
+        ArgDef {
+            name: "issue",
+            kind: ArgKind::String,
+            description: "Issue the PR body must close, and that must still be open for a ready claim (repeat the flag for several)",
+        },
         CWD,
     ],
     sub_commands: &[],
@@ -710,7 +715,7 @@ fn verify(args: &[OsString]) -> Output {
         args,
         2,
         &VERIFY,
-        (&["pr", "feature", "cwd"], &[], &["merged"], 0),
+        (&["pr", "feature", "cwd"], &["issue"], &["merged"], 0),
     ) {
         Ok(flags) => flags,
         Err(output) => return output,
@@ -724,6 +729,15 @@ fn verify(args: &[OsString]) -> Output {
     let feature = flags.get("feature");
     if feature.is_some_and(|slug| !is_feature_slug(slug)) {
         return usage(&VERIFY, "--feature is not a valid feature slug");
+    }
+    let mut issues: Vec<u64> = Vec::new();
+    for raw in flags.all("issue") {
+        let Ok(issue) = raw.parse::<u64>() else {
+            return usage(&VERIFY, "--issue must be a number");
+        };
+        if !issues.contains(&issue) {
+            issues.push(issue);
+        }
     }
     let ctx = match Ctx::new(flags.get("cwd"), "verify") {
         Ok(ctx) => ctx,
@@ -804,6 +818,21 @@ fn verify(args: &[OsString]) -> Output {
     }
     mismatches.extend(director::verify(
         claim, &state, &worktrees, &reachable, &evidence,
+    ));
+    if let Some(line) = director::closes_line(&state.body) {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    let gh = Gh {
+        runner: &RealRunner,
+        env: &ctx.env,
+        cwd: &ctx.cwd,
+    };
+    mismatches.extend(director::issue_mismatches(
+        claim,
+        &state.body,
+        &issues,
+        &|issue| gh.issue_is_open(issue).map_err(|error| error.to_string()),
     ));
     out.push_str(&director::verdict_line(&mismatches));
     out.push('\n');
