@@ -218,9 +218,9 @@
       "mode": "active",
       "gating": false,
       "blocks": {
-        "session-start-context-base": "sha256:5859c896b546d3255b5d3965c21aa55498c8531d094ea7ec9b882530c95e3cd3"
+        "session-start-context-base": "sha256:6c7b97aa26e1bfc5700c7c66b8b3da7d4e628a88e2e917522cbde7f4bddc630e"
       },
-      "impl": "sha256:fa4b508620394011395faf4c374918a91e84bf4db2d12f3a893aabdcb773c8ba"
+      "impl": "sha256:829867caffff936d49c268ef0a1da4e818c40dd4e8ec516239ae5a30dfca2c40"
     },
     "subagent-stop-handoff": {
       "mode": "active",
