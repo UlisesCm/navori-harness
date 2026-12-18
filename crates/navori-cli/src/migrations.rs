@@ -522,6 +522,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn restore_containment_never_writes_through_a_linked_destination() {
         let (base, root, cwd) = world("containment-dir");
@@ -541,6 +542,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn restore_containment_refuses_a_dangling_destination_link() {
         let (base, root, cwd) = world("containment-leaf");

@@ -680,7 +680,7 @@ mod tests {
 
     /// A checkout on branch `feat` cut from a pushed `dev`.
     fn world(name: &str) -> (PathBuf, PathBuf) {
-        let root = std::fs::canonicalize(std::env::temp_dir())
+        let root = crate::platform::paths::canonical_path(&std::env::temp_dir())
             .expect("tmp")
             .join(format!("navori-live-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

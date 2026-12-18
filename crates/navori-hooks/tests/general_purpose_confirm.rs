@@ -1,5 +1,6 @@
 //! Spec 0060 M1 (R70): general-purpose-confirm against the shell's recorded verdicts and a live,
 //! audit-disabled shell oracle. Policy parity only: registration and shadow run elsewhere.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::fs;

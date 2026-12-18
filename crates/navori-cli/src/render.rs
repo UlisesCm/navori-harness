@@ -456,10 +456,14 @@ pub(crate) fn apply_render(
     config: &Config,
     options: &RenderOptions,
     backups: &mut BackupStore,
-) -> Result<(RenderPlan, String), String> {
+) -> Result<(RenderPlan, String), ApplyError> {
+    if let Some(message) = win32_refusal(cwd, config) {
+        return Err(ApplyError::Refused(message));
+    }
     // The repository and the backup store are separate roles: a refused store (the repository,
     // its parent, the home or the root) stops here, before any write.
-    let (mut repo_fs, mut store_fs) = repo_and_store_fs(cwd, backups).map_err(|e| e.message)?;
+    let (mut repo_fs, mut store_fs) =
+        repo_and_store_fs(cwd, backups).map_err(|e| ApplyError::Failed(e.message))?;
     let now = local_now();
     let mut apply = Apply::new(&mut repo_fs, &mut store_fs, backups, &now);
     match run_render(&DiskView(cwd), config, cwd, options, Some(&mut apply)) {
@@ -472,11 +476,41 @@ pub(crate) fn apply_render(
             };
             Ok((plan, stderr))
         }
-        Err(RenderError::Delegate) => {
-            Err("render: a step declined after the preview accepted it".to_owned())
-        }
-        Err(error) => Err(error.message()),
+        Err(RenderError::Delegate) => Err(ApplyError::Failed(
+            "render: a step declined after the preview accepted it".to_owned(),
+        )),
+        Err(error) => Err(ApplyError::Failed(error.message())),
     }
+}
+
+/// Why an apply did not happen.
+pub(crate) enum ApplyError {
+    /// The win32 opt-in or Claude Code floor (Q6) refused before any write: exit 69.
+    Refused(String),
+    /// The render itself failed; the message is the error line.
+    Failed(String),
+}
+
+impl ApplyError {
+    /// The line to print.
+    pub(crate) fn message(self) -> String {
+        match self {
+            Self::Refused(message) | Self::Failed(message) => message,
+        }
+    }
+
+    /// Whether this is the refusal that exits 69.
+    pub(crate) const fn refused(&self) -> bool {
+        matches!(self, Self::Refused(_))
+    }
+}
+
+/// The win32 opt-in and Claude Code floor (Q6): every apply (`render`, `init`, `sync`, `add`,
+/// `render --all`) asks here before its first write (`navori_core::win32_gate`).
+pub(crate) fn win32_refusal(cwd: &Path, config: &Config) -> Option<String> {
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    navori_core::win32_gate::check(config.win32(), &navori_core::process::RealRunner, &env, cwd)
+        .map(|refusal| refusal.message())
 }
 
 /// The refusal of #1660 for `command` (`render`/`sync`/`remove`): exit 1 with the files, before
@@ -704,6 +738,10 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         let Some(home) = home() else {
             return Outcome::Unmodeled(CauseId::Render);
         };
+        if let Some(message) = win32_refusal(&cwd, &admitted.config) {
+            let _ = writeln!(std::io::stderr(), "{message}");
+            return Outcome::Exit(ExitCode::from(crate::cause::EXIT_UNMODELED));
+        }
         refresh_registry_name(&home, &cwd, &admitted.config);
         let _ = std::io::stderr().write_all(stderr.as_bytes());
         stderr.clear();
@@ -715,7 +753,8 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
                 stderr = record;
                 plan
             }
-            Err(message) => {
+            Err(error) => {
+                let message = error.message();
                 // The TS printed its intro before failing; the error itself escapes citty as an
                 // uncaught exception with a stack trace, which Rust does not reproduce.
                 if !json {

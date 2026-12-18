@@ -12,6 +12,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use navori_core::platform::proc;
+
 /// What a discard destroys, as `_dsc_dirty` measures it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Loss {
@@ -109,13 +111,7 @@ impl Children {
         if pids.is_empty() {
             return;
         }
-        let _ = Command::new("kill")
-            .arg("-KILL")
-            .args(pids.iter().map(u32::to_string))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        proc::kill_pids(&pids);
     }
 }
 
@@ -232,20 +228,18 @@ const BARE_GIT: &str = "git";
 /// [`git`]'s search over `path`: the first absolute entry holding an executable regular file
 /// named `git`, or the bare name when the search cannot match `execvp` exactly.
 fn resolve_git(path: Option<&OsStr>) -> OsString {
-    use std::os::unix::fs::PermissionsExt;
     let bare = OsString::from("git");
     let Some(path) = path.and_then(OsStr::to_str) else {
         return bare;
     };
-    for dir in path.split(':') {
-        let dir = Path::new(dir);
+    for dir in std::env::split_paths(path) {
         if !dir.is_absolute() {
             return bare;
         }
         let candidate = dir.join("git");
-        if std::fs::metadata(&candidate)
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        {
+        if std::fs::metadata(&candidate).is_ok_and(|meta| {
+            meta.is_file() && navori_core::platform::fsmeta::is_executable(&meta).unwrap_or(true)
+        }) {
             return candidate.into_os_string();
         }
     }
@@ -267,12 +261,20 @@ fn git_from(root: &str) -> Command {
 /// `command -v name`: the first executable regular file named `name` along `path`; an empty
 /// entry is the working directory.
 fn which(name: &str, path: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    path.split(':')
-        .map(|dir| Path::new(if dir.is_empty() { "." } else { dir }).join(name))
+    std::env::split_paths(path)
+        .map(|dir| {
+            if dir.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                dir
+            }
+            .join(name)
+        })
         .find(|candidate| {
-            std::fs::metadata(candidate)
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            std::fs::metadata(candidate).is_ok_and(|meta| {
+                meta.is_file()
+                    && navori_core::platform::fsmeta::is_executable(&meta).unwrap_or(true)
+            })
         })
 }
 
@@ -443,11 +445,21 @@ impl Repo for System {
 
 #[cfg(test)]
 mod tests {
+    #![cfg_attr(
+        not(unix),
+        allow(
+            unused_imports,
+            dead_code,
+            reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+        )
+    )]
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+    #[cfg(unix)]
     /// Install `body` at `path` with `mode` without this process ever holding it open for
     /// writing: a descriptor open here when a parallel test forks lives on in the child until
     /// its exec, and running `path` then fails with ETXTBSY. `/bin/cp` writes it in its own
@@ -465,6 +477,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     /// A scratch directory with `bin/<name>` entries: executable when `exec`, plain otherwise.
     fn scratch(tag: &str, entries: &[(&str, bool)]) -> Result<PathBuf, io::Error> {
         let root =
@@ -497,6 +510,7 @@ mod tests {
         OsString::from(entries.join(":"))
     }
 
+    #[cfg(unix)]
     #[test]
     fn resolves_the_first_executable_git_like_execvp() -> TestResult {
         let root = scratch("first", &[("a", false), ("b", true), ("c", true)])?;
@@ -509,6 +523,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn keeps_the_bare_name_when_the_search_cannot_be_exact() -> TestResult {
         let root = scratch("bare", &[("b", true)])?;
@@ -529,6 +544,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     /// Two `PATH` entries: `bad/git` (executable, `#!` interpreter `interpreter`, `None` for a
     /// missing one) then `ok/git`, which prints `usable`. Returns the root and the `PATH`.
     fn denied_then_usable(
@@ -555,6 +571,7 @@ mod tests {
         Ok((root, path))
     }
 
+    #[cfg(unix)]
     /// The retry runs the bare name and keeps no state: the next resolution is untouched.
     fn assert_falls_back(tag: &str, interpreter: Option<u32>, first: io::ErrorKind) -> TestResult {
         let (root, path) = denied_then_usable(tag, interpreter)?;
@@ -571,11 +588,13 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_git_with_an_unexecutable_interpreter_falls_back_to_the_bare_name() -> TestResult {
         assert_falls_back("eacces", Some(0o644), io::ErrorKind::PermissionDenied)
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_git_with_a_missing_interpreter_falls_back_to_the_bare_name() -> TestResult {
         assert_falls_back("enoent", None, io::ErrorKind::NotFound)

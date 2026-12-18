@@ -5,10 +5,11 @@
 //! failed redirection prints; the whole decision is compared with the shell.
 
 use navori_core::fs_write::OpenWrite as _;
+use navori_core::platform::fsmeta::OpenOptionsModeExt as _;
+use navori_core::platform::host;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -81,7 +82,7 @@ fn within_window(modified: SystemTime) -> bool {
         Ok(age) => age.as_secs_f64(),
         Err(ahead) => -ahead.duration().as_secs_f64(),
     };
-    let minutes = if cfg!(target_os = "linux") {
+    let minutes = if host::find_mmin_is_exact() {
         age / 60.0
     } else {
         (age / 60.0).ceil()

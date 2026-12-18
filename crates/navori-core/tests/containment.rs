@@ -2,6 +2,7 @@
 //! a destination) is refused before anything is backed up or written; the backup store stays
 //! apart from the repository; the whole-plan preflight names every path an apply touches.
 
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

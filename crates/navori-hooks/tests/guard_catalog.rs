@@ -6,6 +6,8 @@
 //! process by `navori_core`'s `run_render` from a minimal Codex config (`codex_scripts`); `NAVORI_HOOK_IMPL=shell` keeps the native runtime out of the way, so the
 //! shell program itself is what answers.
 
+#![cfg(unix)]
+
 use std::error::Error;
 use std::fs;
 use std::io::Write as _;

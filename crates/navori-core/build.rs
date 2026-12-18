@@ -65,10 +65,12 @@ fn main() -> BuildResult<()> {
 
     let mut table = String::from("pub static ASSETS: &[(&str, &[u8])] = &[\n");
     for file in &files {
+        // Keys use `/` on every host (build.rs cannot import `platform::paths`).
         let rel = file
             .strip_prefix(&repo)?
             .to_str()
-            .ok_or("non-UTF-8 asset path")?;
+            .ok_or("non-UTF-8 asset path")?
+            .replace('\\', "/");
         let abs = file.to_str().ok_or("non-UTF-8 asset path")?;
         writeln!(table, "    ({rel:?}, include_bytes!({abs:?})),")?;
     }

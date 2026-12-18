@@ -1,4 +1,5 @@
 //! Pure capture-diagnostic contracts, not productive handler registration or Bash5 host parity.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::ffi::OsString;

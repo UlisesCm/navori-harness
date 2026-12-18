@@ -740,6 +740,7 @@ mod tests {
         clippy::expect_used,
         reason = "test fixtures mutate the filesystem directly"
     )]
+    #[cfg(unix)]
     fn containment_index_write_never_follows_a_linked_workspace_dir() {
         let base = std::env::temp_dir().join(format!("navori-dom-contain-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);

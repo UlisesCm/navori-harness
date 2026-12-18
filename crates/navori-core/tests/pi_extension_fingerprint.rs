@@ -4,7 +4,9 @@
 //! run the rendered source under `node` with a stubbed Pi API and real fs, git and spawn, then
 //! compare the line it appended to the evidence log with what the Rust side computes. Precedent:
 //! `tree_fingerprint_shell.rs`, which pins the hooks' shell function the same way.
+//! Unix-only: the fixtures set executable bits and symlinks.
 
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

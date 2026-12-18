@@ -8,11 +8,11 @@
 
 use std::ffi::OsString;
 use std::io::{IsTerminal as _, Write as _};
-use std::os::unix::process::CommandExt as _;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Instant;
 
 use navori_core::http::CurlClient;
+use navori_core::platform::proc;
 use navori_core::process::RealRunner;
 use navori_core::tools::cache::now_ms;
 use navori_core::tools::notice::{self, Plugins};
@@ -29,13 +29,13 @@ pub(crate) fn spawn_worker(flag: &str, token: &str) {
     } else {
         OsString::from("navori")
     };
-    let _ = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args([flag, token])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
+        .stderr(Stdio::null());
+    let _ = proc::detached(&mut command).spawn();
 }
 
 fn process_env() -> Vec<(OsString, OsString)> {

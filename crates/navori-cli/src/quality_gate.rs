@@ -10,10 +10,10 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use navori_core::gate::cache::{ProbeMode, probe_env};
+use navori_core::platform::fsmeta;
 use navori_hooks::hooks::quality_gate_pre_commit::{
     self as quality_gate, Context, Gate, GateRun, Rendered, Step, after_foreign, after_gate,
 };
@@ -71,7 +71,8 @@ fn entries<'p>(path: &'p OsStr, dir: &'p str) -> impl Iterator<Item = PathBuf> +
 }
 
 fn executable(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && fsmeta::is_executable(&meta).unwrap_or(true))
 }
 
 /// The program Bash runs for `name` from `dir`: the first executable along `PATH`.

@@ -1,4 +1,12 @@
 //! `navori_core::init`: the plan's steps, config bytes, hook path chain and render summary.
+#![cfg_attr(
+    not(unix),
+    allow(
+        unused_imports,
+        dead_code,
+        reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+    )
+)]
 #![allow(clippy::expect_used, reason = "test assertions")]
 
 use std::ffi::OsString;
@@ -272,6 +280,7 @@ fn a_git_file_or_a_hook_that_is_a_directory_delegates() {
     assert!(matches!(plan_hook(&husky.0), HookTarget::Delegate(_)));
 }
 
+#[cfg(unix)]
 #[test]
 fn write_hook_creates_it_executable_and_never_overwrites() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -710,6 +719,8 @@ mod wizard_parts {
         assert_eq!(stamp(&now).len(), "2026-01-02T03-04-05".len());
     }
 
+    // Covers: R7
+    #[cfg(unix)]
     #[test]
     fn init_replace_containment_with_linked_claude_removes_nothing_outside() {
         let repo = Temp::new();
@@ -736,6 +747,7 @@ mod wizard_parts {
         );
     }
 
+    #[cfg(unix)]
     // Covers: R7
     // Divergence: path-containment
     #[test]
@@ -771,6 +783,7 @@ mod wizard_parts {
     }
 
     // Covers: R7
+    #[cfg(unix)]
     #[test]
     fn a_dangling_top_level_link_is_neither_copied_nor_removed_and_odd_labels_are_refused() {
         let repo = Temp::new();
@@ -792,6 +805,7 @@ mod wizard_parts {
     }
 
     // Covers: R7
+    #[cfg(unix)]
     #[test]
     fn a_top_level_entry_that_is_not_a_file_or_a_directory_is_not_supported() {
         use std::os::unix::net::UnixListener;

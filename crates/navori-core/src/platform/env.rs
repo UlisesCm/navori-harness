@@ -43,6 +43,43 @@ pub fn home(env: &[(OsString, OsString)]) -> Option<PathBuf> {
     non_empty("HOME").map(PathBuf::from)
 }
 
+/// `os.tmpdir()` over `env`.
+///
+/// Unix: `TMPDIR`, else `TMP`, else `TEMP` (empty counts as unset), else `/tmp`; one trailing `/`
+/// is dropped when the path is longer than one character. Windows: `TEMP`, else `TMP`, else
+/// `%SystemRoot%\temp` (`%windir%`), with one trailing separator dropped unless the path is a
+/// drive root like `C:\`.
+#[must_use]
+pub fn temp_dir(env: &[(OsString, OsString)]) -> PathBuf {
+    let var = |name: &str| get(env, name).filter(|value| !value.is_empty());
+    if cfg!(windows) {
+        let text = var("TEMP")
+            .or_else(|| var("TMP"))
+            .map(|value| value.to_string_lossy().into_owned())
+            .or_else(|| {
+                var("SystemRoot")
+                    .or_else(|| var("windir"))
+                    .map(|root| format!("{}\\temp", root.to_string_lossy()))
+            })
+            .unwrap_or_else(|| "C:\\Windows\\temp".to_owned());
+        let drive_root = text.len() == 3 && text.ends_with(":\\");
+        if text.len() > 1 && !drive_root && text.ends_with(['\\', '/']) {
+            return PathBuf::from(&text[..text.len() - 1]);
+        }
+        return PathBuf::from(text);
+    }
+    let mut bytes = var("TMPDIR")
+        .or_else(|| var("TMP"))
+        .or_else(|| var("TEMP"))
+        .unwrap_or_else(|| OsStr::new("/tmp"))
+        .as_encoded_bytes()
+        .to_vec();
+    if bytes.len() > 1 && bytes.last() == Some(&b'/') {
+        bytes.pop();
+    }
+    PathBuf::from(super::os_str::from_bytes(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +124,36 @@ mod tests {
         assert_eq!(
             home(&env(&[("HOME", "/c/Users/me"), ("USERPROFILE", "x")])),
             Some(PathBuf::from("C:/Users/me"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_temp_dir_falls_back_through_the_variables() {
+        assert_eq!(temp_dir(&env(&[])), PathBuf::from("/tmp"));
+        assert_eq!(
+            temp_dir(&env(&[("TEMP", "/t"), ("TMP", "/m")])),
+            PathBuf::from("/m")
+        );
+        assert_eq!(temp_dir(&env(&[("TMPDIR", "/x/")])), PathBuf::from("/x"));
+        assert_eq!(temp_dir(&env(&[("TMPDIR", "/")])), PathBuf::from("/"));
+        assert_eq!(
+            temp_dir(&env(&[("TMPDIR", ""), ("TMP", "/m")])),
+            PathBuf::from("/m")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_temp_dir_prefers_temp() {
+        assert_eq!(
+            temp_dir(&env(&[("TEMP", r"C:\t\"), ("TMP", r"C:\m")])),
+            PathBuf::from(r"C:\t")
+        );
+        assert_eq!(temp_dir(&env(&[("TMP", r"C:\")])), PathBuf::from(r"C:\"));
+        assert_eq!(
+            temp_dir(&env(&[("SystemRoot", r"C:\Windows")])),
+            PathBuf::from(r"C:\Windows\temp")
         );
     }
 }
