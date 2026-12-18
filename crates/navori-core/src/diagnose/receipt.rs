@@ -891,6 +891,7 @@ mod tests {
         .expect("modeled")
     }
 
+    // Divergence: receipt-ci-gate-fresh
     /// #2145: a `gate=ci` receipt proves no local gate, so it is not compared with the hash of
     /// `qualityGate.full`; CI decides its gate on the head. A `scoped` one still is.
     #[test]
