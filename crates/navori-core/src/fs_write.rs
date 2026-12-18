@@ -13,6 +13,7 @@
     reason = "the one module that wraps the std::fs mutators"
 )]
 
+use crate::contain::{self, Kind, Scope};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
@@ -158,6 +159,137 @@ impl OpenWrite for OpenOptions {
     fn open_write<P: AsRef<Path>>(&self, path: P) -> io::Result<File> {
         mark();
         self.open(path)
+    }
+}
+
+/// The mutators of [`crate::fs_write`] behind a [`Scope`]: each admits its operands with
+/// [`contain::admit`] immediately before the raw call, in the same function, and raises no flag
+/// when it refuses (no syscall runs).
+///
+/// Every use of the raw free functions outside [`Scope::Unscoped`] allowlisted files is a failure
+/// of `tests/containment_guard.rs`.
+#[derive(Debug, Clone, Copy)]
+pub struct Scoped<'a> {
+    scope: &'a Scope,
+}
+
+/// The mutators of this module, bound to `scope`.
+#[must_use]
+pub const fn scoped(scope: &Scope) -> Scoped<'_> {
+    Scoped { scope }
+}
+
+impl Scoped<'_> {
+    /// Whether `path` may be touched as `kind` (see [`contain::admit`]).
+    ///
+    /// # Errors
+    /// A `PermissionDenied` error carrying the [`contain::Refusal`].
+    pub fn admit(&self, path: &Path, kind: Kind) -> io::Result<()> {
+        contain::admit(self.scope, path, kind).map_err(io::Error::from)
+    }
+
+    /// [`write`] to a destination that is admitted.
+    ///
+    /// # Errors
+    /// A refusal, or as `std::fs::write`.
+    pub fn write<P: AsRef<Path>, C: AsRef<[u8]>>(&self, path: P, contents: C) -> io::Result<()> {
+        self.admit(path.as_ref(), Kind::Write)?;
+        write(path, contents)
+    }
+
+    /// [`rename`] of an admitted source onto an admitted destination.
+    ///
+    /// # Errors
+    /// A refusal, or as `std::fs::rename`.
+    pub fn rename<P: AsRef<Path>, Q: AsRef<Path>>(&self, from: P, to: Q) -> io::Result<()> {
+        self.admit(from.as_ref(), Kind::Source)?;
+        self.admit(to.as_ref(), Kind::Write)?;
+        rename(from, to)
+    }
+
+    /// [`remove_file`] of an admitted path (a link is unlinked, never followed).
+    ///
+    /// # Errors
+    /// A refusal, or as `std::fs::remove_file`.
+    pub fn remove_file<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
+        self.admit(path.as_ref(), Kind::Remove)?;
+        remove_file(path)
+    }
+
+    /// [`remove_dir`] of an admitted path.
+    ///
+    /// # Errors
+    /// A refusal, or as `std::fs::remove_dir`.
+    pub fn remove_dir<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
+        self.admit(path.as_ref(), Kind::Remove)?;
+        remove_dir(path)
+    }
+
+    /// [`remove_dir_all`] of an admitted path (std does not follow links on the pinned toolchain).
+    ///
+    /// # Errors
+    /// A refusal, or as `std::fs::remove_dir_all`.
+    pub fn remove_dir_all<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
+        self.admit(path.as_ref(), Kind::Remove)?;
+        remove_dir_all(path)
+    }
+
+    /// [`create_dir_all`] of an admitted directory.
+    ///
+    /// # Errors
+    /// A refusal, or as `std::fs::create_dir_all`.
+    pub fn create_dir_all<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
+        self.admit(path.as_ref(), Kind::Dir)?;
+        create_dir_all(path)
+    }
+
+    /// [`copy`] onto an admitted destination (the source is only read).
+    ///
+    /// # Errors
+    /// A refusal, or as `std::fs::copy`.
+    pub fn copy<P: AsRef<Path>, Q: AsRef<Path>>(&self, from: P, to: Q) -> io::Result<u64> {
+        self.admit(to.as_ref(), Kind::Write)?;
+        copy(from, to)
+    }
+
+    /// [`set_permissions`] of an admitted path.
+    ///
+    /// # Errors
+    /// A refusal, or as `std::fs::set_permissions`.
+    pub fn set_permissions<P: AsRef<Path>>(
+        &self,
+        path: P,
+        perm: std::fs::Permissions,
+    ) -> io::Result<()> {
+        self.admit(path.as_ref(), Kind::Write)?;
+        set_permissions(path, perm)
+    }
+
+    /// [`create`] at an admitted destination.
+    ///
+    /// # Errors
+    /// A refusal, or as `File::create`.
+    pub fn create<P: AsRef<Path>>(&self, path: P) -> io::Result<File> {
+        self.admit(path.as_ref(), Kind::Write)?;
+        create(path)
+    }
+
+    /// [`create_new`] at an admitted destination.
+    ///
+    /// # Errors
+    /// A refusal, or as `File::create_new`.
+    pub fn create_new<P: AsRef<Path>>(&self, path: P) -> io::Result<File> {
+        self.admit(path.as_ref(), Kind::Write)?;
+        create_new(path)
+    }
+
+    /// `options.open_write(path)` at an admitted destination.
+    ///
+    /// # Errors
+    /// A refusal, or as `OpenOptions::open`.
+    pub fn open_write<P: AsRef<Path>>(&self, options: &OpenOptions, path: P) -> io::Result<File> {
+        self.admit(path.as_ref(), Kind::Write)?;
+        options.open_write(path)
     }
 }
 

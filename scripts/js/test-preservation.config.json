@@ -407,6 +407,10 @@
       "path": "packages/cli/src/lib/__tests__/guard-destructive.test.ts",
       "removedCases": [
         {
+          "title": "still allows `git push --force feature` (not the base branch, exit 0)",
+          "reason": "#2123: renamed to \"still allows `git push --force origin feature`\"; the refspec-less form pushes the current branch, which is the base on main's CI."
+        },
+        {
           "title": "still BLOCKS the destructive tail of a 2000-segment command, in budget",
           "reason": "Merged into \"evaluates a 2000-segment command inside the time budget\" (now also asserts the destructive tail): same input class (2000 segments), both verdicts and both budgets still asserted. Spec 0055 R18, #511."
         },
@@ -2347,12 +2351,13 @@
       "wasInCi": []
     },
     {
-      "reason": "remove of a retired plugin with seeded leftovers is unmodeled in Rust (exit 69); tracked in #2069; the current rejection is pinned by crates/navori-cli/tests/unmodeled.rs::remove_of_a_retired_plugin_with_seeded_leftovers_is_unmodeled",
+      "reason": "the two remove-of-a-retired-plugin cases are ported to Rust (#2069): crates/navori-cli/tests/remove_retired_plugin.rs",
       "paths": [
         "packages/cli/src/commands/__tests__/retired-plugin-cli.test.ts"
       ],
       "rust": [
-        "crates/navori-cli/tests/unmodeled.rs::remove_of_a_retired_plugin_with_seeded_leftovers_is_unmodeled"
+        "crates/navori-cli/tests/remove_retired_plugin.rs::cleans_up_a_retired_plugins_leftovers_and_drops_the_config_key",
+        "crates/navori-cli/tests/remove_retired_plugin.rs::phase_one_preserves_native_hook_so_the_script_survives_that_render"
       ],
       "uncovered": [],
       "wasInCi": []

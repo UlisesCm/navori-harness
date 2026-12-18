@@ -38,6 +38,9 @@ fn parse(rest: &[OsString]) -> Option<Option<OsString>> {
 
 /// Runs `args` (`gate foreign …`); an argv it does not read is an unmodeled stop.
 pub fn run(call: &crate::NativeCall<'_>) -> crate::Outcome {
+    if let Some(help) = crate::gate::leaf_help(call.args) {
+        return crate::Outcome::Exit(help.emit());
+    }
     crate::outcome_or(run_args(call.args), crate::cause::CauseId::GateForeign)
 }
 
@@ -61,11 +64,9 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
     if matches!(prepared, Prepared::Delegate(_)) {
         // `listWorkspaces()` moves a legacy `<name>.json` into its directory before it lists; a
         // pass that found one moves it and reads again.
-        navori_core::workspace::registry::migrate_legacy_all(
-            &mut navori_core::fs::RealFs::default(),
-            &env,
-        )
-        .ok()?;
+        navori_core::workspace::registry::store_fs(&env)
+            .and_then(|mut fs| navori_core::workspace::registry::migrate_legacy_all(&mut fs, &env))
+            .ok()?;
         prepared = prepare_foreign(&env, &process_cwd, &cwd_arg, now(), &RealRunner);
     }
     match prepared {

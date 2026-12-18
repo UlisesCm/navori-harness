@@ -419,3 +419,57 @@ fn a_bare_monorepo_sync_that_would_ask_is_the_r4_refusal_over_every_target() -> 
     }
     Ok(())
 }
+
+/// A managed directory that is a link to outside the repo is refused by `sync --apply`: nothing
+/// outside is touched, the link stays, and the run does not report success.
+#[test]
+fn sync_apply_containment_refuses_a_managed_dir_linked_outside() -> TestResult {
+    let fixture = Fixture::rendered("contain-linked")?;
+    let outside = fixture
+        .repo
+        .parent()
+        .ok_or("no parent")?
+        .join("outside-hooks");
+    fs::rename(fixture.repo.join(".claude/hooks"), &outside)?;
+    std::os::unix::fs::symlink(&outside, fixture.repo.join(".claude/hooks"))?;
+    let hook = fs::read_dir(&outside)?
+        .filter_map(Result::ok)
+        .find(|entry| entry.path().is_file())
+        .ok_or("no rendered hook")?
+        .path();
+    // Missing outside: a sync that wrote through the link would recreate it there.
+    fs::remove_file(&hook)?;
+    let before = snapshot(&outside)?;
+    let out = fixture.run(&["sync", "--apply"], &[("NO_COLOR", "1")])?;
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(before, snapshot(&outside)?, "nothing was written outside");
+    assert!(
+        fs::symlink_metadata(fixture.repo.join(".claude/hooks"))?.is_symlink(),
+        "the link stays"
+    );
+    assert!(!fixture.marker.exists());
+    Ok(())
+}
+
+/// A dangling link at a destination is refused by `sync --apply`, and nothing appears behind it.
+#[test]
+fn sync_apply_containment_refuses_a_dangling_leaf_link() -> TestResult {
+    let fixture = Fixture::rendered("contain-dangling")?;
+    let hook = fs::read_dir(fixture.repo.join(".claude/hooks"))?
+        .filter_map(Result::ok)
+        .find(|entry| entry.path().is_file())
+        .ok_or("no rendered hook")?
+        .path();
+    let missing = fixture
+        .repo
+        .parent()
+        .ok_or("no parent")?
+        .join("missing-target");
+    fs::remove_file(&hook)?;
+    std::os::unix::fs::symlink(&missing, &hook)?;
+    let out = fixture.run(&["sync", "--apply"], &[("NO_COLOR", "1")])?;
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    assert!(fs::symlink_metadata(&hook)?.is_symlink(), "the link stays");
+    assert!(!missing.exists(), "nothing was created behind it");
+    Ok(())
+}

@@ -10,9 +10,9 @@
 //!
 //! Every spot where the TS throws, or where Rust cannot tell what the TS would read, answers
 //! [`Unmodeled`] so the caller delegates before any output: a `config.toml` or `hooks` directory
-//! that cannot be read, a non-UTF-8 name, a plugin that declares hooks, a `HOME` Node resolves
-//! differently, and a machine-global `config.toml` the TOML parser
-//! of this crate and the TS's might read differently ([`read_codex_home_config`]).
+//! that cannot be read, a non-UTF-8 name, a plugin that declares hooks and a `HOME` Node resolves
+//! differently. A machine-global `config.toml` that cannot be read reads as absent, so untrusted
+//! ([`read_home_config`]).
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -29,7 +29,9 @@ use crate::process::{Env, ProcessRunner, Request};
 use crate::render::codex_engine::MIN_CODEX_VERSION;
 use crate::render::codex_hooks::{ResolvedCodexHook, resolve_codex_hooks};
 use crate::render::codex_profile::{ProfileRow, ProfileRowOrigin, project_codex_profiles};
-use crate::render::codex_trust::{CodexTrustState, TrustStatus, trust_state_from};
+use crate::render::codex_trust::{
+    CodexTrustState, TrustStatus, read_home_config, trust_state_from,
+};
 use crate::render::harness_plan::resolve_harness_plan;
 use crate::render::plugins::PluginsLoadResult;
 use crate::render::presets::load_preset;
@@ -141,35 +143,6 @@ pub(crate) fn codex_home(env: &Env) -> Result<Result<String, String>, Unmodeled>
     }
 }
 
-/// `readCodexHomeConfig(path)`: `Ok(None)` for a file that is absent, unreadable or that no
-/// parser reads (every hook is then `Untrusted`).
-///
-/// # Errors
-/// [`Unmodeled`] for a file whose TOML this crate's parser and the TS's (`smol-toml`) may read
-/// differently: it parses here but holds a construct only one of them takes, or it does not parse
-/// here. `codex_trust_toml_parity.rs` pins the classes against the TS.
-pub fn read_codex_home_config(path: &Path) -> Result<Option<toml::Table>, Unmodeled> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return Ok(None);
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    match text.parse::<toml::Table>() {
-        Ok(table) if home_config_is_unambiguous(&text) => Ok(Some(table)),
-        _ => Err(Unmodeled),
-    }
-}
-
-/// Whether the TS's TOML reader and this crate's agree on a text this crate parses. They read the
-/// same on every class `codex_trust_toml_parity.rs` pins (dates, dotted, quoted and literal keys,
-/// duplicate tables, inline tables, a BOM, non-UTF-8 bytes) but one: a leap second (`23:59:60`)
-/// parses here and `smol-toml` rejects it, which would turn an untrusted project into a trusted
-/// one. Any `:60` time delegates, wherever it sits in the file.
-fn home_config_is_unambiguous(text: &str) -> bool {
-    static LEAP_SECOND: LazyLock<Option<Regex>> =
-        LazyLock::new(|| Regex::new(r"[0-9]{2}:[0-9]{2}:60").ok());
-    LEAP_SECOND.as_ref().is_some_and(|re| !re.is_match(text))
-}
-
 /// `scanCodexHealth(cwd, config)`: `Ok(None)` unless the config enables `codex` and `.codex/`
 /// exists. `plugins` is the `loadEnabledPlugins` result; every child process goes through
 /// `runner` with `env`.
@@ -246,8 +219,7 @@ pub fn scan_codex_health(
     let toml_text = posix::join(&[cwd_text, ".codex", "config.toml"]);
     let (trust, trust_read_error) = match codex_home(env)? {
         Ok(home) => {
-            let home_config =
-                read_codex_home_config(Path::new(&posix::join(&[&home, "config.toml"])))?;
+            let home_config = read_home_config(Path::new(&posix::join(&[&home, "config.toml"])));
             let state = trust_state_from(home_config.as_ref(), &root, &toml_text, &hooks, "")
                 .ok_or(Unmodeled)?;
             (state, None)
@@ -418,7 +390,7 @@ impl Probe<'_> {
             if !Path::new(&toml_path).exists() {
                 continue;
             }
-            let home_config = read_codex_home_config(Path::new(&home_config_path))?;
+            let home_config = read_home_config(Path::new(&home_config_path));
             let state = trust_state_from(home_config.as_ref(), path, &toml_path, hooks, "")
                 .ok_or(Unmodeled)?;
             for hook in state.hooks {

@@ -1,5 +1,5 @@
 ---
-# navori:managed-file id="pi-agent-reviewer" hash="961fe0c5e1265927bd395500faa3543abf3aa5c7aa40f8db8be1e5292fa79bcf"
+# navori:managed-file id="pi-agent-reviewer" hash="a55aa634ab2da3f1e9e1c079a2ca4f1b8709f7ea7744190546683ff56051b098"
 name: "reviewer"
 description: "Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`), after the implementer and before integrating."
 tools: ["read","grep","find","ls","bash","write","navori_codegraph_explore","navori_mem_search","navori_mem_get_observation"]
@@ -107,7 +107,7 @@ Only after `APPROVED` and the sealed sidecar (below), run the command below with
 navori receipt sign --feature <feature> --target dev --dir .navori/state/handoffs --json
 ```
 
-Continue only on `"status":"ok"`; any other output is an error and no receipt is handed off. `CHANGES_REQUESTED` never signs.
+Continue only on `"status":"ok"`; any other output is an error and no receipt is handed off. `CHANGES_REQUESTED` never signs. A full sign needs `navori gate full` run in THIS worktree over the signed bytes; the literal chain or split steps leave no record: sign `--gate-ran ci` or report `BLOCKED`.
 
 ### Delta re-sign (post-APPROVED)
 

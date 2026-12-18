@@ -376,6 +376,63 @@ fn render_without_apply_performs_no_real_operation() -> TestResult {
     Ok(())
 }
 
+/// #2129: a project `permissions.allow` rule that clashes with the autonomy doctrine stops
+/// `render --apply` before anything is written; the preview exits 0 and says what would happen.
+#[test]
+fn render_refuses_a_clashing_permission_rule_and_writes_nothing() -> TestResult {
+    let dir = scratch("permission-clash")?;
+    let repo = dir.join("repo");
+    let home = dir.join("home");
+    let backups = dir.join("backups");
+    for path in [&repo, &home.join(".navori"), &backups] {
+        fs::create_dir_all(path)?;
+    }
+    fs::write(
+        repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","gitignoreHarness":"full","permissions":{"allow":["Bash(gh pr merge *)","Bash(cd *)"]}}"#,
+    )?;
+    let canonical = fs::canonicalize(&repo)?;
+    fs::write(
+        home.join(".navori/registry.json"),
+        format!(r#"{{"repos":[{{"path":{canonical:?},"name":"demo"}}]}}"#),
+    )?;
+    let run = |args: &[&str]| {
+        Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+            .args(args)
+            .current_dir(&repo)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("NAVORI_BACKUP_ROOT", &backups)
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .output()
+    };
+    let before = [snapshot(&repo)?, snapshot(&backups)?];
+    let preview = run(&["render"])?;
+    assert_eq!(preview.status.code(), Some(0), "{preview:?}");
+    let stderr = String::from_utf8(preview.stderr)?;
+    assert!(stderr.contains("render --apply would refuse"), "{stderr}");
+    assert!(stderr.contains("Bash(gh pr merge *)"), "{stderr}");
+    let apply = run(&["render", "--apply"])?;
+    assert_eq!(apply.status.code(), Some(1), "{apply:?}");
+    let text = format!(
+        "{}{}",
+        String::from_utf8(apply.stdout)?,
+        String::from_utf8(apply.stderr)?
+    );
+    for needle in [
+        "permissions.allow",
+        "Bash(gh pr merge *)",
+        "Bash(gh pr merge*)",
+        "navori merge",
+    ] {
+        assert!(text.contains(needle), "{needle}: {text}");
+    }
+    assert_eq!(before, [snapshot(&repo)?, snapshot(&backups)?]);
+    Ok(())
+}
+
 /// With `claude` among the engines, `render`, `sync --dry-run` and `remove` stay native: the
 /// decoy TS CLI (exit 97, writes a marker) never runs.
 #[test]
@@ -591,50 +648,105 @@ fn a_foreign_local_skill_pointer_is_left_alone_with_a_warning() -> TestResult {
     Ok(())
 }
 
-/// A plugin script destination that navori does not own is the one Codex render this port stops
-/// on by design: exit 69, nothing written, and the stderr says what is unsupported.
-// Divergence: codex-plugin-script-not-owned-unmodeled
-#[test]
-fn a_plugin_script_navori_does_not_own_stops_with_its_own_cause() -> TestResult {
-    let world = LocalSkills::new("plugin-script-foreign", r#"["codex"]"#, "[]")?;
-    fs::write(
-        world.repo.join("navori.config.json"),
-        r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
-    )?;
-    let script = world.repo.join(".codex/scripts");
-    fs::create_dir_all(&script)?;
-    fs::write(
-        script.join("guard-search-routing.sh"),
-        "#!/bin/sh\necho mine\n",
-    )?;
-    let before = snapshot(&world.repo)?;
+const PLUGIN_SCRIPT: &str = ".codex/scripts/guard-search-routing.sh";
+const PLUGIN_CONFIG: &str = r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#;
+
+/// A codex repo with the `tgrep` plugin, rendered once, so its guard script is navori's.
+fn plugin_script_world(name: &str) -> Result<LocalSkills, Box<dyn Error>> {
+    let world = LocalSkills::new(name, r#"["codex"]"#, "[]")?;
+    fs::write(world.repo.join("navori.config.json"), PLUGIN_CONFIG)?;
     let out = world.run(&["render", "--apply"])?;
-    let stderr = String::from_utf8(out.stderr)?;
-    assert_eq!(out.status.code(), Some(69), "{stderr}");
+    assert_eq!(out.status.code(), Some(0), "setup render");
+    assert!(world.repo.join(PLUGIN_SCRIPT).exists());
+    Ok(world)
+}
+
+/// Case 2 of #2081: a plugin script that is not navori's is kept, byte for byte, with a visible
+/// warning naming it; the rest of the harness still renders, and neither a non-interactive
+/// `sync` nor `--prune` ever writes over or deletes it.
+#[test]
+fn a_plugin_script_navori_does_not_own_is_kept_with_a_warning() -> TestResult {
+    let world = LocalSkills::new("plugin-script-foreign", r#"["codex"]"#, "[]")?;
+    fs::write(world.repo.join("navori.config.json"), PLUGIN_CONFIG)?;
+    let scripts = world.repo.join(".codex/scripts");
+    fs::create_dir_all(&scripts)?;
+    fs::write(world.repo.join(PLUGIN_SCRIPT), "#!/bin/sh\necho mine\n")?;
+    for args in [
+        &["render", "--apply"][..],
+        &["sync", "--apply"],
+        &["render", "--apply", "--prune"],
+    ] {
+        let out = world.run(args)?;
+        let (stdout, stderr) = (
+            String::from_utf8(out.stdout)?,
+            String::from_utf8(out.stderr)?,
+        );
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stdout}{stderr}");
+        assert!(
+            stdout.contains(PLUGIN_SCRIPT) || stderr.contains(PLUGIN_SCRIPT),
+            "{args:?} does not name the kept script: {stdout}{stderr}"
+        );
+        assert_eq!(
+            fs::read_to_string(world.repo.join(PLUGIN_SCRIPT))?,
+            "#!/bin/sh\necho mine\n",
+            "{args:?} touched a foreign script"
+        );
+    }
     assert!(
-        stderr.contains("codex: a plugin script that navori does not own is not supported yet"),
-        "{stderr}"
+        world.repo.join(".codex/config.toml").exists(),
+        "the rest still renders"
     );
-    assert!(stderr.contains("(render-codex-plugin-script)"), "{stderr}");
-    assert_eq!(before, snapshot(&world.repo)?);
+    Ok(())
+}
+
+/// A rendered plugin script whose block was edited by hand is kept with a warning; a `newer`
+/// one stays the downgrade skip (the anti-rollback guard is untouched).
+#[test]
+fn an_edited_or_newer_plugin_script_is_kept() -> TestResult {
+    let world = plugin_script_world("plugin-script-edited")?;
+    let path = world.repo.join(PLUGIN_SCRIPT);
+    let rendered = fs::read_to_string(&path)?;
+    let edited = rendered.replacen(
+        "\n# navori:managed end",
+        "\necho edited\n# navori:managed end",
+        1,
+    );
+    assert_ne!(edited, rendered);
+    fs::write(&path, &edited)?;
+    let out = world.run(&["render", "--apply"])?;
+    let (stdout, stderr) = (
+        String::from_utf8(out.stdout)?,
+        String::from_utf8(out.stderr)?,
+    );
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(PLUGIN_SCRIPT) || stderr.contains(PLUGIN_SCRIPT),
+        "{stdout}{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&path)?, edited);
+
+    let newer = rendered.replacen("version=\"0.", "version=\"99.", 1);
+    assert_ne!(newer, rendered);
+    fs::write(&path, &newer)?;
+    let out = world.run(&["render", "--apply"])?;
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        newer,
+        "a newer navori's script is never downgraded"
+    );
     Ok(())
 }
 
 /// `render --apply --prune` over a dropped Pi: every stop is decided while planning, before the
-/// first delete. Here a foreign plugin script stops the render (exit 69) while a Pi file that IS
-/// navori's waits to be pruned: nothing is deleted, backed up or rewritten.
+/// first delete. Here a `constructor` model (left to the TS) stops the render (exit 69) while a Pi
+/// file that IS navori's waits to be pruned: nothing is deleted, backed up or rewritten.
 #[test]
 fn a_stop_while_planning_a_prune_leaves_the_tree_byte_identical() -> TestResult {
     let world = LocalSkills::new("prune-stop", r#"["codex"]"#, "[]")?;
     fs::write(
         world.repo.join("navori.config.json"),
-        r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
-    )?;
-    let scripts = world.repo.join(".codex/scripts");
-    fs::create_dir_all(&scripts)?;
-    fs::write(
-        scripts.join("guard-search-routing.sh"),
-        "#!/bin/sh\necho mine\n",
+        r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en","models":{"codexProfiles":{"implementer":{"model":"constructor"}}}}"#,
     )?;
     let pi = world.repo.join(".pi/extensions");
     fs::create_dir_all(&pi)?;
@@ -1289,7 +1401,7 @@ fn status_with_term_linux_stops_unmodeled_unless_json() -> TestResult {
 
 /// `status` of a rendered Claude+Codex repo stays native where the TS dry run degrades to an
 /// unknown pending count (a relative `CODEX_HOME`) or reads a broken model catalog as empty; a
-/// Codex home `config.toml` the two TOML parsers may read differently stops with its own cause.
+/// Codex home `config.toml` that cannot be read is absent (untrusted), not a stop.
 #[test]
 fn status_with_codex_survives_a_relative_codex_home_and_a_broken_catalog() -> TestResult {
     let fixture = Fixture::rendered("status-codex")?;
@@ -1313,8 +1425,48 @@ fn status_with_codex_survives_a_relative_codex_home_and_a_broken_catalog() -> Te
     fs::write(fixture.home.join(".codex/config.toml"), "= broken\n")?;
     let out = fixture.run(&["status"], &[])?;
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(69), "{stderr}");
-    assert!(stderr.contains("(status-codex-home-config)"), "{stderr}");
+    assert_ne!(out.status.code(), Some(69), "{stderr}");
+    assert!(!stderr.contains("not supported"), "{stderr}");
+    Ok(())
+}
+
+/// A `models_cache.json` this CLI cannot model (a `__proto__` key) is read like a broken one: no
+/// slugs, the family fallback, a warning, and no stop (#2081, case 4).
+// Divergence: codex-catalog-unmodeled-is-empty
+#[test]
+fn render_with_an_unmodelable_models_cache_falls_back_with_a_warning() -> TestResult {
+    let fixture = Fixture::rendered("codex-catalog-unmodeled")?;
+    fs::write(
+        fixture.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude","codex"],"language":"en","models":{"implementer":"sonnet"}}"#,
+    )?;
+    fs::create_dir_all(fixture.home.join(".codex"))?;
+    let cache = fixture.home.join(".codex/models_cache.json");
+    fs::write(
+        &cache,
+        r#"{"__proto__":{},"models":[{"slug":"gpt-99-luna"}]}"#,
+    )?;
+    let out = fixture.run(&["render", "--apply"], &[("NO_COLOR", "1")])?;
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        format!("{stdout}{stderr}").contains("uses JSON this CLI cannot read"),
+        "{stdout}{stderr}"
+    );
+    let agent = fs::read_to_string(fixture.repo.join(".codex/agents/implementer.toml"))?;
+    assert!(
+        agent.contains("model = \"gpt-6-luna\""),
+        "the discarded catalog must not choose a model"
+    );
+    // The same file without the unmodelable key resolves through the catalog.
+    fs::write(&cache, r#"{"models":[{"slug":"gpt-99-luna"}]}"#)?;
+    let out = fixture.run(&["render", "--apply"], &[("NO_COLOR", "1")])?;
+    assert_eq!(out.status.code(), Some(0));
+    let agent = fs::read_to_string(fixture.repo.join(".codex/agents/implementer.toml"))?;
+    assert!(agent.contains("model = \"gpt-99-luna\""));
     Ok(())
 }
 
@@ -1484,44 +1636,55 @@ fn registry_of(entries: &[String]) -> String {
 
 // Covers: R5b
 #[test]
-fn render_all_stops_the_whole_run_before_any_output_or_effect() -> TestResult {
-    let world = All::new("delegates")?;
-    let good = world.repo("good", Some(CONFIG))?;
-    // A monorepo under `root` renders natively now; what still stops is a plan the port declines
-    // on purpose: a Codex plugin script destination navori does not own.
-    let mono = world.repo(
-        "mono",
-        Some(
-            r#"{"name":"mono","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
-        ),
-    )?;
-    fs::create_dir_all(mono.join(".codex/scripts"))?;
-    fs::write(
-        mono.join(".codex/scripts/guard-search-routing.sh"),
-        "#!/bin/sh\necho mine\n",
-    )?;
-    let gone = world.repos.join("gone");
-    let bare = world.repo("bare", None)?;
+fn render_all_makes_an_unplannable_repo_an_error_row_and_runs_the_rest() -> TestResult {
+    let world = All::new("unplannable")?;
+    let first = world.repo("first", Some(CONFIG))?;
+    // Zod-invalid: the native render cannot plan it.
+    let middle = world.repo("middle", Some(r#"{"name":"middle"}"#))?;
+    let last = world.repo("last", Some(CONFIG))?;
     world.set_registry(&registry_of(&[
-        entry_json(&good, Some("good")),
-        entry_json(&gone, None),
-        entry_json(&bare, None),
-        entry_json(&mono, Some("mono")),
+        entry_json(&first, Some("first")),
+        entry_json(&middle, Some("middle")),
+        entry_json(&last, Some("last")),
     ]))?;
-    for args in [
-        &["render", "--all", "--apply"][..],
-        &["render", "--all"],
-        &["render", "--all", "--json"],
-        // `--prune` would drop `gone` and `bare`: the registry must not be rewritten first.
-        &["render", "--all", "--prune", "--apply"],
-    ] {
-        world.assert_unmodeled(args, &[])?;
+
+    let before = world.state()?;
+    let out = world.run(&["render", "--all"], &[])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert_eq!(before, world.state()?, "a preview wrote something");
+    assert!(
+        stdout.contains("\u{2717} middle  error  The native render cannot plan"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("navori.config.json does not match the config schema"),
+        "{stdout}"
+    );
+    for name in ["first", "last"] {
+        assert!(stdout.contains(name), "{stdout}");
+        assert!(!stdout.contains(&format!("\u{2717} {name}")), "{stdout}");
     }
 
-    // A zod-invalid config is the TS's too (its flattened reason is not reproduced).
-    world.repo("mono", Some(r#"{"name":"mono"}"#))?;
-    world.assert_unmodeled(&["render", "--all"], &[])?;
-    world.repo("mono", Some(CONFIG))?;
+    let out = world.run(&["render", "--all", "--apply"], &[])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(first.join("CLAUDE.md").exists(), "{stdout}");
+    assert!(last.join("CLAUDE.md").exists(), "{stdout}");
+    assert_eq!(
+        fs::read_dir(&middle)?.count(),
+        1,
+        "the unplannable repo was touched"
+    );
+    assert!(!world.marker.exists(), "handed to the TS");
+    Ok(())
+}
+
+// Covers: R5b
+#[test]
+fn render_all_stops_the_whole_run_only_for_run_wide_causes() -> TestResult {
+    let world = All::new("runwide")?;
+    let good = world.repo("good", Some(CONFIG))?;
     world.set_registry(&registry_of(&[entry_json(&good, Some("good"))]))?;
 
     // A corrupt or misshaped registry reads as empty, as in the TS: nothing to render.
@@ -1889,5 +2052,258 @@ fn render_all_apply_keeps_blocks_stamped_by_a_newer_navori_byte_for_byte() -> Te
         plain.join("CLAUDE.md").is_file(),
         "the normal repo was not rendered"
     );
+    Ok(())
+}
+
+// --- path containment ------------------------------------------------------------------------
+
+/// A repo that renders Claude and Codex with `tgrep` (it adds the `scripts` directories), plus an
+/// `outside` directory next to it holding one sentinel file.
+struct Contained {
+    world: LocalSkills,
+    outside: PathBuf,
+}
+
+impl Contained {
+    fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+        let world = LocalSkills::new(name, r#"["claude","codex"]"#, "[]")?;
+        fs::write(world.repo.join("navori.config.json"), CONTAINED_CONFIG)?;
+        let outside = world.repo.parent().ok_or("no parent")?.join("outside");
+        fs::create_dir_all(&outside)?;
+        fs::write(outside.join("sentinel.txt"), "keep\n")?;
+        Ok(Self { world, outside })
+    }
+
+    /// Replaces `rel` (a directory path in the repo) by a link to `outside`.
+    fn link(&self, rel: &str) -> TestResult {
+        let at = self.world.repo.join(rel);
+        if let Some(parent) = at.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        std::os::unix::fs::symlink(&self.outside, &at)?;
+        Ok(())
+    }
+}
+
+const CONTAINED_CONFIG: &str = r#"{"name":"demo","preset":"custom","engines":["claude","codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#;
+
+/// Every managed directory a link can redirect: a render of a normal repo writes into each, and
+/// with the directory linked outside it is refused, exits non-zero and leaves `outside` and the
+/// backup store exactly as they were.
+#[test]
+fn render_apply_containment_refuses_each_managed_dir_linked_outside() -> TestResult {
+    let dirs = [
+        ".claude",
+        ".claude/scripts",
+        ".claude/hooks",
+        ".claude/agents",
+        ".claude/context",
+        ".codex",
+        ".codex/scripts",
+        ".codex/hooks",
+        ".codex/agents",
+        ".agents/skills",
+    ];
+    let control = Contained::new("contain-control")?;
+    let out = control.world.run(&["render", "--apply"])?;
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    for dir in dirs {
+        let written = fs::read_dir(control.world.repo.join(dir))?.count();
+        assert!(written > 0, "{dir}: the control render writes nothing here");
+    }
+    for dir in dirs {
+        let case = Contained::new(&format!(
+            "contain-{}",
+            dir.replace('/', "-").replace('.', "")
+        ))?;
+        case.link(dir)?;
+        let outside = snapshot(&case.outside)?;
+        let backups = snapshot(&case.world.backups)?;
+        let out = case.world.run(&["render", "--apply"])?;
+        assert_eq!(out.status.code(), Some(1), "{dir}: {out:?}");
+        assert_eq!(
+            outside,
+            snapshot(&case.outside)?,
+            "{dir}: outside is untouched"
+        );
+        assert_eq!(
+            backups,
+            snapshot(&case.world.backups)?,
+            "{dir}: no backup either"
+        );
+        assert!(
+            fs::symlink_metadata(case.world.repo.join(dir))?.is_symlink(),
+            "{dir}: the link is left in place"
+        );
+        assert!(!out.stderr.is_empty(), "{dir}: the refusal is reported");
+    }
+    Ok(())
+}
+
+/// A dangling link at a destination is refused, not replaced, and nothing is created behind it.
+// Divergence: path-containment
+#[test]
+fn render_apply_containment_refuses_a_dangling_leaf_link() -> TestResult {
+    let case = Contained::new("contain-dangling")?;
+    let hooks = case.world.repo.join(".claude/hooks");
+    fs::create_dir_all(&hooks)?;
+    let missing = case.outside.join("missing.sh");
+    let leaf = hooks.join("guard-destructive.sh");
+    std::os::unix::fs::symlink(&missing, &leaf)?;
+    let backups = snapshot(&case.world.backups)?;
+    let out = case.world.run(&["render", "--apply"])?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(fs::symlink_metadata(&leaf)?.is_symlink(), "the link stays");
+    assert!(!missing.exists(), "nothing was created behind it");
+    assert_eq!(backups, snapshot(&case.world.backups)?);
+    assert!(
+        !case.world.repo.join("CLAUDE.md").exists(),
+        "the refusal is plan-wide: no other file was written"
+    );
+    Ok(())
+}
+
+/// The prose files and the ignore files the sweep writes are held to the same rule.
+#[test]
+fn render_apply_containment_refuses_linked_prose_and_ignore_files() -> TestResult {
+    for rel in [
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".claude/.gitignore",
+        ".navori/.gitignore",
+    ] {
+        let case = Contained::new(&format!("contain-prose-{}", rel.replace(['/', '.'], "-")))?;
+        let target = case.outside.join("target.txt");
+        fs::write(&target, "keep\n")?;
+        let at = case.world.repo.join(rel);
+        if let Some(parent) = at.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        std::os::unix::fs::symlink(&target, &at)?;
+        let out = case.world.run(&["render", "--apply"])?;
+        assert_ne!(out.status.code(), Some(0), "{rel}: {out:?}");
+        assert_eq!(
+            fs::read_to_string(&target)?,
+            "keep\n",
+            "{rel}: target untouched"
+        );
+        assert!(fs::symlink_metadata(&at)?.is_symlink(), "{rel}: link kept");
+    }
+    Ok(())
+}
+
+/// `--prune` never deletes through a linked directory.
+#[test]
+fn render_apply_containment_prune_never_deletes_through_a_link() -> TestResult {
+    let case = Contained::new("contain-prune")?;
+    let out = case.world.run(&["render", "--apply"])?;
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    // Codex is switched off: its outputs are orphans, and the directory now lives outside.
+    let moved = case.outside.join("codex-moved");
+    fs::rename(case.world.repo.join(".codex"), &moved)?;
+    std::os::unix::fs::symlink(&moved, case.world.repo.join(".codex"))?;
+    fs::write(
+        case.world.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
+    )?;
+    let outside = snapshot(&case.outside)?;
+    let out = case.world.run(&["render", "--apply", "--prune"])?;
+    // The prune of a linked directory is refused, not fatal: the render itself still succeeds.
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        outside,
+        snapshot(&case.outside)?,
+        "nothing outside was removed"
+    );
+    Ok(())
+}
+
+/// #2077: a relative `HOME` is not a home. `render --apply` stops before any write (exit 69,
+/// "not supported"), and nothing lands outside the repo, not even under the relative path.
+#[test]
+fn render_apply_with_a_relative_home_stops_before_writing_anything() -> TestResult {
+    let case = Contained::new("contain-relative-home")?;
+    let before = snapshot(&case.world.repo)?;
+    let outside = snapshot(&case.outside)?;
+    let backups = snapshot(&case.world.backups)?;
+    let out = Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+        .args(["render", "--apply"])
+        .current_dir(&case.world.repo)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", "relative-home")
+        .env("NAVORI_BACKUP_ROOT", &case.world.backups)
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()?;
+    assert_eq!(out.status.code(), Some(69), "{out:?}");
+    let stderr = String::from_utf8(out.stderr)?;
+    assert!(
+        stderr.contains("this case is not supported") && stderr.contains("Nothing was written"),
+        "{stderr}"
+    );
+    assert!(out.stdout.is_empty());
+    assert_eq!(before, snapshot(&case.world.repo)?, "the repo is untouched");
+    assert_eq!(outside, snapshot(&case.outside)?);
+    assert_eq!(backups, snapshot(&case.world.backups)?, "no backup either");
+    Ok(())
+}
+
+/// A refused path in a workspace stops the whole run before the root is written.
+#[test]
+fn render_apply_containment_workspace_link_stops_the_whole_plan() -> TestResult {
+    let case = Contained::new("contain-workspace")?;
+    fs::write(
+        case.world.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","language":"en","engines":["claude"],"monorepo":{"enabled":true,"tool":"pnpm","workspaceHarness":"full","workspaces":[{"name":"api","path":"apps/api","preset":"custom"}]}}"#,
+    )?;
+    fs::create_dir_all(case.world.repo.join("apps/api"))?;
+    case.link("apps/api/.claude")?;
+    let outside = snapshot(&case.outside)?;
+    let out = case.world.run(&["render", "--apply"])?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(outside, snapshot(&case.outside)?);
+    assert!(
+        !case.world.repo.join("CLAUDE.md").exists(),
+        "the root was not written either"
+    );
+    Ok(())
+}
+
+/// A working directory spelled with the wrong case never lets a write land outside, whatever the
+/// filesystem makes of the spelling.
+#[test]
+fn render_apply_containment_case_flipped_cwd_never_admits_outside() -> TestResult {
+    let case = Contained::new("contain-case")?;
+    case.link(".claude/scripts")?;
+    let outside = snapshot(&case.outside)?;
+    let repo = case.world.repo.clone();
+    let flipped = repo.parent().ok_or("no parent")?.join("REPO");
+    let out = Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+        .args(["render", "--apply", "--cwd"])
+        .arg(&flipped)
+        .current_dir(repo.parent().ok_or("no parent")?)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &case.world.home)
+        .env("NAVORI_BACKUP_ROOT", &case.world.backups)
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()?;
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(outside, snapshot(&case.outside)?);
+    Ok(())
+}
+
+/// `preset init` scaffolds inside the repo only: a `.navori` that is a link outside is refused
+/// and nothing is created behind it.
+#[test]
+fn preset_init_containment_refuses_a_linked_navori_dir() -> TestResult {
+    let case = Contained::new("contain-preset")?;
+    case.link(".navori")?;
+    let outside = snapshot(&case.outside)?;
+    let out = case.world.run(&["preset", "init", "demo-kit"])?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(outside, snapshot(&case.outside)?, "nothing landed outside");
     Ok(())
 }

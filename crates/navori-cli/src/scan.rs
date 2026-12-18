@@ -18,7 +18,7 @@ use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
 
-use navori_core::collate::{compare_approximate, compare_ascii, default_locale_modeled};
+use navori_core::collate::sort_by_locale;
 use navori_core::config::{Config, write_config};
 use navori_core::diagnose::detect::detect_scan;
 use navori_core::fs::{RealFs, write_file_atomic};
@@ -257,13 +257,7 @@ pub(crate) fn scan_workspaces(cwd: &str) -> Option<Vec<Detected>> {
         // `localeCompare` of the paths: exact for ASCII under a root-like locale, otherwise
         // the Unicode approximation of ICU root (locale tailorings are not reproduced; the
         // oracle declares the cases where that differs).
-        let exact = default_locale_modeled(&env);
-        results.sort_by(|a, b| {
-            if exact && let Some(order) = compare_ascii(&a.path, &b.path) {
-                return order;
-            }
-            compare_approximate(&a.path, &b.path)
-        });
+        sort_by_locale(&mut results, |d| d.path.as_str(), &env);
     }
     Some(results)
 }
@@ -536,7 +530,14 @@ fn scan(cwd: &str, yes: bool, ask: &mut dyn Ask, tty: (bool, bool)) -> Option<Ou
     let written = write_config(&data).ok()?;
     // Asked: the 2 of the first read were printed before the question, the final read adds 1.
     push_warnings(&mut clack.out, &config, if asked { 1 } else { 3 });
-    let mut fs = RealFs::default();
+    let mut fs = match RealFs::repo_at(Path::new(cwd)) {
+        Ok(fs) => fs,
+        Err(error) => {
+            clack.out.stderr.push_str(&format!("Error: {error}\n"));
+            clack.out.code = 1;
+            return Some(clack.out);
+        }
+    };
     // The only boundary after an attempted effect: the write is an atomic rename, so a failure
     // leaves the config intact. The TS has already printed the summary and then dies with the
     // error (a stack trace on stderr, exit 1): the summary stays and stderr carries the message.

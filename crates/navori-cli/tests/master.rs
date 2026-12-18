@@ -1313,3 +1313,24 @@ fn the_v1_subcommands_exit_1_naming_the_replacement_and_touch_nothing() {
         0
     );
 }
+
+/// The plan folder's ancestor linked outside the repo: `init` writes nothing through it.
+#[test]
+fn master_containment_init_never_writes_through_a_linked_ancestor() {
+    let world = World::new(PLAN, CANONICAL);
+    let a = world.root.join("a");
+    let outside = world.root.join("outside");
+    fs::create_dir_all(&outside).expect("outside");
+    fs::remove_dir_all(a.join("specs")).expect("rm specs");
+    std::os::unix::fs::symlink(&outside, a.join("specs")).expect("link");
+    let ran = run(&a, &["master", "init", "pagos"]);
+    assert_eq!(
+        ran.code, 1,
+        "stdout {:?} stderr {:?}",
+        ran.stdout, ran.stderr
+    );
+    assert!(
+        fs::read_dir(&outside).expect("outside").next().is_none(),
+        "nothing landed outside"
+    );
+}

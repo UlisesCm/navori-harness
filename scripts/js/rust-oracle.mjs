@@ -771,7 +771,11 @@ export const REPO_SPECS_FIXTURE = "@repo-specs";
 function copyRepoSpecs(to) {
   mkdirSync(to, { recursive: true });
   cpSync(join(REPO_ROOT, "specs"), join(to, "specs"), { recursive: true, verbatimSymlinks: true });
-  cpSync(join(REPO_ROOT, "navori.config.json"), join(to, "navori.config.json"));
+  // The pinned TS predates `autonomy` and would warn it as unknown on every spec; spec check never reads it.
+  const { autonomy: _autonomy, ...config } = JSON.parse(
+    readFileSync(join(REPO_ROOT, "navori.config.json"), "utf8"),
+  );
+  writeFileSync(join(to, "navori.config.json"), `${JSON.stringify(config, null, 2)}\n`);
 }
 
 /**

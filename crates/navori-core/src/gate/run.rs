@@ -897,6 +897,7 @@ fn finish(
         let exit_code = result.exit_code();
         let note = format!("killed by {name}");
         append_log(log_path, &format!("\n[navori gate] {note}\n"));
+        note_full_outcome(req, plan, evidence, ran, exit_code);
         let stdout = format!("{}\n{note}", sentinel_line(kind.name(), exit_code, shown));
         return done(plan.warnings.clone(), exit_code, stdout);
     }
@@ -912,7 +913,10 @@ fn finish(
         {
             let key = Key::new(kind.name(), &plan.gate, &identity.fingerprint, tools);
             record_green(repo, &key, log_path, req.instant(), req.lock);
+            note_full_outcome(req, plan, evidence, ran, 0);
         }
+    } else {
+        note_full_outcome(req, plan, evidence, ran, result.code);
     }
     let text = fs::read(log_path)
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
@@ -922,6 +926,30 @@ fn finish(
         result.code,
         render_verdict(kind.name(), result.code, shown, &text),
     )
+}
+
+/// A full run with an identity leaves its outcome for `receipt sign` (#2110): `last-full.json`,
+/// and, when it was not green, the greens of its bytes dropped. Best effort, after the log is
+/// final so the verdict is unchanged.
+fn note_full_outcome(
+    req: &GateRun<'_>,
+    plan: &Plan,
+    evidence: Option<(&content_identity::Identity, &cache::Tools)>,
+    ran: &Ran<'_>,
+    exit: i32,
+) {
+    let (GateKind::Full, Some((identity, _))) = (req.kind, evidence) else {
+        return;
+    };
+    cache::record_full_outcome(
+        ran.repo,
+        &identity.fingerprint,
+        &plan.gate,
+        i64::from(exit),
+        ran.shown,
+        req.instant(),
+        req.lock,
+    );
 }
 
 #[cfg(test)]

@@ -26,9 +26,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use lexopt::Arg;
-use navori_core::backup::{BackupStore, backup_root, local_now};
+use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::{self, Config};
 use navori_core::conflict_markers;
+use navori_core::contain::{GitHooksDir, RepoRoot};
 use navori_core::diagnose::detect::detect_project;
 use navori_core::diagnose::doctor_local::known_plugin_ids;
 use navori_core::diagnose::doctor_machine::{
@@ -339,7 +340,6 @@ pub(crate) fn probe_machine(
 /// `writePrettierIgnoreInline` for `engines`: the say it prints (`None` when prettier is not
 /// detected), after writing the file when it must. Shared by the auto commit and the wizard.
 pub(crate) fn prettier_ignore_step(
-    fs: &mut RealFs,
     backups: &mut BackupStore,
     cwd: &Path,
     engines: &[String],
@@ -363,11 +363,11 @@ pub(crate) fn prettier_ignore_step(
             );
             if matches!(say, Say::Success(_)) {
                 let now = local_now();
-                let mut apply = Apply {
-                    fs,
-                    backups,
-                    now: &now,
+                let (mut repo_fs, mut store_fs) = match repo_and_store_fs(cwd, backups) {
+                    Ok(pair) => pair,
+                    Err(error) => return Some(Say::Warn(error.message)),
                 };
+                let mut apply = Apply::new(&mut repo_fs, &mut store_fs, backups, &now);
                 match commit_prettierignore(&mut apply, cwd, &file, lang) {
                     Ok(_) => Some(say),
                     Err(error) => Some(Say::Warn(error.message())),
@@ -383,14 +383,18 @@ pub(crate) fn prettier_ignore_step(
 }
 
 /// `writePreCommitHook` at `path` (shown as `rel`): the say it prints, or the write's error.
-pub(crate) fn hook_step(
-    fs: &mut RealFs,
-    path: &Path,
-    rel: &str,
-    lang: Lang,
-) -> Result<Say, String> {
+pub(crate) fn hook_step(cwd: &Path, path: &Path, rel: &str, lang: Lang) -> Result<Say, String> {
     let tr = Init(lang);
-    match write_hook(fs, path) {
+    // `.husky` is part of the repository; `.git/hooks` is admitted through its own scope.
+    let fs = RepoRoot::new(cwd).and_then(|repo| {
+        if path.starts_with(cwd.join(".git")) {
+            GitHooksDir::new(&repo).map(|hooks| RealFs::git_hooks(&hooks))
+        } else {
+            Ok(RealFs::repo(&repo))
+        }
+    });
+    let mut fs = fs.map_err(|error| format!("{}: {error}", cwd.display()))?;
+    match write_hook(&mut fs, path) {
         Ok(HookWrite::Written) => Ok(Say::Success(tr.pre_commit_hook_written(rel))),
         Ok(HookWrite::Exists) => Ok(Say::Warn(tr.pre_commit_hook_exists(rel))),
         Err(error) => Err(error.message),
@@ -417,7 +421,7 @@ fn prepare(args: &InitArgs) -> Prepared {
     ) {
         return Prepared::Stop(says);
     }
-    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let env = crate::render::process_env();
     let Ok(home) = registry::home(&env) else {
         return Prepared::Delegate;
     };
@@ -433,11 +437,10 @@ fn prepare(args: &InitArgs) -> Prepared {
 
     // The migration `loadWorkspace` (one name) or `listWorkspaces` (all) runs before the
     // workspace is read; idempotent, and the TS does the same at this point.
-    let mut fs = RealFs::default();
-    let migrated = match &args.workspace {
+    let migrated = registry::store_fs(&env).and_then(|mut fs| match &args.workspace {
         Some(name) => registry::migrate_legacy(&mut fs, &env, name),
         None => registry::migrate_legacy_all(&mut fs, &env),
-    };
+    });
     if migrated.is_err() {
         return Prepared::Delegate;
     }
@@ -643,7 +646,10 @@ fn commit(ready: Ready) -> ExitCode {
         config,
         hook,
     } = ready;
-    let mut fs = RealFs::default();
+    let mut fs = match RepoRoot::new(&cwd) {
+        Ok(repo) => RealFs::repo(&repo),
+        Err(error) => return fail(&format!("{}: {error}", cwd.display())),
+    };
     let mut backups = BackupStore::new(backup_root(), std::process::id());
     let config_path = cwd.join("navori.config.json");
     for step in &run.steps {
@@ -690,8 +696,7 @@ fn commit(ready: Ready) -> ExitCode {
                 }
             }
             Step::PrettierIgnore => {
-                let Some(say) =
-                    prettier_ignore_step(&mut fs, &mut backups, &cwd, &run.engines, run.lang)
+                let Some(say) = prettier_ignore_step(&mut backups, &cwd, &run.engines, run.lang)
                 else {
                     continue;
                 };
@@ -703,7 +708,7 @@ fn commit(ready: Ready) -> ExitCode {
                 let Some((path, rel)) = &hook else {
                     continue;
                 };
-                let say = match hook_step(&mut fs, path, rel, run.lang) {
+                let say = match hook_step(&cwd, path, rel, run.lang) {
                     Ok(say) => say,
                     Err(message) => return fail(&message),
                 };

@@ -57,4 +57,4 @@ if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
   elif [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: example native runtime unavailable or deferred' >&2; exit 1; fi
 fi
 # navori:native-runtime end
-bash -n "$f" 2>/dev/null && exec bash "$f" first; printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"navori: .claude/hooks/example.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply"}}'
+[ -f "$f" ] || { printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"navori: .claude/hooks/example.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here"}}'; exit 0; }; bash -n "$f" 2>/dev/null && exec bash "$f" first; printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"navori: .claude/hooks/example.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply"}}'

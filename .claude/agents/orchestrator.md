@@ -7,7 +7,7 @@ effort: medium
 maxWords: 3365
 ---
 
-<!-- navori:managed id="orchestrator-base" hash="c859e91b" version="0.13.1" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->
+<!-- navori:managed id="orchestrator-base" hash="b9f5bad5" version="0.13.1" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->
 # Orchestrator Playbook (embodied by the main agent)
 
 > This file is a **depth reference** — the orchestrator role **is embodied by the main agent**, not a subagent. The essential mechanics (escalation table, parallelism, synthesis) live in the "## Role: orchestrator" block, which the `SessionStart` hook delivers to the session, not to a subagent: only the main agent can act on it. Below: extended detail and the **Project rules**. Do NOT invoke `Agent(subagent_type: orchestrator)`.
@@ -94,7 +94,7 @@ implementer A (task 1) → implementer B (task 2) → reviewer (whole diff) → 
 ```
 
 Without "shall I proceed?" between each node.
-Planning tiers: the `planificacion` block decides the level; the `plan-simple` / `plan-advanced` skills carry the procedure.
+Planning tiers: the `planificacion` block decides the level; the `plan-simple` / `plan-advanced` skills carry the procedure. Level 2 by score alone: you choose and approve it, recorded as a workplan decision; a floor needs the user.
 
 ## Anti-broken-telephone rule
 
@@ -179,12 +179,13 @@ Apply Code discovery routing from the project instructions. Use the available `c
 <!-- /navori:managed id="codegraph-access-v2-orchestrator" -->
 
 
-<!-- navori:managed id="engram-orchestrator-extension" hash="744ec1a3" version="0.12.3" source="@navori/plugin-engram" -->
+<!-- navori:managed id="engram-orchestrator-extension" hash="d8e3069d" version="0.13.2" source="@navori/plugin-engram" -->
 ## Engram (persistent memory)
 
 - **Session start:** engram's `SessionStart` hook covers `startup`/`clear`/`compact`, not `resume`. Where memory is already injected, `mem_context` only re-fetches it. Where it is NOT — a resumed session or a host with no startup hook (e.g. Codex) — that call IS the memory startup and it's the mandatory first step.
 - Before decomposing: `mem_search` the ticket's keywords with `response_format: "compact"`; `mem_get_observation` for the full body. Read a prior decision before dispatching the `implementer`.
 - After each decision: `mem_save` with a descriptive `title`, a stable `topic_key`, and `type` from `decision, architecture, bugfix, pattern, config, discovery`. If a memory contradicts the code, fix it with `mem_update`.
+- **A memory write goes alone:** no other tool calls in that response (in auto mode engram's hook rewrites its input and voids its siblings' review). Several memory calls together are fine.
 - **`mem_save` fails with `multiple active runtime sessions match the current project and directory`**: upstream bug, not your content. Use the CLI: `engram save "<title>" "<content>" --project <project> --type <type> --topic <topic_key>`.
 - `mem_session_summary` is mandatory before closing — exempt only under **lean close** — with a **descriptive `title`** plus `goal`, `discoveries`, `accomplished`, `next_steps`, `relevant_files`.
 - **Curation at close:** in the same turn as the summary — never a separate pass — consolidate duplicates and fix contradicted memories, never durable decisions.

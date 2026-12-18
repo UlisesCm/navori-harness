@@ -86,11 +86,6 @@ use crate::native_io::{Output, member, read_config};
 use crate::status::{kv, wrap};
 use crate::{NativeCall, Outcome};
 
-thread_local! {
-    /// The cause of a text stop that names one more precise than [`CauseId::DoctorText`].
-    static TEXT_CAUSE: std::cell::Cell<Option<CauseId>> = const { std::cell::Cell::new(None) };
-}
-
 mod facts;
 mod json;
 use facts::{Extras, Facts};
@@ -167,7 +162,7 @@ fn run_args(args: &[OsString]) -> Result<ExitCode, CauseId> {
     } else {
         doctor(&cwd, options.flag("strict"), &process_cwd)
     };
-    let mut out = native.ok_or_else(|| TEXT_CAUSE.take().unwrap_or(CauseId::DoctorText))?;
+    let mut out = native.ok_or(CauseId::DoctorText)?;
     out.stdout = paint(&out.stdout, stdout_colors());
     Ok(out.emit())
 }
@@ -475,6 +470,9 @@ struct Machine {
     dead_repos: Vec<WorkspaceDeadReposIssue>,
     /// Native-only: the value of the test-only probe-deadline variable when set (#1901).
     probe_extension: Option<String>,
+    /// Native-only (#2129): lines about the project's `permissions.allow` / `permissions.ask`
+    /// (errors first), already in the project's language.
+    permission_rules: Vec<String>,
 }
 
 /// Every finding the native sections print, gathered (and every deferred scan confirmed empty)
@@ -541,7 +539,32 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Result<Report, Stop
     json::refuse_relative_codex_home(facts.verdict.codex_health.as_ref())?;
     let extras = Extras::gather(cwd, config, process_cwd, &env, &facts)
         .ok_or(Stop::Unmodeled(CauseId::DoctorText))?;
-    Ok(Report::new(facts, extras))
+    let lang = facts.lang;
+    let mut report = Report::new(facts, extras);
+    report.machine.permission_rules = permission_rule_lines(&config.data, lang);
+    Ok(report)
+}
+
+/// What render would say about the project permission rules: the refusal ("render refuses:") for
+/// each clash, and the broad-rule warnings.
+fn permission_rule_lines(data: &JsValue, lang: Lang) -> Vec<String> {
+    use navori_core::render::command::checked_permission_rules;
+    use navori_core::render::project_permissions::message;
+    let checked = checked_permission_rules(data);
+    let refuses = if lang == Lang::En {
+        "render refuses: "
+    } else {
+        "render rechaza: "
+    };
+    let errors = checked
+        .errors
+        .iter()
+        .map(|finding| format!("{refuses}{}", message(finding, lang)));
+    let warnings = checked
+        .warnings
+        .iter()
+        .map(|finding| message(finding, lang));
+    errors.chain(warnings).collect()
 }
 
 impl Report {
@@ -577,6 +600,7 @@ impl Report {
             workspace_link: facts.workspace_link,
             dead_repos: facts.dead_repos,
             probe_extension: extras.probe_extension,
+            permission_rules: Vec::new(),
         };
         Self {
             machine,
@@ -660,12 +684,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             clack.out.code = stop.code();
             return Some(clack.out);
         }
-        Err(Stop::Unmodeled(cause)) => {
-            if cause == CauseId::DoctorCodexHomeConfig {
-                TEXT_CAUSE.set(Some(cause));
-            }
-            return None;
-        }
+        Err(Stop::Unmodeled(_)) => return None,
     };
     let td = Doctor(report.lang);
     let lang = report.lang;
@@ -1930,6 +1949,9 @@ fn readiness_logs(m: &Machine, td: Doctor) -> Logs {
     for segment in &m.heavy_fast {
         out.push((Symbol::Warn, td.gate_fast_heavy(segment)));
     }
+    for line in &m.permission_rules {
+        out.push((Symbol::Warn, line.clone()));
+    }
     if !m.obsolete_publisher_keys.is_empty() {
         out.push((
             Symbol::Warn,
@@ -2751,7 +2773,24 @@ mod tests {
             workspace_link: None,
             dead_repos: Vec::new(),
             probe_extension: None,
+            permission_rules: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_clash_and_a_broad_rule_are_readiness_warnings() {
+        let data = navori_core::js_json::parse(
+            r#"{"permissions":{"allow":["Bash(gh pr merge *)","Bash(cd *)"]}}"#,
+        )
+        .unwrap_or(JsValue::Null);
+        let mut m = machine();
+        m.permission_rules = permission_rule_lines(&data, Lang::En);
+        let notes = readiness_logs(&m, Doctor(Lang::En));
+        assert_eq!(notes.len(), 2);
+        assert!(notes[0].1.starts_with("render refuses: permissions.allow"));
+        assert!(notes[0].1.contains("navori merge"));
+        assert!(notes[1].1.contains("Bash(cd *)") && notes[1].1.contains("broad"));
+        assert!(permission_rule_lines(&JsValue::Null, Lang::En).is_empty());
     }
 
     // Covers: R73

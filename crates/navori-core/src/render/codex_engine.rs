@@ -24,6 +24,7 @@ use crate::markers::{CommentStyle, InjectStatus, extract_managed_content, read_m
 use crate::render::claude_settings::collect_shell_permission_rules;
 use crate::render::codex_agents::{CodexDelegate, collect_codex_agents};
 use crate::render::codex_agents_md::{agents_md_body_in, collect_agents_md, collect_orchestrator};
+use crate::render::codex_catalog::catalog_discarded;
 use crate::render::codex_config::build_codex_config_toml;
 use crate::render::codex_hooks::{codex_hook_extension_target, codex_installed_scripts};
 use crate::render::codex_orphans::{
@@ -40,7 +41,7 @@ use crate::render::codex_skills::{
 };
 use crate::render::collect::{
     BodyRequest, Collected, PendingWrite, RepoView, SkippedFile, collect_body, collect_managed,
-    read_if_exists,
+    markerless_resolution, read_if_exists,
 };
 use crate::render::context::Lang;
 use crate::render::harness_files::asset_text;
@@ -50,7 +51,7 @@ use crate::render::local_skill_pointer::{
     build_local_skill_pointer_content, classify_local_skills_in_view, config_local_skill_ids,
     local_skill_pointer_dest_rel, local_skill_pointer_marker_id, local_skill_source_rel,
 };
-use crate::render::managed_file::RenderManagedFileInput;
+use crate::render::managed_file::{RenderManagedFileInput, forced_managed_file_content};
 use crate::render::native_hook::NativeEngine;
 use crate::render::native_hooks::{NativeHooksInput, finalize_native_hooks};
 use crate::render::owned_paths::{Classify, OwnedPaths};
@@ -148,15 +149,13 @@ fn declares_hooks(plugin: &LoadedPlugin) -> bool {
     }
 }
 
-/// Why the Codex engine stops on a render it does not model on purpose. Both cases are unused
-/// (no bundled plugin declares `hooks`; a plugin script nobody owns is a hand-made collision), so
-/// the CLI says what is unsupported instead of modeling them.
+/// Why the Codex engine stops on a render it does not model on purpose. The case is unreachable
+/// (plugins are bundled only and no bundled plugin declares `hooks`, pinned by
+/// `no_bundled_plugin_declares_hooks`), so the CLI says what is unsupported instead of modeling it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodexUnsupported {
     /// An enabled or disabled plugin declares `hooks`.
     PluginHooks,
-    /// A plugin script destination exists and is not navori's (nor a newer navori's).
-    PluginScript,
 }
 
 /// Whether any plugin of `plugins` declares `hooks`.
@@ -165,10 +164,10 @@ pub fn any_declares_hooks(plugins: &[LoadedPlugin]) -> bool {
     plugins.iter().any(declares_hooks)
 }
 
-/// The reason a Codex render of `config` stops as unsupported, when it does for one of the two
-/// [`CodexUnsupported`] cases; `None` when Codex is not an engine or the stop has another cause.
+/// The reason a Codex render of `config` stops as unsupported, when it does ([`CodexUnsupported`]);
+/// `None` when Codex is not an engine or the stop has another cause.
 #[must_use]
-pub fn codex_unsupported(view: &dyn RepoView, config: &JsValue) -> Option<CodexUnsupported> {
+pub fn codex_unsupported(config: &JsValue) -> Option<CodexUnsupported> {
     let config = effective_config(config);
     if !strings(get(&config, "engines"))
         .iter()
@@ -181,31 +180,6 @@ pub fn codex_unsupported(view: &dyn RepoView, config: &JsValue) -> Option<CodexU
     let disabled = load_disabled_plugins(plugins_config.as_ref()).ok()?;
     if any_declares_hooks(&enabled.loaded) || any_declares_hooks(&disabled.loaded) {
         return Some(CodexUnsupported::PluginHooks);
-    }
-    let installed = codex_installed_scripts(&config, &enabled.loaded)?;
-    let collisions = plugin_script_collisions(&enabled.loaded);
-    for plugin in &enabled.loaded {
-        for script in plugin_script_placements(plugin, ScriptEngine::Codex) {
-            if collisions.contains(&script.script.dest)
-                || !installed.contains(&script.dest_rel_path)
-            {
-                continue;
-            }
-            let rel = &script.dest_rel_path;
-            if view.lexists(rel)
-                && !matches!(
-                    crate::render::removable::navori_authorship(
-                        view,
-                        rel,
-                        Some(&script.managed_id),
-                        true
-                    ),
-                    Authorship::Ours | Authorship::Newer
-                )
-            {
-                return Some(CodexUnsupported::PluginScript);
-            }
-        }
     }
     None
 }
@@ -320,6 +294,10 @@ fn prepare<'a>(
             if !warnings.contains(diagnostic) {
                 warnings.push(diagnostic.clone());
             }
+        }
+        // #2081: a catalog that parses as JSON but not in this parser gives no slugs.
+        if catalog_discarded(catalog.as_deref()) {
+            warnings.push(i18n::codex_catalog_not_modelable(lang).to_owned());
         }
     }
     // Spec 0043 R8: under `root` a workspace keeps no agents, no hooks and only the skills the
@@ -739,33 +717,105 @@ pub fn seal_observed(
     Ok(owned.seal())
 }
 
+/// A managed asset rendered onto `existing` for the Codex engine.
+fn asset_input<'a>(
+    asset: &'a str,
+    existing: Option<&'a str>,
+    managed_id: &'a str,
+    source: &'a str,
+    ctx: &'a Ctx<'_>,
+    extra_vars: &BTreeMap<String, String>,
+) -> RenderManagedFileInput<'a> {
+    RenderManagedFileInput {
+        asset,
+        style: CommentStyle::Shell,
+        existing,
+        managed_id,
+        source,
+        version: STAMP_VERSION,
+        config: &ctx.config,
+        extra_vars: extra_vars.clone(),
+        transform: None,
+        engine: Some("codex"),
+        force_overwrite: false,
+        ambient_floor: ctx.floor,
+    }
+}
+
 /// A plugin-sourced asset whose destination navori does not own untouched (`collectRequest`'s
-/// plugin branch): `newer` is kept as a downgrade, anything else delegates.
+/// plugin branch). Every `Authorship` is matched, none falls through to a write:
+/// - `Ours` renders;
+/// - `Newer` is kept as a downgrade, with no resolution (anti-rollback);
+/// - `Modified` is kept, with the forced render as the `sync` resolution;
+/// - `Foreign` (no marker of this id, a symlink, a non-regular file) is kept, with the
+///   whole-file replace only an interactive `sync` offers.
+///
+/// `input` renders the asset onto the existing destination; `fresh` onto an absent one.
 fn plugin_guard(
     view: &dyn RepoView,
     rel: &str,
-    managed_id: &str,
+    input: &RenderManagedFileInput<'_>,
+    fresh: &RenderManagedFileInput<'_>,
+    chmod_exec: bool,
     lang: Lang,
 ) -> Result<Option<SkippedFile>, CodexDelegate> {
     let Some(existing) = read_if_exists(view, rel).map_err(|_| CodexDelegate)? else {
         return Ok(None);
     };
-    match crate::render::removable::navori_authorship(view, rel, Some(managed_id), true) {
+    let skip = |reason: String, status, resolution, markerless_resolution| SkippedFile {
+        rel_path: rel.to_owned(),
+        reason,
+        status: Some(status),
+        resolution,
+        markerless_resolution,
+        chmod_exec,
+    };
+    match crate::render::removable::navori_authorship(view, rel, Some(input.managed_id), true) {
         Authorship::Ours => Ok(None),
         Authorship::Newer => Ok(Some(SkippedFile {
-            rel_path: rel.to_owned(),
-            reason: i18n::block_from_newer_navori(
-                lang,
-                read_marker_attrs(&existing, managed_id, CommentStyle::Shell)
-                    .and_then(|attrs| attrs.existing_version)
-                    .as_deref(),
-            ),
-            status: Some(InjectStatus::DowngradeSkipped),
-            resolution: None,
-            markerless_resolution: None,
             chmod_exec: false,
+            ..skip(
+                i18n::block_from_newer_navori(
+                    lang,
+                    read_marker_attrs(&existing, input.managed_id, CommentStyle::Shell)
+                        .and_then(|attrs| attrs.existing_version)
+                        .as_deref(),
+                ),
+                InjectStatus::DowngradeSkipped,
+                None,
+                None,
+            )
         })),
-        _ => Err(CodexDelegate),
+        Authorship::Modified => {
+            let resolution = view
+                .read_regular(rel)
+                .and(forced_managed_file_content(input).ok().flatten());
+            let reason = if resolution.is_some() {
+                i18n::managed_file_edited_resolvable(lang)
+            } else {
+                i18n::managed_block_edited_by_hand(lang)
+            };
+            Ok(Some(skip(
+                reason.to_owned(),
+                InjectStatus::UserModifiedSkipped,
+                resolution,
+                None,
+            )))
+        }
+        Authorship::Foreign => {
+            let resolution = markerless_resolution(view, rel, fresh, &existing);
+            let reason = if resolution.is_some() {
+                i18n::markerless_file_edited_resolvable(lang)
+            } else {
+                i18n::managed_block_edited_by_hand(lang)
+            };
+            Ok(Some(skip(
+                reason.to_owned(),
+                InjectStatus::UserModifiedSkipped,
+                None,
+                resolution,
+            )))
+        }
     }
 }
 
@@ -850,25 +900,19 @@ pub fn plan_codex_engine_scoped<'a>(
                 if let Some(vars) = &extra_vars {
                     render_vars.insert(rel.clone(), vars.clone());
                 }
-                if plugin && let Some(skip) = plugin_guard(view, &rel, &managed_id, ctx.lang)? {
+                let existing = read_if_exists(view, &rel).map_err(|_| CodexDelegate)?;
+                let extra_vars = extra_vars.unwrap_or_default();
+                let input_for = |existing| {
+                    asset_input(&asset, existing, &managed_id, &source, &ctx, &extra_vars)
+                };
+                let input = input_for(existing.as_deref());
+                if plugin
+                    && let Some(skip) =
+                        plugin_guard(view, &rel, &input, &input_for(None), chmod_exec, ctx.lang)?
+                {
                     plan.skipped.push(skip);
                     continue;
                 }
-                let existing = read_if_exists(view, &rel).map_err(|_| CodexDelegate)?;
-                let input = RenderManagedFileInput {
-                    asset: &asset,
-                    style: CommentStyle::Shell,
-                    existing: existing.as_deref(),
-                    managed_id: &managed_id,
-                    source: &source,
-                    version: STAMP_VERSION,
-                    config: &ctx.config,
-                    extra_vars: extra_vars.unwrap_or_default(),
-                    transform: None,
-                    engine: Some("codex"),
-                    force_overwrite: false,
-                    ambient_floor: ctx.floor,
-                };
                 let mut collected = collect_managed(view, &rel, &input, chmod_exec, ctx.lang)
                     .map_err(|_| CodexDelegate)?;
                 if plugin {
@@ -932,6 +976,10 @@ pub fn plan_codex_engine_scoped<'a>(
                 root_fresh: fresh.as_ref(),
                 local: &local_desired,
                 local_manual: &local_manual,
+                config_toml_skipped: plan
+                    .skipped
+                    .iter()
+                    .any(|s| s.rel_path == ".codex/config.toml"),
             },
         )?
     } else {
@@ -1093,5 +1141,61 @@ mod tests {
         let none = plugin(r#"{"id":"z"}"#);
         assert!(any_declares_hooks(&[none.clone(), with]));
         assert!(!any_declares_hooks(&[none, empty]));
+    }
+
+    /// `plugin_guard` over the four `Authorship` variants of a script destination.
+    #[test]
+    fn plugin_guard_keeps_everything_but_ours() {
+        use crate::render::collect::DiskView;
+        use crate::render::managed_file::render_managed_file;
+
+        let dir = std::env::temp_dir().join(format!("navori-plugin-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let config = js_json::parse("{}").expect("config");
+        fn input<'a>(config: &'a JsValue, existing: Option<&'a str>) -> RenderManagedFileInput<'a> {
+            RenderManagedFileInput {
+                asset: "#!/bin/sh\necho hi\n",
+                style: CommentStyle::Shell,
+                existing,
+                managed_id: "p-script",
+                source: "@navori/plugin-p",
+                version: STAMP_VERSION,
+                config,
+                extra_vars: BTreeMap::new(),
+                transform: None,
+                engine: Some("codex"),
+                force_overwrite: false,
+                ambient_floor: None,
+            }
+        }
+        let ours = render_managed_file(&input(&config, None))
+            .expect("render")
+            .content;
+        let edited = ours.replacen("echo hi", "echo bye", 1);
+        let newer = ours.replacen(STAMP_VERSION, "99.0.0", 1);
+        let view = DiskView(&dir);
+        let guard = |name: &str, body: &str| {
+            std::fs::write(dir.join(name), body).expect("write");
+            plugin_guard(
+                &view,
+                name,
+                &input(&config, Some(body)),
+                &input(&config, None),
+                true,
+                Lang::En,
+            )
+            .expect("guard")
+        };
+        assert_eq!(guard("ours.sh", &ours), None);
+        let modified = guard("modified.sh", &edited).expect("modified is kept");
+        assert_eq!(modified.status, Some(InjectStatus::UserModifiedSkipped));
+        assert!(modified.resolution.is_some() && modified.markerless_resolution.is_none());
+        let foreign = guard("foreign.sh", "#!/bin/sh\necho mine\n").expect("foreign is kept");
+        assert_eq!(foreign.status, Some(InjectStatus::UserModifiedSkipped));
+        assert!(foreign.resolution.is_none() && foreign.markerless_resolution.is_some());
+        let newer = guard("newer.sh", &newer).expect("newer is kept");
+        assert_eq!(newer.status, Some(InjectStatus::DowngradeSkipped));
+        assert!(newer.resolution.is_none() && newer.markerless_resolution.is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

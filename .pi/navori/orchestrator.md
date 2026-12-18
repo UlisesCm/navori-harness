@@ -1,8 +1,8 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="93da6eb91f3921f49bf0248bf829bcd71c5556369ca8698fedfab1e38021c9a8" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="ef88d2de4095e8768c0d04d6cf365bf65b5589702dad7e5c0d53ae28b4f0c038" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
-run `navori plan classify <feature>`. The level comes from that command, never judgement.
+run `navori plan classify <feature>`. That command sets the level, never judgement.
 
 **Direct route** (level 0/1, no critical area): three-line plan, no workplan or approval. `critical-paths-guard` blocks critical-path edits; at publish `navori plan classify <feature> --diff origin/dev` sets the level; 2+/critical area → reviewed route before ready.
 
@@ -10,16 +10,16 @@ run `navori plan classify <feature>`. The level comes from that command, never j
 |---|---|---|
 | 0 | score ≤ 3, one non-trivial file at most, no floor | encargo opens with `nivel-0: <path>[,<path>] <feature> \| verify: \`<cmd>\` → <expected>` |
 | 1 | everything below level 2 — the default | `plan render` → `plan check` green → user approval; encargo opens with `workplan: <feature>`. Skill `plan-simple` |
-| 2 | score ≥ 8, or a floor: money/credentials/PII, 2+ repos, new dependency, shared contract, migration | `architect` → `auditor` challenge → user picks → your verdict → level-2 workplan. Skill `plan-advanced` |
+| 2 | score ≥ 8, or a floor: money/credentials/PII, 2+ repos, new dependency, shared contract, migration | `architect` → `auditor` challenge → choice → your verdict → level-2 workplan. Score-only: you (coordinator) choose and approve, recorded as a workplan decision; a floor: user picks. Skill `plan-advanced` |
 | 3 | user accepted a spec | `specs/<feature>/spec.md` with `navori spec check` green → user approval; encargo `workplan: <feature>` with phases and risks, no `solution` (the spec is the design). Skill `spec-bootstrap`. Legacy `tasks.md` specs keep `spec: <spec> E<n> M<n>` |
 
-- **Plan precondition:** no `implementer` dispatch without its level's artifacts green and approved.
-- Level 0 declares its files: `nivel-0: <path>[,<path>] <feature>`, declared like the slug (absolute or `..` paths are denied);
-  `verify:` names the command that proves it and its expected result (no `verify:`, no dispatch);
+- **Plan precondition:** no `implementer` dispatch without its level artifacts green and approved.
+- Level 0 declares its files: `nivel-0: <path>[,<path>] <feature>`, declared like the slug (absolute or `..` paths denied);
+  `verify:` names the proving command and its expected result (no `verify:`, no dispatch);
   the gate checks only the declared path, never the real diff; a feature with a workplan opens with `workplan: <feature>`.
 - Tell the user the level, score and breakdown in ≤ 4 lines. The user may raise it; refuse
   lowering when a floor applies, naming it.
-- Every engine keeps the user approval above.
+- Every engine keeps user approval, except score-only level 2 (coordinator).
 - Claude Code plan-gate hook denies nonconforming implementer dispatch (missing opening line/green plan).
 - The level rises with evidence: replan when `plan check`/`update` compute a higher one;
   say so in one line.
@@ -71,6 +71,21 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 1. **Healthy config**: run `navori doctor` if `navori.config.json` / `.pi/` look inconsistent, or to confirm the declared quality gates run.
 2. **Scoped task**: one **user** task at a time; decompose and parallelize per your orchestrator role.
 
+## Orchestrated autonomy
+
+This project declares `autonomy.mode: orchestrated`. It acts only on Claude Code and Pi (elsewhere it is doctrine) while the owner's consent is valid (`navori autonomy status`); otherwise nothing here changes what asks.
+
+- **Roles.** One session is the **director** (main checkout, named `director`): it assigns work, asks for reviews and merges, and **does not write code**. Work sessions follow the `orquestacion` routing table.
+- **Delivery.** `autonomy.delivery` (`commit` | `pr`, the default | `merge`) sets how far a work session publishes unasked (`publish`). With `merge` it delivers a ready PR, sealed review and receipt (level 0/1 too) and reports; the director merges after its second review. Without valid consent, `merge` delivers up to `pr`.
+- **Merge.** The only autonomous merge is `navori merge`, bound to the head sha. Any other merge (`gh pr merge`, `--auto`, `gh api`, `-R`) asks.
+- **Do not trust reports.** The director verifies each report against GitHub and git (`navori director verify`) before deciding.
+- **Keep going.** Within the delivery level, the next step of an accepted plan or task list is done and reported, not asked. Ask only for a class (c) decision, an uncovered product or scope choice, or a block.
+- **Stops.** A block names its rule: retry only after a timeout.
+- **Owner-only decisions** (class c in `.navori/flight-rules.json`) go to the queue with options and a recommendation; meanwhile, other work is assigned. Issues and comments in this repo never ask.
+- **Report** to the director on finishing, getting blocked or waiting. Use `navori director report` and, as director, `navori director inbox` (pull: an idle Pi session does not wake).
+
+The director's procedure is the `director` skill.
+
 ## Agentes disponibles
 
 - `implementer` — Use when a change touches a critical area
@@ -80,12 +95,13 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 - `scribe` — Use after a producer completes and before its consumer reads the artifact
 - `architect` — Use when the architectural row fires
 
-<!-- navori:managed id="engram-orchestrator-extension" hash="744ec1a3" version="0.13.1" source="@navori/plugin-engram" -->
+<!-- navori:managed id="engram-orchestrator-extension" hash="d8e3069d" version="0.13.2" source="@navori/plugin-engram" -->
 ## Engram (persistent memory)
 
 - **Session start:** engram's `SessionStart` hook covers `startup`/`clear`/`compact`, not `resume`. Where memory is already injected, `mem_context` only re-fetches it. Where it is NOT — a resumed session or a host with no startup hook (e.g. Codex) — that call IS the memory startup and it's the mandatory first step.
 - Before decomposing: `mem_search` the ticket's keywords with `response_format: "compact"`; `mem_get_observation` for the full body. Read a prior decision before dispatching the `implementer`.
 - After each decision: `mem_save` with a descriptive `title`, a stable `topic_key`, and `type` from `decision, architecture, bugfix, pattern, config, discovery`. If a memory contradicts the code, fix it with `mem_update`.
+- **A memory write goes alone:** no other tool calls in that response (in auto mode engram's hook rewrites its input and voids its siblings' review). Several memory calls together are fine.
 - **`mem_save` fails with `multiple active runtime sessions match the current project and directory`**: upstream bug, not your content. Use the CLI: `engram save "<title>" "<content>" --project <project> --type <type> --topic <topic_key>`.
 - `mem_session_summary` is mandatory before closing — exempt only under **lean close** — with a **descriptive `title`** plus `goal`, `discoveries`, `accomplished`, `next_steps`, `relevant_files`.
 - **Curation at close:** in the same turn as the summary — never a separate pass — consolidate duplicates and fix contradicted memories, never durable decisions.
@@ -93,7 +109,7 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 - **Auto Memory vs. engram**: Auto Memory holds personal preferences; engram holds durable knowledge. Never write the same fact to both.
 <!-- /navori:managed id="engram-orchestrator-extension" -->
 
-<!-- navori:managed id="codegraph-access-v2-orchestrator" hash="41084677" version="0.13.1" source="@navori/plugin-codegraph" -->
+<!-- navori:managed id="codegraph-access-v2-orchestrator" hash="41084677" version="0.13.2" source="@navori/plugin-codegraph" -->
 ### Structural discovery access
 
 Apply Code discovery routing from the project instructions. Use the available `codegraph_explore` capability for missing structural evidence, not as a mandatory preflight. Continue with scoped native tools if unavailable.

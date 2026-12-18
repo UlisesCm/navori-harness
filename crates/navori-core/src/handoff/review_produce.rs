@@ -20,7 +20,6 @@ use super::review_evidence::{
 };
 use crate::atomic::random_uuid;
 use crate::content_identity::{CONTENT_ALG, PublishEntry, publish_set};
-use crate::fs::RealFs;
 use crate::js_json::{JsObject, JsValue};
 use crate::state_files::{
     Refusal, StateRoot, artifact_path, plan_state_write, resolve_state_root, write_state_file,
@@ -190,8 +189,8 @@ fn plan_all(
 }
 
 /// Runs the planned writes in order; `Err(message)` is Node's text for the failed call.
-fn apply(planned: &[Planned]) -> Result<(), String> {
-    let mut fs = RealFs::default();
+fn apply(root: &StateRoot, planned: &[Planned]) -> Result<(), String> {
+    let mut fs = crate::state_files::state_fs(root)?;
     for item in planned {
         write_state_file(&mut fs, &item.write, &item.content)?;
     }
@@ -300,7 +299,7 @@ pub fn begin_review(req: &Request<'_>) -> Result<Begin, Unmodeled> {
         Ok(planned) => planned,
         Err(message) => return Ok(Begin::Error(caught(&message))),
     };
-    if let Err(message) = apply(&planned) {
+    if let Err(message) = apply(&root, &planned) {
         return Ok(Begin::Error(caught(&message)));
     }
     Ok(Begin::Begun {
@@ -530,7 +529,7 @@ pub fn seal_review(req: &Request<'_>, nonce: &str) -> Result<Seal, Unmodeled> {
         Ok(planned) => planned,
         Err(message) => return Ok(Seal::Error(caught(&message))),
     };
-    if let Err(message) = apply(&planned) {
+    if let Err(message) = apply(&root, &planned) {
         return Ok(Seal::Error(caught(&message)));
     }
     Ok(if same {

@@ -434,14 +434,11 @@ mod tests {
         let Ok(read) = config::read(text.as_bytes()) else {
             panic!("config rejected");
         };
-        let mut fs = RealFs::default();
+        let mut fs = RealFs::unscoped("test");
         let mut backups = BackupStore::new(Ok(root.join("../cov-backups")), 0);
         let now = local_now();
-        let mut apply = Apply {
-            fs: &mut fs,
-            backups: &mut backups,
-            now: &now,
-        };
+        let mut store_fs = RealFs::unscoped("test");
+        let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
         let plan = run_render(
             &DiskView(&root),
             &read,

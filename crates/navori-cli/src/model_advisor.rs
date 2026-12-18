@@ -9,6 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use navori_core::contain::{RepoRoot, Scope};
 use navori_hooks::hooks::model_advisor::{self as hook, Context, Host};
 use navori_hooks::runner::{Engine, Evaluation, Failure};
 use navori_hooks::shell::capture::CaptureContext;
@@ -36,6 +37,13 @@ struct SystemHost<'a> {
 }
 
 impl SystemHost<'_> {
+    /// The repository the scratchpad lives in: nothing is written outside it.
+    fn scope(&self) -> Result<Scope, Failure> {
+        RepoRoot::new(self.cwd)
+            .map(Scope::Repo)
+            .map_err(|e| thrown(&e))
+    }
+
     fn path(&self, path: &str) -> PathBuf {
         self.cwd.join(path)
     }
@@ -58,25 +66,34 @@ impl Host for SystemHost<'_> {
         if self.shadow {
             return Ok(());
         }
-        navori_core::fs_write::create_dir_all(self.path(dir)).map_err(|e| thrown(&e))?;
-        navori_core::fs_write::write(self.path(path), content).map_err(|e| thrown(&e))
+        let scope = self.scope()?;
+        let scoped = navori_core::fs_write::scoped(&scope);
+        scoped
+            .create_dir_all(self.path(dir))
+            .map_err(|e| thrown(&e))?;
+        scoped
+            .write(self.path(path), content)
+            .map_err(|e| thrown(&e))
     }
 
     fn sentinel(&self, dir: &str, name: Option<&str>) -> Result<(), Failure> {
         if self.shadow {
             return Ok(());
         }
+        let scope = self.scope()?;
+        let scoped = navori_core::fs_write::scoped(&scope);
         for other in SENTINELS {
             if Some(other) == name {
                 continue;
             }
-            match navori_core::fs_write::remove_file(self.path(&format!("{dir}/{other}"))) {
+            match scoped.remove_file(self.path(&format!("{dir}/{other}"))) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(thrown(&e)),
                 _ => {}
             }
         }
         if let Some(name) = name {
-            navori_core::fs_write::write(self.path(&format!("{dir}/{name}")), "")
+            scoped
+                .write(self.path(&format!("{dir}/{name}")), "")
                 .map_err(|e| thrown(&e))?;
         }
         Ok(())
@@ -162,4 +179,43 @@ pub fn prepare<'a>(
             hook::evaluate(payload, &context, &host)
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    #![cfg(unix)]
+    #![allow(clippy::expect_used, reason = "test assertions")]
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "test fixtures mutate the filesystem directly"
+    )]
+    use super::*;
+
+    /// A state directory that is a link outside the repo takes neither the state file nor the
+    /// sentinel, and the link is left alone.
+    #[test]
+    fn containment_state_writes_never_follow_a_linked_directory() {
+        let base = std::env::temp_dir().join(format!("navori-ma-contain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&repo).expect("repo");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let repo = std::fs::canonicalize(&repo).expect("canonical");
+        std::os::unix::fs::symlink(&outside, repo.join("state")).expect("link");
+        let host = SystemHost {
+            cwd: &repo,
+            shadow: false,
+        };
+        assert!(host.write_state("state", "state/f.json", "{}").is_err());
+        assert!(host.sentinel("state", Some(SENTINELS[0])).is_err());
+        assert!(
+            std::fs::read_dir(&outside)
+                .expect("outside")
+                .next()
+                .is_none(),
+            "nothing landed outside"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

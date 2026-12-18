@@ -142,27 +142,6 @@ mod tests {
             hooks.contains("(render-codex-plugin-hooks). Nothing was written."),
             "{hooks}"
         );
-        let script = message("sync", CauseId::RenderCodexPluginScript, false);
-        assert!(
-            script.contains("codex: a plugin script that navori does not own is not supported yet"),
-            "{script}"
-        );
-    }
-
-    // Divergence: codex-home-config-unmodeled
-    #[test]
-    fn an_invalid_codex_home_config_says_what_is_not_supported() {
-        for (command, id) in [
-            ("doctor", CauseId::DoctorCodexHomeConfig),
-            ("status", CauseId::StatusCodexHomeConfig),
-        ] {
-            let text = message(command, id, false);
-            assert!(
-                text.contains("codex: an invalid ~/.codex/config.toml is not supported yet"),
-                "{text}"
-            );
-            assert!(text.contains("Nothing was written."), "{text}");
-        }
     }
 
     #[test]

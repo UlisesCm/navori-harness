@@ -57,16 +57,13 @@ causes! {
     DoctorConfigShape => "doctor-config-shape",
     /// A config the doctor port does not model (`engines` is not an array of strings).
     DoctorConfigUnmodeled => "doctor-config-unmodeled",
-    /// A master plan registry under the specs directory (`masterPlan` entries).
-    DoctorMasterRegistry => "doctor-master-registry",
+    /// An active `deliveries` master-plan stage with a `parts.json` (its checks are not ported).
+    DoctorMasterDeliveries => "doctor-master-deliveries",
     /// An enabled plugin the loader does not model (a plugin id or value it cannot load).
     DoctorPluginLoad => "doctor-plugin-load",
     /// The health verdict stopped: a Codex scan that cannot be read, a plugin that declares hooks,
-    /// a machine `config.toml` the two TOML parsers might read differently, unreadable settings.
+    /// unreadable settings.
     DoctorHealthVerdict => "doctor-health-verdict",
-    /// `doctor` over a Codex home `config.toml` that this crate's TOML parser and the TS's may read
-    /// differently (invalid, or valid for one only). Not modeled on purpose.
-    DoctorCodexHomeConfig => "doctor-codex-home-config",
     /// The managed-block scans (markers, drift, order, malformed markers).
     DoctorManagedScans => "doctor-managed-scans",
     /// The per-repo scans of `doctor_local` (agents, retired assets, mcp, monorepo, presets).
@@ -224,9 +221,6 @@ causes! {
     AutonomyGroup => "autonomy-group",
     /// `status` with an argv or repo this version does not read.
     Status => "status",
-    /// `status` over a Codex home `config.toml` that this crate's TOML parser and the TS's may read
-    /// differently (invalid, or valid for one only). Not modeled on purpose.
-    StatusCodexHomeConfig => "status-codex-home-config",
     /// `director` reached through its group node with a subcommand whose own entry is missing.
     DirectorGroup => "director-group",
     /// `director queue` reached with a subcommand whose own entry is missing.
@@ -247,9 +241,6 @@ causes! {
     RenderAll => "render-all",
     /// `render`/`sync` with Codex and a plugin that declares `hooks`. Not modeled on purpose.
     RenderCodexPluginHooks => "render-codex-plugin-hooks",
-    /// `render`/`sync` with Codex and a plugin script on disk that navori does not own. Not modeled
-    /// on purpose.
-    RenderCodexPluginScript => "render-codex-plugin-script",
     /// `sync` with an argv, config or plan this version does not read.
     Sync => "sync",
     /// `codex` reached through a manifest row instead of its group answer.
@@ -269,12 +260,6 @@ impl CauseId {
     pub const fn detail(self) -> Option<&'static str> {
         match self {
             Self::RenderCodexPluginHooks => Some("codex: plugin hooks are not supported yet"),
-            Self::RenderCodexPluginScript => {
-                Some("codex: a plugin script that navori does not own is not supported yet")
-            }
-            Self::DoctorCodexHomeConfig | Self::StatusCodexHomeConfig => {
-                Some("codex: an invalid ~/.codex/config.toml is not supported yet")
-            }
             Self::ConfigureProtoKey => {
                 Some("a `__proto__` key in navori.config.json is not supported")
             }
@@ -423,10 +408,9 @@ mod tests {
                 "codex-home-relative",
                 "doctor-config-shape",
                 "doctor-config-unmodeled",
-                "doctor-master-registry",
+                "doctor-master-deliveries",
                 "doctor-plugin-load",
                 "doctor-health-verdict",
-                "doctor-codex-home-config",
                 "doctor-managed-scans",
                 "doctor-local-scans",
                 "doctor-machine-scans",
@@ -504,7 +488,6 @@ mod tests {
                 "backup-prune",
                 "autonomy-group",
                 "status",
-                "status-codex-home-config",
                 "director-group",
                 "director-queue",
                 "preset-init",
@@ -515,7 +498,6 @@ mod tests {
                 "render",
                 "render-all",
                 "render-codex-plugin-hooks",
-                "render-codex-plugin-script",
                 "sync",
                 "codex-group",
                 "master-group",

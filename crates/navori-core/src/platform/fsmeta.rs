@@ -179,6 +179,29 @@ pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     }
 }
 
+/// [`set_mode`] behind a containment scope: `path` is admitted for writing first, so a refusal
+/// leaves the file untouched on every platform.
+///
+/// # Errors
+///
+/// A containment refusal, or any error of `set_permissions`.
+pub fn set_mode_scoped(
+    fs: &crate::fs_write::Scoped<'_>,
+    path: &Path,
+    mode: u32,
+) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs.set_permissions(path, std::fs::Permissions::from_mode(mode))
+    }
+    #[cfg(windows)]
+    {
+        let _ = mode;
+        fs.admit(path, crate::contain::Kind::Write)
+    }
+}
+
 /// The user id that owns `meta`, `None` where files have no numeric owner.
 ///
 /// Unix: `Some(uid)`. Windows: `None`; the owner is a SID and reading it needs FFI, so callers

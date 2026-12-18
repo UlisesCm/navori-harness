@@ -13,6 +13,7 @@ use std::process::ExitCode;
 use std::time::UNIX_EPOCH;
 
 use navori_core::backup::{backup_repo_label, backup_root, purge_old_backups};
+use navori_core::contain::StoreRoot;
 use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{JsObject, JsValue, number_to_js};
 
@@ -662,11 +663,24 @@ fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output>
     {
         return Some(clack.out);
     }
-    let mut fs = RealFs::default();
+    // The destination is the repository: a restore never writes through a link out of it.
+    let mut fs = match RealFs::repo_at_or_missing(&cwd) {
+        Ok(fs) => fs,
+        Err(error) => {
+            clack.out.stderr = format!("navori-rust: cannot restore: {error}\n");
+            clack.out.code = 1;
+            return Some(clack.out);
+        }
+    };
     for (rel, dest, parent) in &dests {
-        if fs.mkdir_all(parent).is_err() || fs.copy(&backup_dir.join(rel), dest).is_err() {
+        let restored = fs
+            .mkdir_all(parent)
+            .and_then(|()| fs.copy(&backup_dir.join(rel), dest));
+        if let Err(error) = restored {
             // `copyFileSync` throws uncaught after the checks: only stderr reports it.
-            clack.out.stderr = format!("navori-rust: cannot restore {rel}\n");
+            let why = navori_core::contain::refusal_of(&error)
+                .map_or_else(String::new, |r| format!(": {r}"));
+            clack.out.stderr = format!("navori-rust: cannot restore {rel}{why}\n");
             clack.out.code = 1;
             return Some(clack.out);
         }
@@ -692,7 +706,15 @@ fn prune(root: &Path, options: &Leaf<'_>) -> Option<Output> {
     let max_bytes = max_mb.map_or(Some(2048 * 1024 * 1024), |mb| mb.checked_mul(1024 * 1024))?;
     let mut clack = Clack::default();
     clack.intro("navori backup prune");
-    let mut fs = RealFs::default();
+    let store = match StoreRoot::new(root, None) {
+        Ok(store) => store,
+        Err(error) => {
+            clack.out.stderr = format!("navori-rust: {error}\n");
+            clack.out.code = 1;
+            return Some(clack.out);
+        }
+    };
+    let mut fs = RealFs::store(&store);
     let pruned = purge_old_backups(&mut fs, root, now_ms()?, retention, max_bytes, None).ok()?;
     if pruned.is_empty() {
         clack.outro(
@@ -831,5 +853,48 @@ mod tests {
             assert_eq!(out.code, 1);
             assert!(out.stdout.contains(message), "{}", out.stdout);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_containment_never_writes_through_a_linked_destination() {
+        let (base, root, cwd) = world("containment-dir");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).expect("mkdir outside");
+        std::fs::create_dir_all(root.join(TS).join("sub")).expect("mkdir sub");
+        std::fs::write(root.join(TS).join("sub/b.txt"), "restored").expect("write");
+        std::os::unix::fs::symlink(&outside, cwd.join("sub")).expect("link");
+        let mut ask = prompt::Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
+        assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+        assert!(!outside.join("b.txt").exists(), "nothing landed outside");
+        assert!(
+            std::fs::symlink_metadata(cwd.join("sub"))
+                .expect("lstat")
+                .is_symlink()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_containment_refuses_a_dangling_destination_link() {
+        let (base, root, cwd) = world("containment-leaf");
+        let missing = base.join("missing.txt");
+        std::fs::remove_file(cwd.join("a.txt")).expect("rm");
+        std::os::unix::fs::symlink(&missing, cwd.join("a.txt")).expect("link");
+        let mut ask = prompt::Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
+        assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+        assert!(!missing.exists(), "nothing was created behind the link");
+    }
+
+    #[test]
+    fn restore_creates_a_destination_that_does_not_exist_yet() {
+        let (base, root, _cwd) = world("containment-missing");
+        let cwd = base.join("not-yet").join("sub");
+        let mut ask = prompt::Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        assert!(cwd.join("a.txt").exists(), "restored under the new root");
     }
 }

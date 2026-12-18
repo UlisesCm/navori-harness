@@ -453,9 +453,9 @@ push_seg=$(printf '%s' "$segments" \
   || true)
 
 if [ -n "$push_seg" ] \
-  && printf '%s' "$push_seg" | grep -qE '(--force([[:space:]]|$)|[[:space:]]-f([[:space:]]|$)|[[:space:]]\+[^[:space:]])' \
+  && printf '%s' "$push_seg" | grep -qE '(--force([[:space:])&]|$)|[[:space:]]-f([[:space:])&]|$)|[[:space:]]\+[^[:space:]])' \
   && ! printf '%s' "$push_seg" | grep -qE 'force-with-lease' \
-  && printf '%s' "$push_seg" | grep -qE "(^|[[:space:]+/])${base}([[:space:]]|\$)"; then
+  && printf '%s' "$push_seg" | grep -qE "(^|[[:space:]+/])${base}([[:space:])&]|\$)"; then
   block "force-push to the base branch '${base}'" force-push-base "push a feature branch, or use --force-with-lease on it."
 fi
 
@@ -652,7 +652,7 @@ segments_rm=$(printf '%s' "$segments_rm" | sed -E \
   -e "/--cached/ s/(^|[[:space:]])git([[:space:]]+(${_git_opt})*)rm([[:space:]])/\1git\2git-rm\4/g")
 rm_arg='[^<>&[:space:]]+[[:space:]]+'           # any option OR operand token
 rm_kill='-[a-zA-Z]*[rRf][a-zA-Z]*[[:space:]]+'  # a short option carrying r/R/f
-rm_run="(^|[[:space:]])rm[[:space:]]+(${rm_arg})*${rm_kill}(${rm_arg})*"
+rm_run="(^|[[:space:]\`])rm[[:space:]]+(${rm_arg})*${rm_kill}(${rm_arg})*"
 rm_quote="[\"']?"                     # ONE optional quote, either flavour
 rm_var='\$'                           # `$VAR`, `${VAR}` — any variable
 rm_home='~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?'
@@ -663,7 +663,7 @@ rm_tmp='/private(/tmp)?|/tmp'         # scratch root: the root itself, never a c
 # The CLOSING quote is part of the ending, not an afterthought: without it the
 # rule read `rm -rf "/"` as "root, then a character that is not the end of the
 # segment" and returned 0. `rm_quote` appears on BOTH sides of the target below.
-rm_end="/?${rm_quote}([[:space:]]|\$)"  # optional trailing `/`, closing quote, end
+rm_end="/?${rm_quote}([[:space:])&\`]|\$)"  # optional trailing `/`, closing quote, blank / `)` / `&` / backtick, or end
 #    A VARIABLE target blocks only with a RECURSIVE flag (spec 0039 R23/R24): a
 #    plain `rm -f "$TMPDIR/x"` deletes one file and is everyday cleanup, while
 #    `rm -rf "$X"` can erase a tree. `rm_rec` is `rm_kill` narrowed to r/R (the
@@ -792,10 +792,30 @@ unparsed_quoting_msg="could not parse the quoting of this command, so it cannot 
 # above (~line 319): APFS is case-insensitive by default, so `> .CLAUDE/AGENTS/a.md`
 # writes the same file as `.claude/agents/a.md` and must not slip past a
 # case-sensitive match.
-if printf '%s' "$scan" | grep -qiE "(^|[^>])>\|?[[:space:]]*${managed_bare}${managed_end}" \
+if printf '%s' "$scan" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${managed_bare}${managed_end}" \
   || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${managed_path}" \
-  || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?${managed_path}${managed_end}"; then
+  || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?(\./)?${managed_path}${managed_end}"; then
   block "$managed_rewrite_msg" managed-rewrite
+fi
+# 6a. A quote SPLICED into the redirect target (`>"CLAUDE".md`, `>CLA"UDE.md"`, `>'CLAUDE'.md`): the
+#     word is the same file once the shell removes the quotes, but `managed_bare` only knows a fully
+#     quoted path. No global quote strip: it would re-open `grep -rn "> CLAUDE.md" docs`. Instead each
+#     redirect-target word is read on its own and, only when its quotes are BALANCED (an odd count
+#     means the quote belongs to a string that merely contains the `>`), compared without them.
+if printf '%s' "$scan" | grep -q '>'; then
+  while IFS= read -r _rt; do
+    case "$_rt" in *[\"\']*) ;; *) continue ;; esac
+    _dq=${_rt//[^\"]/}
+    _sq=${_rt//[^\']/}
+    if [ $(( ${#_dq} % 2 )) = 0 ] && [ $(( ${#_sq} % 2 )) = 0 ]; then
+      _rt=${_rt//\"/}
+      _rt=${_rt//\'/}
+      if printf '%s' "$_rt" | grep -qiE "^(\./)?${managed_path}\$"; then
+        block "$managed_rewrite_msg" managed-rewrite
+      fi
+    fi
+  done < <(printf '%s' "$scan" | { grep -oE '(^|[^>])>(\||&)?[[:space:]]*[^[:space:];&|)<>`]+' || true; } \
+    | sed -E 's/^[^>]*>(\||&)?[[:space:]]*//')
 fi
 
 # 6b (#1034). The `>`/`>|`/`tee` arms above only ever match a BARE or
@@ -882,7 +902,9 @@ $cpd_form" ;;
     # — which an agent can compose into a redirect without ever expanding it.
     unresolved_prefix='\$\(git rev-parse --show-toplevel\)'
   else
-    unresolved_prefix='\$\{?CLAUDE_PROJECT_DIR\}?'
+    # `$PWD`, `${PWD}` and `$(pwd)` (scan has already turned its `(` into a blank): the project root
+    # when the command runs from it. Any other variable prefix stays out of reach, by design.
+    unresolved_prefix='\$\{?(CLAUDE_PROJECT_DIR|PWD)\}?|\$(\(|[[:space:]])pwd\)'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
   # A Windows project: the same file is also written 'C:\proj\x', C:\\proj\\x, //?/C:/proj/x,
@@ -897,8 +919,8 @@ $cpd_form" ;;
     scan_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$scan")
     segments_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$segments")
   fi
-  if printf '%s' "$scan_6b" | grep -qiE "(^|[^>])>\|?[[:space:]]*${abs_managed_path}${managed_end}" \
-    || printf '%s' "$segments_6b" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*${abs_managed_path}${managed_end}"; then
+  if printf '%s' "$scan_6b" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
+    || printf '%s' "$segments_6b" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
     block "$managed_rewrite_msg" managed-rewrite
   fi
 fi
@@ -915,9 +937,18 @@ if [ "$nv_owned_paths" != "-" ]; then
   navori_copy_dest_safe || nv_cd_rc=$?
   # Unparseable and nothing runs (the tell): retry once on the skeleton, inert heredoc bodies
   # elided, so a body's apostrophe is not paired as a quote (#2009). Its verdict replaces the first.
-  if [ "$nv_cd_rc" = 3 ] && [ "$_hd_copy_retry" = 1 ] && [ "$live" != "$live_copy" ]; then
-    nv_cd_rc=0
-    live="$live_copy" navori_copy_dest_safe || nv_cd_rc=$?
+  # Also when an interpreter heredoc is body-free (0081): extents confirmed, no shell, copy verb or `$`.
+  if [ "$nv_cd_rc" = 3 ] && [ "$live" != "$live_copy" ]; then
+    _hd_retry=""
+    if [ "$_hd_copy_retry" = 1 ]; then
+      _hd_retry="$live_copy"
+    elif _hd_body_free guard; then
+      _hd_retry="$_hd_bf_raw"
+    fi
+    if [ -n "$_hd_retry" ]; then
+      nv_cd_rc=0
+      live="$_hd_retry" navori_copy_dest_safe || nv_cd_rc=$?
+    fi
   fi
   if [ "$nv_cd_rc" = 3 ]; then
     # Same verdict, honest reason: the quoting was unparseable (#1557), not a confirmed rewrite.

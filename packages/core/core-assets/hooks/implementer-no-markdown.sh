@@ -23,8 +23,14 @@
 #
 # KNOWN, ACCEPTED LIMITATION — best-effort against inertia, NOT a sandbox
 # against a deliberate adversary (same posture as `guard-destructive.sh`'s own
-# header). The Bash rules read the command as TEXT, unsegmented: a `.md`
-# mention inside a commit message or a heredoc body can false-positive.
+# header). The Bash write-verb rules (redirect, tee, sed -i, cp/mv) read the
+# command as TEXT, per inert segment (#2087): heredoc bodies and `-m`/`--body`
+# values are data, but a command that also runs an interpreter is read whole.
+# A target in balanced quotes (`> 'a.md'`) counts as the path. The payload of `sh -c`,
+# `eval`, `$(...)` or backticks is opaque text: one that holds a write verb onto a Markdown
+# path blocks (#2100), a read of it does not. A Python `os.system`/`os.popen` beside a
+# Markdown literal is a write API for the interpreter rule, so it blocks even when it only
+# reads. Still best-effort: a path built at runtime (`> "$f"`) and a script file stay out.
 # Interpreter checks require a Markdown literal and a recognizable write API;
 # unrelated reads/writes in the same command can still false-positive. Dynamic
 # paths, external scripts, and unenumerated runners (`dd`, `rsync`, `git apply`)
@@ -287,34 +293,68 @@ if [ -z "$cmd" ]; then
   exit 0
 fi
 
-# R4's write-verb forms, over the raw command text (best-effort, see header).
-# Case-insensitive throughout, same reasoning as `is_md_path` above.
+# R4's write-verb forms (rules 1-4), over the LIVE command: heredoc bodies and
+# `-m`/`--body` values are data (never text the shell runs), and each
+# `&&`/`;`/`|` segment is read alone. Same inert/segment partial as
+# `guard-destructive` (#2087). A command that also runs an interpreter or a
+# `$(...)` stays scanned whole there. Case-insensitive throughout, same
+# reasoning as `is_md_path` above.
+# navori:include inert-skeleton
+navori_inert_skeleton
+navori_inert_live
+navori_inert_segments
 MD_EXT='\.(md|mdx)'
+# The target of a write verb: a bare word, or one in BALANCED quotes (`> 'a.md'`, #2100). An
+# unbalanced quote never matches, so `grep -n "> a.md" docs` and `echo '>a.md'` stay permitted.
+MD_TARGET="([^[:space:];&|]*${MD_EXT}|\"[^\"[:space:];&|]*${MD_EXT}\"|'[^'[:space:];&|]*${MD_EXT}')"
 
-# 1. Output redirection: `>`, `>>`, `>|` onto a `.md`/`.mdx` target.
-if printf '%s' "$cmd" | grep -qiE ">>?\\|?[[:space:]]*[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+# 1. Output redirection: `>`, `>>`, `>|` onto a `.md`/`.mdx` target. Reads `scan`,
+# not `segments`: the split rewrites `|`, which `>|` needs.
+if printf '%s' "$scan" | grep -qiE ">>?\\|?[[:space:]]*${MD_TARGET}([[:space:]]|;|&|\\||\$)"; then
   block "redirección hacia un archivo .md/.mdx"
 fi
 
 # 2. `tee` (append or overwrite) onto a `.md`/`.mdx` target.
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+${MD_TARGET}([[:space:]]|;|&|\\||\$)"; then
   block "'tee' hacia un archivo .md/.mdx"
 fi
 
 # 3. In-place rewrite: `sed -i`/`sed --in-place`, `perl -i`.
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${MD_TARGET}([[:space:]]|;|&|\\||\$)"; then
   block "'sed -i' sobre un archivo .md/.mdx"
 fi
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*${MD_TARGET}([[:space:]]|;|&|\\||\$)"; then
   block "'perl -i' sobre un archivo .md/.mdx"
 fi
 
 # 4. `cp`/`mv` onto a `.md`/`.mdx` target — the atomic-write idiom (write a
 # temp file, then move it onto the managed path). Anchored on the LAST operand
 # of the invocation (greedy `.*` before the final `[[:space:]]`), since that is
-# where `cp`/`mv` read their destination.
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])(cp|mv)[[:space:]]+.*[[:space:]][^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+# where `cp`/`mv` read their destination. Per segment, so it cannot reach across `&&`.
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])(cp|mv)[[:space:]]+.*[[:space:]]${MD_TARGET}([[:space:]]|;|&|\\||\$)"; then
   block "'cp'/'mv' hacia un archivo .md/.mdx"
+fi
+
+# 4b. Indirect execution (#2100): the payload of `sh -c '…'`, `eval '…'`, `$(…)` or backticks is
+# opaque text the rules above cannot split, so its Markdown target is followed by a quote, `)` or a
+# backtick instead of a blank. When such a form is present, a write verb whose target is a Markdown
+# path with ANY of those closers blocks — the rule errs toward blocking, as the interpreter rule
+# does. Reads (`bash -c 'cat a.md'`, `$(cat a.md)`) carry no write verb and stay permitted. It
+# reads `live`: `scan` turns `(` into a blank, which hides `$(`. A form inside single quotes
+# (`grep '$(x > a.md)' f`) is over-read, the accepted side.
+_q="'"
+_dq='"'
+_bt='`'
+INDIRECT='(^|[;&|[:space:](])([^[:space:];&|]*/)?(bash|sh|zsh|dash|ksh|ash)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[a-zA-Z]*c([[:space:]]|$)|(^|[;&|[:space:](])eval[[:space:]]|\$\(|`'
+LOOSE_TARGET="[^[:space:];&|]*${MD_EXT}([[:space:];&|)${_q}${_dq}${_bt}]|\$)"
+if printf '%s' "$live" | grep -qiE "$INDIRECT"; then
+  if printf '%s' "$live" | grep -qiE ">>?\\|?[[:space:]]*${LOOSE_TARGET}" ||
+    printf '%s' "$live" | grep -qiE "(^|[^[:alnum:]_])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+${LOOSE_TARGET}" ||
+    printf '%s' "$live" | grep -qiE "(^|[^[:alnum:]_])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${LOOSE_TARGET}" ||
+    printf '%s' "$live" | grep -qiE "(^|[^[:alnum:]_])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*${LOOSE_TARGET}" ||
+    printf '%s' "$live" | grep -qiE "(^|[^[:alnum:]_])(cp|mv)[[:space:]]+.*[[:space:]]${LOOSE_TARGET}"; then
+    block "ejecución indirecta con escritura hacia un archivo .md/.mdx"
+  fi
 fi
 
 # 5. Interpreter writes (#1129). Inspect text only: never execute supplied
@@ -324,7 +364,7 @@ fi
 interpreter_cmd=$(printf '%s' "$cmd" | tr '\n' ' ')
 INTERPRETER='(^|[;&|[:space:]])([^[:space:];&|]*/)?(python([0-9]+(\.[0-9]+)*)?|node|ruby|perl|deno|bun)([[:space:]]|$)'
 MD_LITERAL="${MD_EXT}(['\"]|[[:space:]]|$)"
-WRITE_API='(^|[^[:alnum:]_])(writeFile(Sync)?|appendFile(Sync)?|writeTextFile(Sync)?|write_text|write_bytes|copyFile(Sync)?|cpSync|renameSync)[[:space:]]*\(|shutil[[:space:]]*\.[[:space:]]*(copy|copy2|copyfile|copyfileobj|copytree|move)[[:space:]]*\(|os[[:space:]]*\.[[:space:]]*(rename|renames|replace)[[:space:]]*\(|\.[[:space:]]*(rename|replace)[[:space:]]*\([^,()]*\)'
+WRITE_API='(^|[^[:alnum:]_])(writeFile(Sync)?|appendFile(Sync)?|writeTextFile(Sync)?|write_text|write_bytes|copyFile(Sync)?|cpSync|renameSync)[[:space:]]*\(|shutil[[:space:]]*\.[[:space:]]*(copy|copy2|copyfile|copyfileobj|copytree|move)[[:space:]]*\(|os[[:space:]]*\.[[:space:]]*(rename|renames|replace|system|popen)[[:space:]]*\(|\.[[:space:]]*(rename|replace)[[:space:]]*\([^,()]*\)'
 FILE_WRITE='(File|Bun)[[:space:]]*\.[[:space:]]*(write|binwrite)[[:space:]]*\('
 OPEN_WRITE="(^|[^[:alnum:]_])open[[:space:]]*\\([^)]*,[[:space:]]*(mode[[:space:]]*=[[:space:]]*)?['\"]([wax][bt+]*|r[bt]*\\+|[+]?>>?)['\"]"
 if printf '%s' "$interpreter_cmd" | grep -qE "$INTERPRETER" &&
@@ -569,7 +609,7 @@ import posixpath
 import re
 import sys
 
-ALLOWED_MODULES = {"json", "re", "subprocess", "pathlib"}
+ALLOWED_MODULES = {"json", "re", "subprocess", "pathlib", "sys", "os"}
 PATH_CLASSES = {"Path", "PurePath"}
 BUILTIN_CALLS = {"open", "print", "str", "int", "float", "bool", "len", "sorted", "list", "dict", "set",
                  "tuple", "range", "enumerate", "zip", "min", "max", "sum", "any", "all", "repr",
@@ -579,15 +619,22 @@ MODULE_CALLS = {
     "re": {"sub", "subn", "match", "search", "findall", "fullmatch", "split", "escape"},
     "subprocess": {"check_output", "run"},
     "pathlib": PATH_CLASSES,
+    "sys": {"exit"},
+    "os": {"getcwd"},
 }
+# `os` is reachable ONLY as `os.path.<read-only call>(...)` or `os.getcwd()`: rename, replace, system,
+# popen, remove and every other mutator are absent here, so they fail like any unknown callable.
+OS_PATH_CALLS = {"join", "exists", "isfile", "isdir", "basename", "dirname", "splitext", "normpath", "abspath"}
+EXCEPTIONS = {"Exception", "OSError", "ValueError", "KeyError", "IndexError", "FileNotFoundError",
+              "AssertionError"}
 METHODS = {"replace", "strip", "lstrip", "rstrip", "split", "rsplit", "join", "lower", "upper", "startswith",
            "endswith", "format", "encode", "decode", "splitlines", "removeprefix", "removesuffix", "count",
            "find", "title", "append", "extend", "sort", "get", "items", "keys", "values", "update", "pop",
            "setdefault", "insert", "index", "group", "groups", "span", "read_text", "read_bytes",
            "write_text", "write_bytes", "exists", "is_file", "is_dir", "mkdir", "touch", "open",
            "write", "writelines", "read", "readline", "readlines", "close", "flush"}
-DENIED_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global, ast.Nonlocal,
-                ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr, ast.Delete, ast.Try)
+DENIED_NODES = (ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global, ast.Nonlocal,
+                ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr, ast.Delete)
 GUARDED_ATTRS = {"write_text", "write_bytes", "touch", "mkdir", "open", "replace"}
 GIT_READ = {"rev-parse", "diff", "status", "log"}
 GIT_UNSAFE = ("output", "exec", "ext-diff", "textconv")
@@ -596,7 +643,7 @@ def fail():
     raise ValueError("unrecognized write")
 
 def read_source(command):
-    heredoc = re.match(r"[ \t]*python3[ \t]+-[ \t]+<<(['\"])([A-Za-z_][A-Za-z_0-9]*)\1[ \t]*\n", command)
+    heredoc = re.match(r"[ \t]*python3[ \t]+(?:-[ \t]+)?<<(['\"])([A-Za-z_][A-Za-z_0-9]*)\1[ \t]*\n", command)
     if heredoc:
         lines = command[heredoc.end():].split("\n")
         # The shell closes at the FIRST exact delimiter line; anything after it is shell, not data.
@@ -635,9 +682,30 @@ def main():
 
     path_names = set()
     modules = {}
+    functions = set()
+    params = set()
     for node in nodes:
         if isinstance(node, DENIED_NODES):
             fail()
+        if isinstance(node, ast.FunctionDef):
+            # Plain module-level `def f(a, b):` only: no decorators, defaults, annotations, *args or
+            # **kwargs. A parameter is never a resolvable destination (see `resolve`).
+            spec = node.args
+            if (not isinstance(parents.get(node), ast.Module) or node.decorator_list or node.returns
+                    or spec.posonlyargs or spec.vararg or spec.kwarg or spec.kwonlyargs or spec.defaults
+                    or spec.kw_defaults or any(arg.annotation for arg in spec.args)):
+                fail()
+            if node.name in functions or node.name.startswith("__"):
+                fail()
+            functions.add(node.name)
+            for arg in spec.args:
+                if arg.arg in params or arg.arg in functions or arg.arg.startswith("__"):
+                    fail()
+                params.add(arg.arg)
+        if isinstance(node, ast.ExceptHandler):
+            if node.name is not None or not (node.type is None or (
+                    isinstance(node.type, ast.Name) and node.type.id in EXCEPTIONS)):
+                fail()
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name not in ALLOWED_MODULES or alias.asname:
@@ -659,8 +727,11 @@ def main():
             if (isinstance(owner, ast.Assign) and len(owner.targets) == 1 and owner.targets[0] is node
                     and isinstance(parents.get(owner), ast.Module)):
                 values[node.id] = owner.value
-    reserved = path_names | set(modules) | BUILTIN_CALLS
-    if any(name in stored for name in reserved):
+    reserved = path_names | set(modules) | BUILTIN_CALLS | EXCEPTIONS
+    # A parameter or function name that is also assigned, imported or builtin would let `resolve` read
+    # the wrong binding; refuse the program instead of modelling scopes.
+    if (functions & params or any(name in stored for name in reserved | functions | params)
+            or (functions | params) & reserved):
         fail()
     for node in nodes:
         if isinstance(node, ast.Name):
@@ -673,9 +744,20 @@ def main():
                         fail()
                 elif node.id in modules:
                     owner = parents.get(node)
-                    if not (isinstance(owner, ast.Attribute) and owner.value is node and is_func_of(owner)):
+                    if node.id == "os" and isinstance(owner, ast.Attribute) and owner.attr == "path":
+                        outer = parents.get(owner)
+                        if not (isinstance(outer, ast.Attribute) and outer.value is owner and is_func_of(outer)):
+                            fail()
+                    elif not (isinstance(owner, ast.Attribute) and owner.value is node and is_func_of(owner)):
                         fail()
-                elif node.id not in stored:
+                elif node.id in functions:
+                    if not is_func_of(node):
+                        fail()
+                elif node.id in EXCEPTIONS:
+                    owner = parents.get(node)
+                    if not (isinstance(owner, ast.ExceptHandler) and owner.type is node):
+                        fail()
+                elif node.id not in stored and node.id not in params:
                     fail()
         elif isinstance(node, ast.Attribute):
             if node.attr.startswith("__"):
@@ -685,12 +767,16 @@ def main():
         elif isinstance(node, ast.Call):
             func = node.func
             if isinstance(func, ast.Name):
-                if func.id not in BUILTIN_CALLS and func.id not in path_names:
+                if func.id not in BUILTIN_CALLS and func.id not in path_names and func.id not in functions:
                     fail()
             elif isinstance(func, ast.Attribute):
                 base = func.value
                 if isinstance(base, ast.Name) and base.id in modules:
                     if func.attr not in MODULE_CALLS[base.id]:
+                        fail()
+                elif (isinstance(base, ast.Attribute) and base.attr == "path" and isinstance(base.value, ast.Name)
+                        and base.value.id == "os" and "os" in modules):
+                    if func.attr not in OS_PATH_CALLS:
                         fail()
                 elif isinstance(base, ast.Name) and base.id in path_names:
                     if func.attr not in ("cwd", "home") or node.args or node.keywords:

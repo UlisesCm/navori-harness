@@ -626,7 +626,36 @@ pub fn inject_managed_section(
     result(replaced, InjectStatus::Updated)
 }
 
-/// `removeManagedSection`: drops the block and one trailing newline.
+thread_local! {
+    /// Set only while `navori remove` renders; `render`, `sync` and the TS oracle never see it.
+    static TIDY_REMOVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the calling thread runs inside [`with_tidy_removal`], i.e. under `navori remove`.
+#[must_use]
+pub fn tidy_removal_active() -> bool {
+    TIDY_REMOVAL.get()
+}
+
+/// Runs `f` as `navori remove`: [`remove_managed_section`] also takes the blank line that set a
+/// block apart, an emptied `.mcp.json` and the emptied `scripts/` directories go, so the tree
+/// equals a fresh render without the plugin (#2094, #2102). Scoped to the calling thread and
+/// restored on exit, so render/sync/prune keep the pinned TS output.
+pub fn with_tidy_removal<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TIDY_REMOVAL.set(self.0);
+        }
+    }
+    let _restore = Restore(TIDY_REMOVAL.replace(true));
+    f()
+}
+
+/// `removeManagedSection`: drops the block and one trailing newline. Inside [`with_tidy_removal`],
+/// a block set apart by a blank line on each side (or by one before it at the end of the text)
+/// also takes one of them, so the neighbours keep the spacing they had before the block was
+/// injected (#2094).
 #[must_use]
 pub fn remove_managed_section(existing: &str, id: &str, style: CommentStyle) -> String {
     let Some(found) = find_marker(existing, id, style) else {
@@ -636,7 +665,17 @@ pub fn remove_managed_section(existing: &str, id: &str, style: CommentStyle) -> 
     if existing.as_bytes().get(end) == Some(&b'\n') {
         end += 1;
     }
-    format!("{}{}", &existing[..found.open_start], &existing[end..])
+    let head = &existing[..found.open_start];
+    let tail = &existing[end..];
+    if TIDY_REMOVAL.get() && head.ends_with("\n\n") {
+        if let Some(rest) = tail.strip_prefix('\n') {
+            return format!("{head}{rest}");
+        }
+        if tail.is_empty() {
+            return head[..head.len() - 1].to_owned();
+        }
+    }
+    format!("{head}{tail}")
 }
 
 /// `removeExtensionSection`: also drops the blank line a hook-extension injection put in front

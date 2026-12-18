@@ -828,5 +828,10 @@ proptest! {
 fn the_repository_config_matches() -> Result<(), String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../navori.config.json");
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    check(&text).map_err(|e| e.to_string())
+    // The pinned TS predates `autonomy` and would warn it as unknown; Rust's handling is covered by acceptance_0073.
+    let mut value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if let Some(object) = value.as_object_mut() {
+        object.remove("autonomy");
+    }
+    check(&value.to_string()).map_err(|e| e.to_string())
 }

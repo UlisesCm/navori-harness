@@ -114,6 +114,17 @@ pub fn root(env: &Env) -> Result<PathBuf, Stop> {
     Ok(home(env)?.join(".navori").join("workspaces"))
 }
 
+/// The filesystem every write under the workspace registry goes through: a store at
+/// [`root`], nothing outside it.
+///
+/// # Errors
+/// [`Stop::Throw`] when the registry root is refused as a store (it is the home directory, `/`)
+/// or cannot be resolved; otherwise as [`home`].
+pub fn store_fs(env: &Env) -> Result<crate::fs::RealFs, Stop> {
+    let store = crate::contain::StoreRoot::new(&root(env)?, None).map_err(|_| Stop::Throw)?;
+    Ok(crate::fs::RealFs::store(&store))
+}
+
 /// `workspaceDirectory(name)`.
 ///
 /// # Errors

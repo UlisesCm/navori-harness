@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:20b732e62231622b5e38e470f6cdeefc25874d0531aaf249273eb4206677b8f0 impl=sha256:a81aa6b726a77ac45905fa0837e1d0e1eacdadcced90cd1605691322f3e9470f
-# navori:managed start id="pr-publisher-confirm-base" hash="8a941ca4" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:582127bff6f1c9ffa14c0ee39f78b470459509aeb688bc9ece26feac2cbba9e8 impl=sha256:6ef899614fc49e0685b260261445f18b70a9bbf462132769de571f5cb1e61126
+# navori:managed start id="pr-publisher-confirm-base" hash="fc86ccaa" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -905,7 +905,7 @@ navori_pr_fast_green() {
 # Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
 # (always resolved: an absent key renders its default `pr`) and the PR target. Unrendered, they stay
 # a literal placeholder: never `pr`/`merge` and never a branch, so the draft arm asks.
-navori_pr_delivery='pr'
+navori_pr_delivery='merge'
 navori_pr_target='dev'
 # The draft arm: succeeds only for ONE `gh pr create` segment that is a draft (`--draft`, `--draft=true`,
 # `-d`), names no repo or head, and whose EXPLICIT `--base`/`-B` equals the PR target (no base would open
@@ -925,6 +925,7 @@ navori_pr_draft_form() {
     -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
     -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
   case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
   nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
   nv_count=0
   nv_hit=''
@@ -933,7 +934,7 @@ navori_pr_draft_form() {
       [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
       nv_count=$((nv_count + 1))
       nv_hit=$nv_seg
-    elif navori_pr_changes_context "$nv_seg"; then
+    elif ! navori_pr_companion_ok "$nv_seg"; then
       return 1
     fi
   done <<EOF
@@ -972,19 +973,24 @@ $(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
 EOF
   [ -z "$nv_want" ] && [ "$nv_draft" = 1 ] && [ "$nv_based" = 1 ]
 }
-# A segment whose first word can change the target repo or the cwd for what follows (`cd`, `export`,
-# `env`, a `VAR=` assignment, ...). Same list as the native `changes_context`. Any doubt asks.
-navori_pr_changes_context() {
-  nv_cw=''
-  read -r nv_cw _ <<EOF
+# Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
+# `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter (`tail`,
+# `head`, `cat`). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the branch
+# asks. Same list as the native `companion_ok`.
+navori_pr_companion_ok() {
+  nv_w=()
+  read -ra nv_w <<EOF || :
 $1
 EOF
-  case "$nv_cw" in
-    cd | pushd | popd | export | env | set | source | . | eval | exec | $'\x7b') return 0 ;; # open brace, written as a byte
-    *=*)
-      nv_cn=${nv_cw%%=*}
-      case "$nv_cn" in '' | *[!A-Za-z0-9_]*) ;; *) return 0 ;; esac
+  [ "${#nv_w[@]}" = 0 ] && return 0
+  case "${nv_w[0]}" in
+    git)
+      case "${nv_w[1]:-}" in
+        add | commit | status) return 0 ;;
+        push) [ "${#nv_w[@]}" = 5 ] && [ "${nv_w[2]}" = -u ] && [ "${nv_w[3]}" = origin ] && [ "${nv_w[4]}" = HEAD ] && return 0 ;;
+      esac
       ;;
+    tail | head | cat) return 0 ;;
   esac
   return 1
 }
@@ -999,6 +1005,7 @@ navori_pr_edit_form() {
   nv_s=${cmd//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
   case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
   nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
   nv_count=0
   nv_hit=''
@@ -1007,7 +1014,7 @@ navori_pr_edit_form() {
       [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(ready|edit)([[:space:]]|$) ]] || return 1
       nv_count=$((nv_count + 1))
       nv_hit=$nv_seg
-    elif navori_pr_changes_context "$nv_seg"; then
+    elif ! navori_pr_companion_ok "$nv_seg"; then
       return 1
     fi
   done <<EOF

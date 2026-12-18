@@ -44,7 +44,7 @@ use crate::clack::{self, Clack, Symbol, brand, paint, sgr};
 use crate::help::citty_no_color;
 use crate::native_io::{Output, member};
 use crate::prompt::{self, Answer, Ask, PromptError, Terminal, TextSpec};
-use crate::render_all::{self, Batch, Level, RepoTarget, Unplannable};
+use crate::render_all::{self, Batch, Level, RepoTarget, RowStyle};
 use crate::{NativeCall, Outcome};
 
 // ---------------------------------------------------------------------------------------------
@@ -213,10 +213,6 @@ mod text {
     }
     pub fn no_config(path: &str) -> String {
         format!("No hay navori.config.json en {path}. Corre 'navori init' primero.")
-    }
-    /// Unreachable under `Unplannable::Row`; named so a future change cannot fail silently.
-    pub fn render_unplanned(name: &str) -> String {
-        format!("No pude planear el render del workspace '{name}'.")
     }
     pub const NO_REPOS: &str =
         "No hay repos registrados. Agrega uno con 'navori workspace add-repo'.";
@@ -396,9 +392,13 @@ pub fn answer(args: &[OsString]) -> ExitCode {
         return fail_output("El manifest de comandos nativos no declara 'render'.").emit();
     };
     let mut ask = Terminal;
-    let mut fs = RealFs::default();
+    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    // Everything `ctx.fs` writes lives under the workspace registry: a store of its own.
+    let Ok(mut fs) = registry::store_fs(&env) else {
+        return fail_output("No puedo preparar el registro de workspaces.").emit();
+    };
     let mut ctx = Ctx {
-        env: std::env::vars_os().collect(),
+        env,
         backups: backup_root(),
         render,
         home,
@@ -787,14 +787,13 @@ fn render(ctx: &mut Ctx<'_>, args: &Parsed, clack: &mut Clack) -> Result<(), Str
             path: repo.path.clone(),
         })
         .collect();
-    let prepared = render_all::plan_all(&targets, ctx.render, force, Unplannable::Row)
-        .ok_or_else(|| text::render_unplanned(&name))?;
+    let prepared = render_all::plan_all(&targets, ctx.render, force);
     let home = PathBuf::from(ctx.home.clone().unwrap_or_default());
     let batch = Batch {
         manifest_entry: ctx.render,
         preview,
         force,
-        policy: Unplannable::Row,
+        style: RowStyle::Workspace,
         registry: Some(RepoRegistry::new(&home, &ctx.env)),
     };
     // ONE store for the batch (#82).
@@ -966,7 +965,10 @@ fn link(ctx: &mut Ctx<'_>, args: &Parsed, clack: &mut Clack) -> Result<(), Strin
     }
 
     if let Some(config_text) = config_text {
-        write_file_atomic(ctx.fs, &config_path, &config_text)
+        // The repository's own config: a repository write, not a registry one.
+        let mut repo_fs = RealFs::repo_at(Path::new(&cwd))
+            .map_err(|e| text::io_failed(&path_text(&config_path), &e.to_string()))?;
+        write_file_atomic(&mut repo_fs, &config_path, &config_text)
             .map_err(|e| text::io_failed(&path_text(&config_path), &e.message))?;
         clack.log(Symbol::Success, &tl.config_set(&name));
     } else if let (Some(_), Some(declared)) = (&explicit, &config_workspace)

@@ -349,6 +349,17 @@ pub fn plan_state_write(
     }
 }
 
+/// The filesystem a state write goes through: the checkout `root.cwd`, nothing outside it.
+///
+/// # Errors
+/// Node's `error.message` for the failed `realpath` of the checkout (the check fails closed).
+pub fn state_fs(root: &StateRoot) -> Result<crate::fs::RealFs, String> {
+    let path = Path::new(&root.cwd);
+    crate::contain::RepoRoot::new(path)
+        .map(|repo| crate::fs::RealFs::repo(&repo))
+        .map_err(|e| node_message(&e, Syscall::Stat, path, None))
+}
+
 /// Runs a planned `writeStateFileAtomic` over `fs`: the missing directories one by one, an
 /// exclusive temporary with mode `0644`, `fsync`, `close` and `rename`.
 ///

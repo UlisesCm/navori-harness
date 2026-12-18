@@ -396,44 +396,6 @@ fn help_of_the_older_native_commands_is_citty_usage() -> TestResult {
     Ok(())
 }
 
-/// `remove` of a retired plugin that left files behind is not modeled: it stops with exit 69 and
-/// writes nothing. Pins the two TS cases (plain, and with `nativeHook`) that used to clean up the
-/// seeded script and drop the config key.
-#[test]
-fn remove_of_a_retired_plugin_with_seeded_leftovers_is_unmodeled() -> TestResult {
-    let configs = [
-        r#"{"name":"demo","engines":["claude"],"preset":"custom","qualityGate":{"fast":"true","full":"true"},"plugins":{"cognitive":{"enabled":true}}}"#,
-        r#"{"name":"demo","engines":["claude"],"preset":"custom","qualityGate":{"fast":"true","full":"true"},"plugins":{"cognitive":{"enabled":true,"nativeHook":true}}}"#,
-    ];
-    for (i, config) in configs.iter().enumerate() {
-        let dir = repo(&format!("remove-retired-{i}"))?;
-        fs::write(dir.join("navori.config.json"), config)?;
-        fs::create_dir_all(dir.join(".claude/scripts"))?;
-        fs::write(
-            dir.join(".claude/scripts/check-cognitive.sh"),
-            "#!/usr/bin/env bash\necho cognitive\n",
-        )?;
-        let before = snapshot(&dir)?;
-        let mut args = words(&["remove", "cognitive", "--yes", "--cwd"]);
-        args.push(dir.clone().into_os_string());
-        let out = run(&dir, &args, b"")?;
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(69), "case {i}: {stderr}");
-        assert!(
-            stderr.starts_with("navori: remove: this case is not supported by navori "),
-            "case {i}: {stderr}"
-        );
-        assert!(
-            stderr.contains("(remove). Nothing was written."),
-            "case {i}: {stderr}"
-        );
-        assert!(out.stdout.is_empty(), "case {i}: stdout {:?}", out.stdout);
-        assert_eq!(snapshot(&dir)?, before, "case {i}: the tree changed");
-        fs::remove_dir_all(&dir)?;
-    }
-    Ok(())
-}
-
 #[test]
 fn removing_engram_cancels_on_stdout_like_the_ts() -> TestResult {
     let dir = repo("remove-engram")?;
@@ -818,6 +780,40 @@ fn gate_probe_and_foreign_ignore_undeclared_flags() -> TestResult {
         let out = run_with_home(&dir, &home, &["gate", kind, "--force"])?;
         assert_ne!(out.status.code(), Some(69), "{kind}: {out:?}");
         assert_ne!(out.status.code(), Some(72), "{kind}: {out:?}");
+    }
+    Ok(())
+}
+
+/// #2129: every `gate probe` mode prints its verdict line on a miss, and each leaf answers
+/// `--help` with the one `gate` usage.
+// Divergence: gate-probe-verdict-line
+#[test]
+fn gate_probe_prints_a_verdict_and_the_leaves_answer_help() -> TestResult {
+    let dir = repo("gate-probe-verdict")?;
+    let home = dominio_home(&dir, true)?;
+    for (flag, label) in [
+        ("--clean", "navori gate probe --clean"),
+        ("--index", "navori gate probe --index"),
+    ] {
+        let out = run_with_home(&dir, &home, &["gate", "probe", flag])?;
+        assert_eq!(out.status.code(), Some(1), "{flag}: {out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout)?,
+            format!("{label}: no green fast gate for these bytes\n")
+        );
+    }
+    let bare = run_with_home(&dir, &home, &["gate", "probe"])?;
+    assert_eq!(bare.status.code(), Some(1), "{bare:?}");
+    assert!(String::from_utf8(bare.stdout)?.starts_with("navori gate probe: no green fast gate"));
+    for kind in ["fast", "full", "probe", "foreign"] {
+        let out = run_with_home(&dir, &home, &["gate", kind, "--help"])?;
+        assert_eq!(out.status.code(), Some(0), "{kind}: {out:?}");
+        let stdout = String::from_utf8(out.stdout)?;
+        assert!(
+            stdout.contains("fast | full | probe | foreign"),
+            "{kind}: {stdout}"
+        );
+        assert!(!stdout.contains("not supported"), "{kind}: {stdout}");
     }
     Ok(())
 }

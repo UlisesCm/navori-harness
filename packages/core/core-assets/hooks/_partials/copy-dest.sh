@@ -8,7 +8,14 @@
 # outside quotes it ends the segment; an unclosed quote at the end still fails.
 # A "$(...)" opens its own quoting context, as in Bash (#1497): a quote inside it
 # never closes the outer double quote, and its commands are checked as segments
-# of their own while the enclosing word is kept for its command.
+# of their own while the enclosing word is kept for its command. An unquoted $(...)
+# and a backtick substitution (quoted or not) are read the same way (#2053), so
+# neither splits the enclosing segment.
+# An unquoted word made only of expansions ($(...), backticks, $VAR, ${...}) can expand
+# to no word at all, so the last literal operand before such a trailing run becomes the
+# destination: it is blocked when it is render-owned (#2053; cp AGENTS.md $OUT blocks,
+# the accepted cost of not being able to rule $OUT empty). Such a word is tagged with a
+# leading \001 in tok[]; a quoted or partly literal word (/tmp/$(date), "$(mktemp)") is not.
 # Heredoc bodies are NOT skipped here: the caller elides the inert ones (and their
 # terminator) from the live text, and skipping on that text would hide commands.
 # Exit 2: a confirmed owned destination (or an unsupported copy form). Exit 3: the
@@ -20,8 +27,8 @@
 # main pass with the same tokenizer, from a clean reading state: it reads that text exactly
 # as if typed directly. At most 64 texts and 131072 bytes (= CMD_MAX, so the re-reads cost
 # at most one more full pass: ~1.3s user per 100KB with macOS awk 20200816) in total; over either
-# cap fails closed (exit 3). Backticks are NOT read, and neither are eval, a variable as
-# the script, or a here-string/pipe feeding a shell; those forms stay declared, not covered.
+# cap fails closed (exit 3). Neither eval, a variable as the script, nor a here-string/pipe
+# feeding a shell is read; those forms stay declared, not covered.
 # Paths are lexical against the tool cwd. Command-local directory changes,
 # dynamic operands and arbitrary filesystem aliases are outside this seatbelt.
 navori_copy_dest_safe() {
@@ -73,7 +80,7 @@ navori_copy_dest_safe() {
   }
   # Queue the literal of `<shell> [options] -c <literal>` found at any token of the segment.
   # Bounded by nt, so tokens left over from an earlier segment are never read.
-  function shell_lit(    j,m,x,cm,k,c,n) {
+  function shell_lit(    j,m,x,cm,k,c,n,lit) {
     for (j = 1; j <= nt; j++) {
       if (base(tok[j]) !~ /^(bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh)$/) continue
       cm = 0
@@ -94,13 +101,15 @@ navori_copy_dest_safe() {
         break
       }
       if (cm && m <= nt) {
-        if (nq >= 64 || qbytes + length(tok[m]) > 131072) qbad = 1
-        else { q[++nq] = tok[m]; qbytes += length(tok[m]) }
+        lit = tok[m]
+        if (substr(lit,1,1) == "\001") lit = substr(lit,2)
+        if (nq >= 64 || qbytes + length(lit) > 131072) qbad = 1
+        else { q[++nq] = lit; qbytes += length(lit) }
       }
     }
   }
   # Literal wrapper/global options only; unsupported copy contexts fail closed.
-  function check(    i,v,argc,target,dir,recursive,noopts,x,s,d,j,move,wrapper,context,uncertain,k,c) {
+  function check(    i,v,argc,target,dir,j2,recursive,noopts,x,s,d,j,move,wrapper,context,uncertain,k,c) {
     if (!nt) return
     shell_lit()
     i = 1; context = cwd
@@ -198,9 +207,16 @@ navori_copy_dest_safe() {
         bad = 1; return
       }
       args[++argc] = x
+      if (substr(x,1,1) == "\001") { args[argc] = substr(x,2); adyn[argc] = 1 }
+      else adyn[argc] = 0
     }
     if (target == "") {
       if (argc < 2) return
+      # Trailing run of vanishable words: the last literal before it may become the destination.
+      if (adyn[argc]) {
+        for (j2 = argc; j2 > 0 && adyn[j2]; j2--) ;
+        if (j2 > 0 && owned(norm(args[j2],context),1)) { bad = 1; return }
+      }
       target = args[argc--]
       dir = (target ~ /\/$/ || argc > 1)
     } else dir = 1
@@ -216,19 +232,24 @@ navori_copy_dest_safe() {
       if (recursive && owned(d,1)) { bad = 1; return }
     }
   }
-  function word() { if (have) tok[++nt] = buf; buf = ""; have = 0 }
+  function word() { if (have) tok[++nt] = (dyn && !stat ? "\001" : "") buf; buf = ""; have = 0; dyn = 0; stat = 0 }
   function segment() { word(); check(); nt = 0 }
   # "$(...)" inside double quotes: park the outer word and its tokens, check the
   # commands of the substitution as segments of their own, then resume the word.
-  function enter(text,    i) {
+  # typ is "(" for $(...) and "`" for a backtick substitution; the quote state and the
+  # word flags of the enclosing word come back on leave (an unquoted one makes it dynamic).
+  function enter(text, typ,    i) {
     sd++; subp[sd] = 0; sbuf[sd] = text; snt[sd] = nt
+    stype[sd] = typ; sq[sd] = quote; sdyn[sd] = dyn; sstat[sd] = stat
     for (i = 1; i <= nt; i++) stok[sd,i] = tok[i]
-    buf = ""; have = 0; nt = 0
+    buf = ""; have = 0; nt = 0; dyn = 0; stat = 0; quote = ""
   }
   function leave(    i) {
     nt = snt[sd]
     for (i = 1; i <= nt; i++) tok[i] = stok[sd,i]
-    buf = sbuf[sd]; have = 1; sd--
+    buf = sbuf[sd]; have = 1; quote = sq[sd]; stat = sstat[sd]
+    dyn = (sdyn[sd] || quote == "") ? 1 : 0
+    sd--
   }
   BEGIN {
     root = ENVIRON["NV_COPY_ROOT"]
@@ -254,48 +275,70 @@ navori_copy_dest_safe() {
   function scan(line,    pos,c,rq,rc) {
     for (pos = 1; pos <= length(line); pos++) {
       c = substr(line,pos,1)
-      if (escape) { buf = buf c; have = 1; escape = 0; continue }
+      if (escape) { buf = buf c; have = 1; stat = 1; escape = 0; continue }
       if (c == "\\" && quote != "\047") {
         # Within double quotes, Bash retains backslashes before ordinary
         # characters (including drive-path components such as C:\repo).
         if (quote == "\042" && pos < length(line) && substr(line,pos+1,1) !~ /[$`"\\]/) {
-          buf = buf c; have = 1; continue
+          buf = buf c; have = 1; stat = 1; continue
         }
         escape = 1; continue
       }
       if (quote == "\042" && substr(line,pos,32) == "$(git rev-parse --show-toplevel)") {
-        buf = buf substr(line,pos,32); have = 1; pos += 31; continue
+        buf = buf substr(line,pos,32); have = 1; stat = 1; pos += 31; continue
       }
       if (quote == "\042" && c == "$" && substr(line,pos+1,1) == "(") {
-        enter(buf "$("); quote = ""; pos++; continue
+        enter(buf "$(", "("); pos++; continue
       }
+      if (quote == "\042" && c == "`") { enter(buf "`", "`"); continue }
       if (quote != "") {
         if (c == quote) quote = ""
         else buf = buf c
-        have = 1; continue
+        have = 1; stat = 1; continue
       }
       if (sd > 0) {
         # A heredoc body is free text (git commit -m "$(cat <<EOF ...)"): back
         # to the outer double quote, the pre-#1497 reading of the word.
         if (c == "<" && substr(line,pos+1,1) == "<") {
           segment(); while (sd > 0) leave()
-          quote = "\042"; buf = buf c; have = 1; continue
+          buf = buf c; have = 1; continue
         }
-        if (c == "(") subp[sd]++
+        if (stype[sd] == "`") {
+          if (c == "`") { segment(); leave(); buf = buf c; have = 1; continue }
+        } else if (c == "(") subp[sd]++
         else if (c == ")" && subp[sd] > 0) subp[sd]--
-        else if (c == ")") { segment(); leave(); quote = "\042"; buf = buf c; have = 1; continue }
+        else if (c == ")") { segment(); leave(); buf = buf c; have = 1; continue }
       }
-      if (c == "\047" || c == "\042") { quote = c; have = 1; continue }
+      if (c == "\047" || c == "\042") { quote = c; have = 1; stat = 1; continue }
       if (substr(line,pos,21) == "${CLAUDE_PROJECT_DIR}") {
-        buf = buf substr(line,pos,21); have = 1; pos += 20; continue
+        buf = buf substr(line,pos,21); have = 1; stat = 1; pos += 20; continue
       }
       # Preserve the one supported literal substitution, without executing it.
       if (substr(line,pos,32) == "$(git rev-parse --show-toplevel)") {
-        buf = buf substr(line,pos,32); have = 1; pos += 31; continue
+        buf = buf substr(line,pos,32); have = 1; stat = 1; pos += 31; continue
+      }
+      if (c == "`") { enter(buf "`", "`"); continue }
+      if (c == "$") {
+        nx = substr(line,pos+1,1)
+        if (nx == "(") { enter(buf "$(", "("); pos++; continue }
+        if (substr(line,pos,19) == "$CLAUDE_PROJECT_DIR" && substr(line,pos+19,1) !~ /[A-Za-z0-9_]/) {
+          buf = buf substr(line,pos,19); have = 1; stat = 1; pos += 18; continue
+        }
+        # An unquoted $VAR / ${...} can expand to nothing.
+        if (nx ~ /[A-Za-z_]/) {
+          for (e = pos + 1; substr(line,e,1) ~ /[A-Za-z0-9_]/; e++) ;
+          buf = buf substr(line,pos,e - pos); have = 1; dyn = 1; pos = e - 1; continue
+        }
+        if (nx ~ /[0-9@*#?!$-]/) { buf = buf c nx; have = 1; dyn = 1; pos++; continue }
+        if (nx == "{") {
+          e = index(substr(line,pos), "}")
+          e = (e ? pos + e : length(line) + 1)
+          buf = buf substr(line,pos,e - pos); have = 1; dyn = 1; pos = e - 1; continue
+        }
       }
       if (c == "#" && !have) break
       if (c == ">" || c == "<" || (c == "&" && substr(line,pos+1,1) == ">")) {
-        if (have && buf ~ /^[0-9]+$/) { buf = ""; have = 0 } else word()
+        if (have && buf ~ /^[0-9]+$/) { buf = ""; have = 0; dyn = 0; stat = 0 } else word()
         # Redirection operators and their single quoted/unquoted operand.
         while (substr(line,pos,1) ~ /[<>&|]/ && pos <= length(line)) pos++
         while (substr(line,pos,1) ~ /[ \t]/ && pos <= length(line)) pos++
@@ -311,10 +354,10 @@ navori_copy_dest_safe() {
       }
       if (c ~ /[;&|(){}]/) { segment(); continue }
       if (c ~ /[ \t]/) { word(); continue }
-      buf = buf c; have = 1
+      buf = buf c; have = 1; stat = 1
     }
     if (escape) escape = 0
-    else if (quote != "") { buf = buf "\n"; have = 1 }
+    else if (quote != "") { buf = buf "\n"; have = 1; stat = 1 }
     else segment()
   }
   { scan($0) }
@@ -324,7 +367,7 @@ navori_copy_dest_safe() {
     # Each queued literal is read from a clean state (tok[] included, so no token of an
     # earlier text is visible); the queue can grow while it is drained.
     for (qi = 1; qi <= nq; qi++) {
-      quote = ""; escape = 0; sd = 0; buf = ""; have = 0; nt = 0; delete tok
+      quote = ""; escape = 0; sd = 0; buf = ""; have = 0; dyn = 0; stat = 0; nt = 0; delete tok
       n = split(q[qi], recs, "\n")
       for (ri = 1; ri <= n; ri++) scan(recs[ri])
       close_reading()

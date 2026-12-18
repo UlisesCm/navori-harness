@@ -28,10 +28,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use lexopt::Arg;
-use navori_core::backup::{BackupStore, backup_root, local_now};
+use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::{self, Config, HarnessRecord};
 use navori_core::conflict_markers;
-use navori_core::fs::RealFs;
 use navori_core::i18n;
 use navori_core::js_json::{self, JsValue};
 use navori_core::manifest::Command;
@@ -330,13 +329,10 @@ pub fn registry_needs_refresh(home: &Path, cwd: &Path, name: Option<&str>) -> bo
 
 /// The cause of a render that stopped unmodeled: the product decision of the Codex engine when
 /// that is what stopped it (`CodexUnsupported`), `fallback` otherwise.
-pub(crate) fn delegate_cause(cwd: &Path, config: &Config, fallback: CauseId) -> CauseId {
-    match navori_core::render::codex_engine::codex_unsupported(&DiskView(cwd), &config.data) {
+pub(crate) fn delegate_cause(config: &Config, fallback: CauseId) -> CauseId {
+    match navori_core::render::codex_engine::codex_unsupported(&config.data) {
         Some(navori_core::render::codex_engine::CodexUnsupported::PluginHooks) => {
             CauseId::RenderCodexPluginHooks
-        }
-        Some(navori_core::render::codex_engine::CodexUnsupported::PluginScript) => {
-            CauseId::RenderCodexPluginScript
         }
         None => fallback,
     }
@@ -364,9 +360,41 @@ pub(crate) fn config_name(config: &Config) -> Option<String> {
     }
 }
 
-/// `HOME` as `safeHomedir()` accepts it: set and absolute.
+/// `safeHomedir()`: `HOME` when set, else the passwd entry (what Node's `os.homedir()` asks);
+/// either way it must be absolute.
 pub(crate) fn home() -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+    resolve_home(std::env::var_os("HOME"), std::env::home_dir)
+}
+
+/// The process environment as the commands pass it down: `HOME` is filled from the passwd entry
+/// when the process has none, as `os.homedir()` does. Tests that inject their own env never use it.
+pub(crate) fn process_env() -> Vec<(OsString, OsString)> {
+    with_home(std::env::vars_os().collect(), std::env::home_dir)
+}
+
+/// [`process_env`] with the passwd source injected.
+fn with_home(
+    mut env: Vec<(OsString, OsString)>,
+    passwd: impl FnOnce() -> Option<PathBuf>,
+) -> Vec<(OsString, OsString)> {
+    let has_home = env
+        .iter()
+        .any(|(key, value)| key == "HOME" && !value.is_empty());
+    if !has_home && let Some(home) = resolve_home(None, passwd) {
+        env.push((OsString::from("HOME"), home.into_os_string()));
+    }
+    env
+}
+
+/// [`home`] with its two sources injected: a non-empty `var` wins, `passwd` answers otherwise.
+fn resolve_home(
+    var: Option<OsString>,
+    passwd: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let home = match var.filter(|value| !value.is_empty()) {
+        Some(value) => PathBuf::from(value),
+        None => passwd()?,
+    };
     home.is_absolute().then_some(home)
 }
 
@@ -432,13 +460,12 @@ pub(crate) fn apply_render(
     if let Some(message) = win32_refusal(cwd, config) {
         return Err(ApplyError::Refused(message));
     }
-    let mut fs = RealFs::default();
+    // The repository and the backup store are separate roles: a refused store (the repository,
+    // its parent, the home or the root) stops here, before any write.
+    let (mut repo_fs, mut store_fs) =
+        repo_and_store_fs(cwd, backups).map_err(|e| ApplyError::Failed(e.message))?;
     let now = local_now();
-    let mut apply = Apply {
-        fs: &mut fs,
-        backups,
-        now: &now,
-    };
+    let mut apply = Apply::new(&mut repo_fs, &mut store_fs, backups, &now);
     match run_render(&DiskView(cwd), config, cwd, options, Some(&mut apply)) {
         Ok(plan) => {
             let stderr = match plan.applied.as_ref().and_then(|a| a.harness.as_ref()) {
@@ -686,7 +713,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
             return Outcome::Exit(ExitCode::FAILURE);
         }
         Err(_) => {
-            return Outcome::Unmodeled(delegate_cause(&cwd, &admitted.config, CauseId::Render));
+            return Outcome::Unmodeled(delegate_cause(&admitted.config, CauseId::Render));
         }
     };
     let mut stderr = String::new();
@@ -694,6 +721,15 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         for warning in &admitted.config.warnings {
             stderr.push_str(warning);
             stderr.push('\n');
+        }
+    }
+    // #2129: a preview cannot refuse (nothing is written), so it tells what `--apply` would.
+    if preview_only {
+        for line in navori_core::render::command::rejected_permission_rules(
+            &admitted.config.data,
+            admitted.config.lang(),
+        ) {
+            stderr.push_str(&format!("render --apply would refuse: {line}\n"));
         }
     }
     let plan = if preview_only {
@@ -709,10 +745,8 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         refresh_registry_name(&home, &cwd, &admitted.config);
         let _ = std::io::stderr().write_all(stderr.as_bytes());
         stderr.clear();
-        // A single repo keeps its own rule: a drifted registry name delegates (above) and
-        // `registry_needs_refresh` reads an unreadable registry as empty like the TS. Switching to
-        // `repo_registry::refresh_name` would delegate on that unreadable registry instead, which
-        // is stricter than the TS, so only `--all` (which needs the write) uses it.
+        // Like the TS, the registry name refresh never fails the render: a registry the port
+        // cannot refresh (unreadable shape, lock) is left as it was.
         let mut backups = BackupStore::new(backup_root(), std::process::id());
         match apply_render(&cwd, &admitted.config, &options, &mut backups) {
             Ok((plan, record)) => {
@@ -746,4 +780,48 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     let _ = std::io::stderr().write_all(stderr.as_bytes());
     let _ = std::io::stdout().write_all(stdout.as_bytes());
     Outcome::Exit(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::{resolve_home, with_home};
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    fn passwd() -> Option<PathBuf> {
+        Some(PathBuf::from("/passwd/home"))
+    }
+
+    #[test]
+    fn process_env_gains_home_only_when_the_process_has_none() {
+        let pair = |k: &str, v: &str| (OsString::from(k), OsString::from(v));
+        let home = |env: &[(OsString, OsString)]| env.iter().rfind(|(k, _)| k == "HOME").cloned();
+        let none = || Some(PathBuf::from("/passwd/home"));
+        assert_eq!(
+            home(&with_home(vec![pair("A", "b")], none)),
+            Some(pair("HOME", "/passwd/home"))
+        );
+        assert_eq!(
+            home(&with_home(vec![pair("HOME", "")], none)),
+            Some(pair("HOME", "/passwd/home"))
+        );
+        assert_eq!(
+            home(&with_home(vec![pair("HOME", "/h")], none)),
+            Some(pair("HOME", "/h"))
+        );
+        assert_eq!(home(&with_home(vec![], || None)), None);
+    }
+
+    #[test]
+    fn home_falls_back_to_the_passwd_entry_like_os_homedir() {
+        let var = |v: &str| Some(OsString::from(v));
+        assert_eq!(resolve_home(var("/h"), passwd), Some("/h".into()));
+        assert_eq!(resolve_home(None, passwd), Some("/passwd/home".into()));
+        assert_eq!(resolve_home(var(""), passwd), Some("/passwd/home".into()));
+        // a relative HOME is refused, not replaced by the passwd entry
+        assert_eq!(resolve_home(var("rel"), passwd), None);
+        // no HOME and no passwd entry, or a relative passwd entry
+        assert_eq!(resolve_home(None, || None), None);
+        assert_eq!(resolve_home(None, || Some("rel".into())), None);
+    }
 }

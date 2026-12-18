@@ -244,7 +244,7 @@ fn rust_run(
         Err(Stop::Unmodeled) => return Ok(None),
         Err(Stop::Message(m)) => return Err(fail(format!("a message escaped: {m}"))),
     };
-    if let Err(error) = escalation::apply(&mut RealFs::default(), &outcome.writes) {
+    if let Err(error) = escalation::apply(&mut RealFs::unscoped("test"), &outcome.writes) {
         return Ok(Some(json!({ "error": error })));
     }
     Ok(Some(match outcome.result {

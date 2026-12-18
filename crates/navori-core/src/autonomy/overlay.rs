@@ -127,6 +127,43 @@ fn add(list: &mut Vec<JsValue>, rules: &[&str]) {
     }
 }
 
+/// The doctrine's `ask` rules, whether or not the project declares `autonomy`: a project rule
+/// may never loosen them.
+pub(crate) fn doctrine_ask() -> impl Iterator<Item = &'static str> {
+    ASK.into_iter().chain(DIRECTOR_ASK)
+}
+
+/// The doctrine's `deny` rules (see [`doctrine_ask`]).
+pub(crate) fn doctrine_deny() -> impl Iterator<Item = &'static str> {
+    DENY.into_iter()
+}
+
+/// Drops the overlay's `ask_remove` rules from `ask`, except a rule the project itself lists in
+/// `permissions.ask` (its own choice, not the core's). Also used on the merged `ask`, which holds
+/// the core base's rules the collected list never had.
+fn remove_asks(config: &JsValue, overlay: &Overlay, ask: &mut Vec<JsValue>) {
+    let user_ask = crate::render::project_permissions::user_ask(config);
+    ask.retain(|item| {
+        !matches!(item, JsValue::String(text)
+        if overlay.ask_remove.iter().any(|rule| {
+            text.to_rust().as_deref() == Some(*rule)
+                && !user_ask.iter().any(|own| own == rule)
+        }))
+    });
+}
+
+/// Applies the overlay's `ask_remove` to the merged settings' `permissions.ask`.
+pub(crate) fn remove_merged_asks(config: &JsValue, settings: &mut crate::js_json::JsObject) {
+    let Some(overlay) = permission_overlay(config) else {
+        return;
+    };
+    if let Some(JsValue::Object(perms)) = settings.get_mut("permissions")
+        && let Some(JsValue::Array(ask)) = perms.get_mut("ask")
+    {
+        remove_asks(config, &overlay, ask);
+    }
+}
+
 /// Appends the overlay of `config` to the three rule lists the shared collector produced. Without
 /// the key the lists are left as they are.
 pub fn apply(
@@ -137,10 +174,7 @@ pub fn apply(
 ) {
     if let Some(overlay) = permission_overlay(config) {
         add(allow, &overlay.allow);
-        ask.retain(|item| {
-            !matches!(item, JsValue::String(text)
-                if overlay.ask_remove.iter().any(|rule| text.to_rust().as_deref() == Some(*rule)))
-        });
+        remove_asks(config, &overlay, ask);
         add(ask, &overlay.ask);
         add(deny, &overlay.deny);
     }
@@ -233,6 +267,17 @@ mod tests {
         assert!(allow.is_empty());
     }
 
+    #[test]
+    fn autonomy_overlay_keeps_a_user_ask_for_issue_create() {
+        let (mut allow, mut deny) = (Vec::new(), Vec::new());
+        let mut ask = vec![JsValue::string(ISSUE_CREATE)];
+        let cfg = config(
+            r#"{"autonomy":{"mode":"orchestrated"},"permissions":{"ask":["Bash(gh issue create:*)"]}}"#,
+        );
+        apply(&cfg, &mut allow, &mut ask, &mut deny);
+        assert_eq!(ask.first(), Some(&JsValue::string(ISSUE_CREATE)));
+    }
+
     fn built(config_text: &str) -> String {
         use crate::render::claude_settings::build_claude_settings;
         use crate::render::harness_plan::HarnessPlan;
@@ -279,5 +324,40 @@ mod tests {
         for rule in ASK.iter().chain(&ALLOW).chain(&DENY) {
             assert!(with.contains(rule), "missing {rule}");
         }
+    }
+
+    fn rules(config_text: &str, list: &str) -> Vec<String> {
+        let parsed = crate::js_json::parse(&built(config_text)).unwrap_or(JsValue::Undefined);
+        let JsValue::Object(root) = parsed else {
+            return Vec::new();
+        };
+        let Some(JsValue::Object(perms)) = root.get("permissions") else {
+            return Vec::new();
+        };
+        match perms.get(list) {
+            Some(JsValue::Array(items)) => items
+                .iter()
+                .filter_map(|i| match i {
+                    JsValue::String(t) => t.to_rust(),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn autonomy_overlay_removes_the_base_issue_create_ask_when_orchestrated() {
+        let orch = r#"{"autonomy":{"mode":"orchestrated"}}"#;
+        assert!(!rules(orch, "ask").iter().any(|r| r == ISSUE_CREATE));
+        assert!(rules(orch, "allow").iter().any(|r| r == ISSUE_CREATE));
+        for text in ["{}", r#"{"autonomy":{"mode":"routine"}}"#] {
+            assert!(
+                rules(text, "ask").iter().any(|r| r == ISSUE_CREATE),
+                "{text}"
+            );
+        }
+        let own = r#"{"autonomy":{"mode":"orchestrated"},"permissions":{"ask":["Bash(gh issue create:*)"]}}"#;
+        assert!(rules(own, "ask").iter().any(|r| r == ISSUE_CREATE));
     }
 }

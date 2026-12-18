@@ -286,7 +286,7 @@ fn write_hook_creates_it_executable_and_never_overwrites() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = Temp::new();
     let path = dir.0.join(".git/hooks/pre-commit");
-    let mut fs_ = RealFs::default();
+    let mut fs_ = RealFs::unscoped("test");
     assert_eq!(write_hook(&mut fs_, &path), Ok(HookWrite::Written));
     let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
     assert_eq!(mode, 0o755);
@@ -722,18 +722,53 @@ mod wizard_parts {
     // Covers: R7
     #[cfg(unix)]
     #[test]
-    fn the_snapshot_follows_links_but_the_removal_unlinks_them() {
+    fn init_replace_containment_with_linked_claude_removes_nothing_outside() {
+        let repo = Temp::new();
+        let outside = Temp::new();
+        outside.put("agents/a.md", "keep");
+        outside.put("hooks/h.sh", "keep");
+        repo.put(".claude/settings.json", "{}");
+        std::os::unix::fs::symlink(outside.0.join("agents"), repo.0.join(".claude/agents"))
+            .expect("link");
+        std::os::unix::fs::symlink(outside.0.join("hooks"), repo.0.join(".claude/hooks"))
+            .expect("link");
+        let home = Temp::new();
+        let snapshot = create_snapshot(&home.0, &repo.0, "demo", "s").expect("snapshot");
+        assert!(!snapshot.path.join(".claude/agents").exists());
+        remove_originals(&repo.0, &snapshot.moved).expect("removed");
+        assert!(!repo.0.join(".claude/agents").exists());
+        assert_eq!(
+            fs::read_to_string(outside.0.join("agents/a.md")).expect("kept"),
+            "keep"
+        );
+        assert_eq!(
+            fs::read_to_string(outside.0.join("hooks/h.sh")).expect("kept"),
+            "keep"
+        );
+    }
+
+    #[cfg(unix)]
+    // Covers: R7
+    // Divergence: path-containment
+    #[test]
+    fn migrate_containment_snapshot_skips_nested_links() {
         let repo = Temp::new();
         let outside = Temp::new();
         outside.put("keep.md", "keep");
+        // A link at the top level and one nested inside a copied tree.
         std::os::unix::fs::symlink(&outside.0, repo.0.join("progress")).expect("link");
+        repo.put("specs/real.md", "real");
+        std::os::unix::fs::symlink(&outside.0, repo.0.join("specs/linked")).expect("nested link");
         repo.put("CLAUDE.md", "mine");
         let home = Temp::new();
         let snapshot = create_snapshot(&home.0, &repo.0, "demo", "s").expect("snapshot");
-        assert_eq!(snapshot.moved, ["CLAUDE.md", "progress"]);
+        assert_eq!(snapshot.moved, ["CLAUDE.md", "progress", "specs"]);
+        // Nothing behind a link is copied; regular files are.
+        assert!(!snapshot.path.join("progress").exists());
+        assert!(!snapshot.path.join("specs/linked").exists());
         assert_eq!(
-            fs::read_to_string(snapshot.path.join("progress/keep.md")).expect("by value"),
-            "keep"
+            fs::read_to_string(snapshot.path.join("specs/real.md")).expect("copied"),
+            "real"
         );
         remove_originals(&repo.0, &snapshot.moved).expect("removed");
         assert!(

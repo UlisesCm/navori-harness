@@ -22,6 +22,7 @@ use super::cache::{
 };
 use crate::atomic::{random_uuid, write_file_atomic};
 use crate::config::Config;
+use crate::contain::Scope;
 use crate::http::{HttpClient, HttpRequest, get_json};
 use crate::js_json::{JsObject, JsValue};
 use crate::process::{self, Env, has_binary};
@@ -262,7 +263,12 @@ fn reserve_refresh(
         let body = JsValue::Object(attempts)
             .stringify(None)
             .ok_or(Stop::Delegate("attempts did not serialize"))?;
-        write_file_atomic(&path, body.as_bytes()).map_err(|_| Stop::Throw)?;
+        write_file_atomic(
+            &Scope::Unscoped("per-user notice state"),
+            &path,
+            body.as_bytes(),
+        )
+        .map_err(|_| Stop::Throw)?;
         Ok(Some(token))
     })?;
     Ok(reserved.flatten())
@@ -586,7 +592,12 @@ pub fn ack(env: &Env, pairs: &[&str], plugins: &mut Plugins) -> Result<(), Stop>
                 let body = JsValue::Object(notices)
                     .stringify(None)
                     .ok_or(Stop::Delegate("notices did not serialize"))?;
-                write_file_atomic(&path, body.as_bytes()).map_err(|_| Stop::Throw)?;
+                write_file_atomic(
+                    &Scope::Unscoped("per-user notice state"),
+                    &path,
+                    body.as_bytes(),
+                )
+                .map_err(|_| Stop::Throw)?;
             }
             Ok(())
         })
@@ -776,7 +787,12 @@ pub fn run_tool_version_worker(
             let body = JsValue::Object(attempts)
                 .stringify(None)
                 .ok_or(Stop::Throw)?;
-            write_file_atomic(&path, body.as_bytes()).map_err(|_| Stop::Throw)?;
+            write_file_atomic(
+                &Scope::Unscoped("per-user notice state"),
+                &path,
+                body.as_bytes(),
+            )
+            .map_err(|_| Stop::Throw)?;
         }
         Ok(mine)
     });
@@ -835,6 +851,11 @@ pub fn run_tool_version_worker(
         let mut root = JsObject::new();
         root.insert("tools", JsValue::Object(tools));
         let body = JsValue::Object(root).stringify(None).ok_or(Stop::Throw)?;
-        write_file_atomic(&dir.join("latest.json"), body.as_bytes()).map_err(|_| Stop::Throw)
+        write_file_atomic(
+            &Scope::Unscoped("per-user notice state"),
+            &dir.join("latest.json"),
+            body.as_bytes(),
+        )
+        .map_err(|_| Stop::Throw)
     });
 }

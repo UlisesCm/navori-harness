@@ -2,13 +2,15 @@
 //! `<repo>-YYYY-MM-DDTHH-mm-ss-SSS-p<pid>-<seq>` in local time under `$NAVORI_BACKUP_ROOT` or
 //! `~/.navori/backups`, holding a copy of each regular file a command is about to destroy.
 //!
-//! Every mutation goes through [`Fs`]; reads use `std::fs`, following symlinks like `statSync`.
+//! Every mutation goes through [`Fs`]; reads use `std::fs`. A copy never follows a link: a link at
+//! any depth is skipped (the pointer is not preserved), because its target is not the repo's.
 
 use std::path::{Component, Path, PathBuf};
 
 use jiff::Zoned;
 
-use crate::fs::{Fs, FsError, Syscall, node_message};
+use crate::contain::{RepoRoot, StoreRoot};
+use crate::fs::{Fs, FsError, RealFs, Syscall, node_message};
 use crate::integrity::{is_js_whitespace, js_trim_end};
 use crate::platform::{fsmeta, os_str};
 
@@ -126,6 +128,31 @@ fn fs_error(error: &std::io::Error, syscall: Syscall, path: &Path, dest: Option<
     }
 }
 
+/// The two filesystems of a command that backs up and then writes: the repository's, and the
+/// backup store's. The store must be a dedicated directory outside the repository, not `$HOME`
+/// nor `/`; otherwise the command stops here, before any write.
+///
+/// # Errors
+/// [`FsError`] naming the repository that cannot be resolved, or the refused store. A store whose
+/// root cannot be resolved yields a closed store filesystem; its error surfaces only when a
+/// backup is taken.
+pub fn repo_and_store_fs(
+    repo_root: &Path,
+    backups: &BackupStore,
+) -> Result<(RealFs, RealFs), FsError> {
+    let repo =
+        RepoRoot::new(repo_root).map_err(|e| fs_error(&e, Syscall::Stat, repo_root, None))?;
+    // An unresolved store (no usable home) is reported only when a backup is taken, as before:
+    // a render that needs none must still work.
+    let Ok(root) = backups.root.clone() else {
+        return Ok((RealFs::repo(&repo), RealFs::closed()));
+    };
+    let store = StoreRoot::new(&root, Some(&repo)).map_err(|e| FsError {
+        message: e.to_string(),
+    })?;
+    Ok((RealFs::repo(&repo), RealFs::store(&store)))
+}
+
 impl BackupStore {
     /// A store at `root` for process `pid`, its counter at 0.
     #[must_use]
@@ -135,7 +162,7 @@ impl BackupStore {
 
     /// `createBackup(repoRoot, paths, { exclude })` at `now`: always creates the snapshot
     /// directory, then copies each existing path (directories recursively, regular files only,
-    /// symlinks followed) except the excluded ones.
+    /// symlinks skipped) except the excluded ones.
     ///
     /// # Errors
     /// [`FsError`] with the root's error, or Node's message for the first call that throws.
@@ -162,7 +189,7 @@ impl BackupStore {
         let mut copied = Vec::new();
         for path in paths {
             let abs = resolve(&root.join(path));
-            if !abs.exists() {
+            if std::fs::symlink_metadata(&abs).is_err() {
                 continue;
             }
             copy_recursive(fs, &abs, &dir, &root, &exclude, &mut copied)?;
@@ -199,7 +226,12 @@ fn copy_recursive(
     if is_excluded(&rel, exclude) {
         return Ok(());
     }
-    let meta = std::fs::metadata(abs).map_err(|e| fs_error(&e, Syscall::Stat, abs, None))?;
+    // `lstat`: a link at any depth is skipped, never followed (its target is not the repo's).
+    let meta =
+        std::fs::symlink_metadata(abs).map_err(|e| fs_error(&e, Syscall::Stat, abs, None))?;
+    if meta.is_symlink() {
+        return Ok(());
+    }
     if meta.is_dir() {
         let entries =
             std::fs::read_dir(abs).map_err(|e| fs_error(&e, Syscall::Scandir, abs, None))?;

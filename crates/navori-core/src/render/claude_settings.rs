@@ -113,12 +113,51 @@ fn plain_args(args: &str) -> bool {
 
 /// `claudeHookCommand(event, scriptRel, args, native)`: the command `settings.json` registers
 /// for a hook script, with the native runtime arm first when `native` is a ported hook.
+///
+/// A script that does not exist (a worktree of a project whose `.claude/` is gitignored, or a
+/// checkout that was never rendered) gets its own reason instead of the parse-failure one
+/// (#2129). On `PreToolUse` it keeps the fail-safe `ask`; on any other event it exits 1, which
+/// Claude Code treats as non-blocking, the same channel as the parse failure.
 #[must_use]
 pub fn claude_hook_command(
     event: &str,
     script_rel: &str,
     args: Option<&str>,
     native: Option<&Hook>,
+) -> String {
+    claude_hook_command_shape(event, script_rel, args, native, true)
+}
+
+/// [`claude_hook_command`] as navori rendered it before the missing-script clause (<= 0.13.x):
+/// `rewired` still recognizes it, so an old `settings.json` is rewired instead of left alone.
+pub(crate) fn legacy_hook_command(
+    event: &str,
+    script_rel: &str,
+    args: Option<&str>,
+    native: Option<&Hook>,
+) -> String {
+    claude_hook_command_shape(event, script_rel, args, native, false)
+}
+
+/// The reason a missing script is reported with; the path enters the quoted text only when it
+/// holds no quoting character (a plugin path is arbitrary).
+fn missing_reason(script_rel: &str) -> String {
+    let plain = !script_rel.is_empty()
+        && script_rel
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'));
+    let what = if plain { script_rel } else { "hook script" };
+    format!(
+        "navori: {what} is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here"
+    )
+}
+
+fn claude_hook_command_shape(
+    event: &str,
+    script_rel: &str,
+    args: Option<&str>,
+    native: Option<&Hook>,
+    missing_guard: bool,
 ) -> String {
     let args = args.filter(|a| !a.is_empty());
     let native = if args.is_some_and(|a| !plain_args(a)) {
@@ -142,8 +181,29 @@ pub fn claude_hook_command(
             })
         )
     });
+    let missing = if missing_guard {
+        let reason = missing_reason(script_rel);
+        if event == "PreToolUse" {
+            let decision = object(vec![(
+                "hookSpecificOutput",
+                object(vec![
+                    ("hookEventName", JsValue::string("PreToolUse")),
+                    ("permissionDecision", JsValue::string("ask")),
+                    ("permissionDecisionReason", JsValue::string(&reason)),
+                ]),
+            )]);
+            format!(
+                "[ -f \"$f\" ] || {{ printf '%s\\n' '{}'; exit 0; }}; ",
+                key(&decision)
+            )
+        } else {
+            format!("[ -f \"$f\" ] || {{ echo '{reason}' >&2; exit 1; }}; ")
+        }
+    } else {
+        String::new()
+    };
     let run = format!(
-        "f=\"$CLAUDE_PROJECT_DIR/{script_rel}\"; {native_arm}bash -n \"$f\" 2>/dev/null && exec bash \"$f\"{}; ",
+        "f=\"$CLAUDE_PROJECT_DIR/{script_rel}\"; {native_arm}{missing}bash -n \"$f\" 2>/dev/null && exec bash \"$f\"{}; ",
         args.map(|a| format!(" {a}")).unwrap_or_default()
     );
     let reason = format!(
@@ -358,11 +418,35 @@ fn fragment(plugin: &LoadedPlugin) -> Option<&JsObject> {
     }
 }
 
-/// `collectShellPermissionRules`.
+/// `collectShellPermissionRules`, plus the valid `permissions.allow` / `permissions.ask` of the
+/// project (#2129), appended after the gate-derived rules. A rule the check rejects is never
+/// emitted, whichever caller skipped the render refusal.
 ///
 /// # Errors
 /// [`SettingsDelegate`] when the base is unreadable or a merged list is not an array.
 pub fn collect_shell_permission_rules(
+    config: &JsValue,
+    plugins: &[LoadedPlugin],
+) -> Result<ShellPermissionRules, SettingsDelegate> {
+    let mut rules = collect_core_rules(config, plugins)?;
+    let checked = crate::render::project_permissions::check(config, plugins);
+    for (list, extra) in [
+        (&mut rules.allow, checked.allow),
+        (&mut rules.ask, checked.ask),
+    ] {
+        for rule in extra {
+            let value = JsValue::string(&rule);
+            if !list.contains(&value) {
+                list.push(value);
+            }
+        }
+    }
+    Ok(rules)
+}
+
+/// The rules of the base, the plugin fragments and the quality gate: everything but the project's
+/// own `permissions.allow` / `permissions.ask`.
+pub(crate) fn collect_core_rules(
     config: &JsValue,
     plugins: &[LoadedPlugin],
 ) -> Result<ShellPermissionRules, SettingsDelegate> {
@@ -1090,6 +1174,8 @@ pub fn build_claude_settings(
             ]),
         )]),
     );
+    // The core base's own `ask` rules were not in the collected list the overlay saw.
+    crate::autonomy::overlay::remove_merged_asks(config, &mut s);
     coalesce_hook_matchers(&mut s);
     if win32 {
         add_win32_hook_fields(&mut s);
@@ -1184,6 +1270,51 @@ mod tests {
         let plain = settings_text(r#"{"name":"demo"}"#);
         let linux = settings_text(r#"{"name":"demo","project":{"platforms":["linux","darwin"]}}"#);
         assert_eq!(plain, linux, "no win32, no change");
+    }
+
+    /// Runs `command` as `sh -c` with `CLAUDE_PROJECT_DIR` at `dir`, the shell implementation.
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    fn run_hook(command: &str, dir: &std::path::Path) -> (Option<i32>, String, String) {
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .env("CLAUDE_PROJECT_DIR", dir)
+            .env("NAVORI_HOOK_IMPL", "shell")
+            .output()
+            .expect("sh");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    #[test]
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    fn a_missing_script_asks_with_its_own_reason() {
+        use super::claude_hook_command;
+        let dir = std::env::temp_dir().join(format!("navori-missing-hook-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".claude/hooks")).expect("dir");
+        let rel = ".claude/hooks/some-hook.sh";
+        let pre = claude_hook_command("PreToolUse", rel, None, None);
+        let (code, stdout, _) = run_hook(&pre, &dir);
+        assert_eq!(code, Some(0));
+        assert!(stdout.contains(r#""permissionDecision":"ask""#), "{stdout}");
+        assert!(stdout.contains("is missing in this checkout"), "{stdout}");
+        assert!(!stdout.contains("merge/rebase"), "{stdout}");
+        let stop = claude_hook_command("Stop", rel, None, None);
+        let (code, _, stderr) = run_hook(&stop, &dir);
+        assert_eq!(code, Some(1));
+        assert!(stderr.contains("is missing in this checkout"), "{stderr}");
+        // A script that is present but cannot be parsed keeps its own reason.
+        std::fs::write(dir.join(rel), "<<<<<<< HEAD\nif then\n").expect("script");
+        let (_, stdout, _) = run_hook(&pre, &dir);
+        assert!(stdout.contains("cannot be parsed"), "{stdout}");
+        // A path with a quoting character never reaches the quoted reason.
+        assert!(super::missing_reason(".claude/hooks/it's.sh").contains("hook script is missing"));
+        assert!(super::missing_reason(rel).contains(rel));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

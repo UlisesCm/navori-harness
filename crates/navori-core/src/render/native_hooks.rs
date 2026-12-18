@@ -615,21 +615,21 @@ fn variant(mode: crate::manifest::HookMode, gating: bool) -> Hook {
 /// The desired command for a recognizable generated `command`, or `None` to leave it.
 fn rewired(event: &str, command: &str, eligible: &BTreeMap<String, Hook>) -> Option<String> {
     use crate::manifest::HookMode;
-    use crate::render::claude_settings::claude_hook_command;
+    use crate::render::claude_settings::{claude_hook_command, legacy_hook_command};
     let script = command_script(command)?;
     let args = command_args(command)?;
     let args =
         crate::integrity::js_trim_end(args.trim_start_matches(crate::integrity::is_js_whitespace));
     let args = (!args.is_empty()).then_some(args);
-    let mut variants = vec![claude_hook_command(event, script, args, None)];
+    let mut variants = vec![
+        claude_hook_command(event, script, args, None),
+        legacy_hook_command(event, script, args, None),
+    ];
     for mode in [HookMode::Shadow, HookMode::Active] {
         for gating in [false, true] {
-            variants.push(claude_hook_command(
-                event,
-                script,
-                args,
-                Some(&variant(mode, gating)),
-            ));
+            let native = variant(mode, gating);
+            variants.push(claude_hook_command(event, script, args, Some(&native)));
+            variants.push(legacy_hook_command(event, script, args, Some(&native)));
         }
     }
     variants
@@ -867,6 +867,23 @@ mod tests {
         for (command, script, args) in cases {
             assert_eq!(command_script(command), script, "{command:?}");
             assert_eq!(command_args(command), args, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn rewired_recognizes_the_pre_2129_shape() {
+        use crate::render::claude_settings::{claude_hook_command, legacy_hook_command};
+        let script = ".claude/hooks/some-hook.sh";
+        let eligible = BTreeMap::new();
+        for event in ["PreToolUse", "Stop"] {
+            let old = legacy_hook_command(event, script, None, None);
+            let new = claude_hook_command(event, script, None, None);
+            assert_ne!(old, new);
+            assert!(new.contains("[ -f \"$f\" ]"));
+            assert_eq!(command_script(&new), Some(script));
+            assert_eq!(command_args(&new), Some(""));
+            assert_eq!(rewired(event, &old, &eligible), Some(new.clone()));
+            assert_eq!(rewired(event, &new, &eligible), Some(new));
         }
     }
 

@@ -1,12 +1,12 @@
-//! `read_codex_home_config` (the `toml` crate behind Codex health) against the real
+//! `read_home_config` (the `toml` crate behind render, doctor and status) against the real
 //! `readCodexTrustState` (`smol-toml`, frozen TS), over the machine-global `config.toml` shapes
 //! that decide the project's trust, and so exit code 2 of `doctor` and `status`.
 //!
-//! The contract: for every input Rust either delegates (`Unmodeled`, before any output) or answers
-//! exactly what the TS answers. Dates, dotted and quoted keys, duplicate tables, inline tables,
-//! invalid syntax, a BOM and non-UTF-8 bytes are all in the corpus. Where the two parsers truly
-//! disagree Rust must delegate; the cases that must stay native are pinned so that a guard cannot
-//! quietly widen into delegating everything.
+//! The contract: for every input Rust answers exactly what the TS answers, except three classes
+//! `smol-toml` takes and the `toml` crate rejects, which Rust reads as absent (untrusted, the safe
+//! direction) and which `divergences.json` declares. Dates, dotted and quoted keys, duplicate
+//! tables, inline tables, invalid syntax, a BOM and non-UTF-8 bytes are all in the corpus. The
+//! unsafe direction (Rust trusts what the TS does not) must never appear.
 //!
 //! Also pins the constants Codex health copies from the TS.
 
@@ -15,10 +15,10 @@ mod support;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
-use navori_core::diagnose::codex_health::{LAST_VERIFIED_CODEX_VERSION, read_codex_home_config};
+use navori_core::diagnose::codex_health::LAST_VERIFIED_CODEX_VERSION;
 use navori_core::js_json;
 use navori_core::render::codex_hooks::{codex_hook_command, codex_hook_hash, resolve_codex_hooks};
-use navori_core::render::codex_trust::trust_state_from;
+use navori_core::render::codex_trust::{read_home_config, trust_state_from};
 use serde_json::{Value, json};
 use support::{Shared, cli_module};
 
@@ -160,18 +160,16 @@ fn base(project: &Project, form: Form) -> String {
     out
 }
 
-/// One input: a name, its bytes, and whether Rust must answer it natively.
+/// One input: a name and its bytes.
 struct Input {
     name: String,
     bytes: Vec<u8>,
-    native: bool,
 }
 
-fn text(name: &str, body: String, native: bool) -> Input {
+fn text(name: &str, body: String) -> Input {
     Input {
         name: name.to_owned(),
         bytes: body.into_bytes(),
-        native,
     }
 }
 
@@ -188,195 +186,182 @@ fn corpus(project: &Project) -> Vec<Input> {
         ("inline-tables", Form::Inline),
         ("quoted-and-literal-keys", Form::QuotedKeys),
     ] {
-        inputs.push(text(name, base(project, form), true));
+        inputs.push(text(name, base(project, form)));
     }
     // Extra content around the trust facts: only a parse that differs flips them.
-    let with =
-        |name: &str, extra: &str, native: bool| text(name, format!("{extra}\n{headers}"), native);
-    let after =
-        |name: &str, extra: &str, native: bool| text(name, format!("{headers}\n{extra}\n"), native);
+    let with = |name: &str, extra: &str| text(name, format!("{extra}\n{headers}"));
+    let after = |name: &str, extra: &str| text(name, format!("{headers}\n{extra}\n"));
     inputs.extend([
         // Dates and times.
         after(
             "dates",
             "[d]\na = 1979-05-27T07:32:00Z\nb = 1979-05-27T00:32:00-07:00\nc = 1979-05-27\nd = 07:32:00\ne = 1979-05-27 07:32:00\nf = 1979-05-27T07:32:00.999999",
-            true,
         ),
-        after("date-impossible-day", "[d]\na = 2021-02-30", false),
-        after("date-month-13", "[d]\na = 1979-13-27", false),
-        after("time-hour-25", "[d]\na = 25:00:00", false),
-        after("time-without-seconds", "[d]\na = 07:32", false),
-        after("datetime-lowercase", "[d]\na = 1979-05-27t07:32:00z", false),
+        after("date-impossible-day", "[d]\na = 2021-02-30"),
+        after("date-month-13", "[d]\na = 1979-13-27"),
+        after("time-hour-25", "[d]\na = 25:00:00"),
+        after("time-without-seconds", "[d]\na = 07:32"),
+        after("datetime-lowercase", "[d]\na = 1979-05-27t07:32:00z"),
         // Keys.
-        after("dotted-extra", "[d]\na.b.c = 1\na.b.d = 2", true),
-        after("dotted-conflict", "[d]\na.b = 1\na.b.c = 2", false),
-        after("dotted-then-header", "[d]\na.b = 1\n[d.a]\nc = 2", false),
-        after("empty-key", "[d]\n\"\" = 1", true),
-        after("key-with-dot", "[d]\n\"a.b\" = 1", true),
-        after("unicode-bare-key", "[d]\nключ = 1", false),
-        after("bare-key-digits", "[d]\n1234 = 1", true),
-        after("space-around-dots", "[d]\na . b = 1", true),
-        after("dotted-after-subtable", "[d.e]\nx = 1\n[d]\ny = 2", true),
+        after("dotted-extra", "[d]\na.b.c = 1\na.b.d = 2"),
+        after("dotted-conflict", "[d]\na.b = 1\na.b.c = 2"),
+        after("dotted-then-header", "[d]\na.b = 1\n[d.a]\nc = 2"),
+        after("empty-key", "[d]\n\"\" = 1"),
+        after("key-with-dot", "[d]\n\"a.b\" = 1"),
+        after("unicode-bare-key", "[d]\nключ = 1"),
+        after("bare-key-digits", "[d]\n1234 = 1"),
+        after("space-around-dots", "[d]\na . b = 1"),
+        after("dotted-after-subtable", "[d.e]\nx = 1\n[d]\ny = 2"),
         // Duplicates.
-        after("duplicate-table", "[d]\nx = 1\n[d]\ny = 2", false),
-        after("duplicate-key", "[d]\nx = 1\nx = 2", false),
-        after("super-table-after", "[d.e]\nx = 1\n[d]\ny = 2", true),
+        after("duplicate-table", "[d]\nx = 1\n[d]\ny = 2"),
+        after("duplicate-key", "[d]\nx = 1\nx = 2"),
+        after("super-table-after", "[d.e]\nx = 1\n[d]\ny = 2"),
         after(
             "duplicate-project-table",
             &format!("[projects.{}]\ntrust_level = \"untrusted\"", quoted(&project.root)),
-            false,
         ),
         after(
             "duplicate-trust-level",
             "[projects.\"other\"]\ntrust_level = \"trusted\"\ntrust_level = \"untrusted\"",
-            false,
         ),
         // Inline tables.
-        after("inline-table", "[d]\nx = { a = 1, b = { c = 2 } }", true),
-        after("inline-table-empty", "[d]\nx = {}", true),
-        after("inline-table-extended", "[d]\nx = { a = 1 }\nx.b = 2", false),
-        after("inline-table-trailing-comma", "[d]\nx = { a = 1, }", false),
-        after("inline-table-newline", "[d]\nx = {\n a = 1,\n b = 2\n}", false),
-        after("inline-table-duplicate-key", "[d]\nx = { a = 1, a = 2 }", false),
+        after("inline-table", "[d]\nx = { a = 1, b = { c = 2 } }"),
+        after("inline-table-empty", "[d]\nx = {}"),
+        after("inline-table-extended", "[d]\nx = { a = 1 }\nx.b = 2"),
+        after("inline-table-trailing-comma", "[d]\nx = { a = 1, }"),
+        after("inline-table-newline", "[d]\nx = {\n a = 1,\n b = 2\n}"),
+        after("inline-table-duplicate-key", "[d]\nx = { a = 1, a = 2 }"),
         // Arrays and tables of arrays.
-        after("array-mixed", "[d]\nx = [1, \"a\", [true]]", true),
-        after("array-multiline", "[d]\nx = [\n  1, # one\n  2,\n]", true),
-        after("array-of-tables", "[[d]]\nx = 1\n[[d]]\nx = 2", true),
-        after("array-then-table", "[[d]]\nx = 1\n[d]\ny = 2", false),
-        after("table-then-array", "[d]\nx = 1\n[[d]]\ny = 2", false),
+        after("array-mixed", "[d]\nx = [1, \"a\", [true]]"),
+        after("array-multiline", "[d]\nx = [\n  1, # one\n  2,\n]"),
+        after("array-of-tables", "[[d]]\nx = 1\n[[d]]\nx = 2"),
+        after("array-then-table", "[[d]]\nx = 1\n[d]\ny = 2"),
+        after("table-then-array", "[d]\nx = 1\n[[d]]\ny = 2"),
         // Scalars.
-        after("integers", "[d]\na = 1_000\nb = 0xDEAD_beef\nc = 0o755\nd = 0b1101\ne = -17\nf = +0", true),
-        after("floats", "[d]\na = 1e3\nb = -0.5\nc = inf\nd = -inf\ne = nan\nf = 6.626e-34", true),
-        after("integer-overflow", "[d]\na = 9223372036854775808", false),
-        after("integer-underflow", "[d]\na = -9223372036854775809", false),
-        after("hex-overflow", "[d]\na = 0xFFFFFFFFFFFFFFFF", false),
-        after("leading-zero", "[d]\na = 01", false),
-        after("float-no-digit-after-dot", "[d]\na = 1.", false),
-        after("float-underscore-edge", "[d]\na = 1__0", false),
-        after("bare-word-value", "[d]\na = nope", false),
+        after("integers", "[d]\na = 1_000\nb = 0xDEAD_beef\nc = 0o755\nd = 0b1101\ne = -17\nf = +0"),
+        after("floats", "[d]\na = 1e3\nb = -0.5\nc = inf\nd = -inf\ne = nan\nf = 6.626e-34"),
+        after("integer-overflow", "[d]\na = 9223372036854775808"),
+        after("integer-underflow", "[d]\na = -9223372036854775809"),
+        after("hex-overflow", "[d]\na = 0xFFFFFFFFFFFFFFFF"),
+        after("leading-zero", "[d]\na = 01"),
+        after("float-no-digit-after-dot", "[d]\na = 1."),
+        after("float-underscore-edge", "[d]\na = 1__0"),
+        after("bare-word-value", "[d]\na = nope"),
         // Strings.
-        after("literal-and-multiline", "[d]\na = 'C:\\path'\nb = \"\"\"\nline\\\n  two\"\"\"\nc = '''raw\n'''", true),
-        after("escape-unicode", "[d]\na = \"\\u00e9\\U0001F600\"", true),
-        after("escape-lone-surrogate", "[d]\na = \"\\uD800\"", false),
-        after("escape-hex", "[d]\na = \"\\x41\"", false),
-        after("escape-esc", "[d]\na = \"\\e\"", false),
-        after("escape-unknown", "[d]\na = \"\\q\"", false),
-        after("control-char-in-string", "[d]\na = \"\u{1}\"", false),
-        after("del-in-string", "[d]\na = \"\u{7f}\"", false),
-        after("tab-in-string", "[d]\na = \"a\tb\"", true),
-        after("newline-in-basic-string", "[d]\na = \"a\nb\"", false),
-        after("unterminated-string", "[d]\na = 'open", false),
+        after("literal-and-multiline", "[d]\na = 'C:\\path'\nb = \"\"\"\nline\\\n  two\"\"\"\nc = '''raw\n'''"),
+        after("escape-unicode", "[d]\na = \"\\u00e9\\U0001F600\""),
+        after("escape-lone-surrogate", "[d]\na = \"\\uD800\""),
+        after("escape-hex", "[d]\na = \"\\x41\""),
+        after("escape-esc", "[d]\na = \"\\e\""),
+        after("escape-unknown", "[d]\na = \"\\q\""),
+        after("control-char-in-string", "[d]\na = \"\u{1}\""),
+        after("del-in-string", "[d]\na = \"\u{7f}\""),
+        after("tab-in-string", "[d]\na = \"a\tb\""),
+        after("newline-in-basic-string", "[d]\na = \"a\nb\""),
+        after("unterminated-string", "[d]\na = 'open"),
         // Syntax.
-        text("syntax-bare-equals", "= broken\n".to_owned(), false),
-        after("syntax-unclosed-header", "[d", false),
-        after("syntax-double-close", "[d]]", false),
-        after("syntax-missing-value", "[d]\na = ", false),
-        after("syntax-two-on-a-line", "[d]\na = 1 b = 2", false),
-        after("syntax-unclosed-array", "[d]\na = [1, 2", false),
-        after("syntax-bare-key-space", "[d]\na b = 1", false),
-        after("syntax-trailing-comma-array", "[d]\na = [1,,2]", false),
-        after("syntax-empty-header", "[]", false),
-        after("syntax-header-trailing-dot", "[d.]", false),
-        text("syntax-only-garbage", "\u{1}\u{2}\n".to_owned(), false),
+        text("syntax-bare-equals", "= broken\n".to_owned()),
+        after("syntax-unclosed-header", "[d"),
+        after("syntax-double-close", "[d]]"),
+        after("syntax-missing-value", "[d]\na = "),
+        after("syntax-two-on-a-line", "[d]\na = 1 b = 2"),
+        after("syntax-unclosed-array", "[d]\na = [1, 2"),
+        after("syntax-bare-key-space", "[d]\na b = 1"),
+        after("syntax-trailing-comma-array", "[d]\na = [1,,2]"),
+        after("syntax-empty-header", "[]"),
+        after("syntax-header-trailing-dot", "[d.]"),
+        text("syntax-only-garbage", "\u{1}\u{2}\n".to_owned()),
         // Whitespace and encoding.
-        text("empty-file", String::new(), true),
-        text("only-comments", "# a\n# b\n".to_owned(), true),
-        text("crlf", headers.replace('\n', "\r\n"), true),
-        text("lone-cr", headers.replace('\n', "\r"), false),
-        text("no-final-newline", headers.trim_end().to_owned(), true),
-        text("bom", format!("\u{feff}{headers}"), false),
-        text("bom-only", "\u{feff}".to_owned(), false),
-        after("nul-in-comment", "# \u{0}", false),
-        after("del-in-comment", "# \u{7f}", false),
-        after("control-in-comment", "# \u{1}", false),
-        after("line-separator-in-comment", "# a\u{2028}b", true),
-        with("comment-first", "# leading comment", true),
-        with("table-before", "[a]\nx = 1", true),
+        text("empty-file", String::new()),
+        text("only-comments", "# a\n# b\n".to_owned()),
+        text("crlf", headers.replace('\n', "\r\n")),
+        text("lone-cr", headers.replace('\n', "\r")),
+        text("no-final-newline", headers.trim_end().to_owned()),
+        text("bom", format!("\u{feff}{headers}")),
+        text("bom-only", "\u{feff}".to_owned()),
+        after("nul-in-comment", "# \u{0}"),
+        after("del-in-comment", "# \u{7f}"),
+        after("control-in-comment", "# \u{1}"),
+        after("line-separator-in-comment", "# a\u{2028}b"),
+        with("comment-first", "# leading comment"),
+        with("table-before", "[a]\nx = 1"),
         // More syntax edges, hunting for what one parser takes and the other rejects.
-        after("float-leading-dot", "[d]\na = .5", false),
-        after("float-plus-leading-dot", "[d]\na = +.5", false),
-        after("float-trailing-e", "[d]\na = 1e", false),
-        after("float-dot-e", "[d]\na = 5.e1", false),
-        after("float-huge-exponent", "[d]\na = 1e400", false),
-        after("float-inf-upper", "[d]\na = Inf", false),
-        after("float-plus-nan", "[d]\na = +nan", false),
-        after("float-positive-exponent", "[d]\na = 0.1e+3", false),
-        after("int-trailing-underscore", "[d]\na = 1_", false),
-        after("int-leading-underscore", "[d]\na = _1", false),
-        after("int-signed-hex", "[d]\na = +0x1", false),
-        after("int-upper-hex-prefix", "[d]\na = 0X1", false),
-        after("int-binary-digit-2", "[d]\na = 0b2", false),
-        after("int-negative-zero", "[d]\na = -0", false),
-        after("escape-big-codepoint", "[d]\na = \"\\U00110000\"", false),
-        after("escape-short-unicode", "[d]\na = \"\\u12\"", false),
+        after("float-leading-dot", "[d]\na = .5"),
+        after("float-plus-leading-dot", "[d]\na = +.5"),
+        after("float-trailing-e", "[d]\na = 1e"),
+        after("float-dot-e", "[d]\na = 5.e1"),
+        after("float-huge-exponent", "[d]\na = 1e400"),
+        after("float-inf-upper", "[d]\na = Inf"),
+        after("float-plus-nan", "[d]\na = +nan"),
+        after("float-positive-exponent", "[d]\na = 0.1e+3"),
+        after("int-trailing-underscore", "[d]\na = 1_"),
+        after("int-leading-underscore", "[d]\na = _1"),
+        after("int-signed-hex", "[d]\na = +0x1"),
+        after("int-upper-hex-prefix", "[d]\na = 0X1"),
+        after("int-binary-digit-2", "[d]\na = 0b2"),
+        after("int-negative-zero", "[d]\na = -0"),
+        after("escape-big-codepoint", "[d]\na = \"\\U00110000\""),
+        after("escape-short-unicode", "[d]\na = \"\\u12\""),
         after(
             "escape-all-simple",
             "[d]\na = \"\\b\\f\\n\\r\\t\\\"\\\\\"",
-            true,
         ),
         after(
             "multiline-quotes-at-end",
             "[d]\na = \"\"\"x\"\"\"\"\"",
-            false,
         ),
-        after("multiline-three-quotes-inside", "[d]\na = '''x''''", false),
+        after("multiline-three-quotes-inside", "[d]\na = '''x''''"),
         after(
             "multiline-continuation",
             "[d]\na = \"\"\"a \\\n   b\"\"\"",
-            true,
         ),
         after(
             "multiline-crlf-inside",
             "[d]\r\na = \"\"\"a\r\nb\"\"\"\r\n",
-            false,
         ),
-        after("key-keyword-true", "[d]\ntrue = 1\ninf = 2\nnan = 3", true),
-        after("key-looks-like-date", "[d]\n1979-05-27 = 1", false),
-        after("key-nbsp-space", "[d]\na\u{a0}= 1", false),
-        after("key-vertical-tab", "[d]\n\u{b}a = 1", false),
-        after("key-astral-bare", "[d]\n😀 = 1", false),
-        after("key-astral-quoted", "[d]\n\"😀\" = 1", true),
-        after("key-quoted-duplicates-bare", "[d]\n\"a\" = 1\na = 2", false),
-        after("header-empty-quoted", "[\"\"]\nx = 1", true),
-        after("header-spaces-and-quotes", "[ a . \"b c\" ]\nx = 1", true),
-        after("header-after-implicit", "[a.b]\n[a]\nx = 1\n[a.c]", true),
-        after("header-reopen-implicit-twice", "[a.b]\n[a]\n[a]", false),
+        after("key-keyword-true", "[d]\ntrue = 1\ninf = 2\nnan = 3"),
+        after("key-looks-like-date", "[d]\n1979-05-27 = 1"),
+        after("key-nbsp-space", "[d]\na\u{a0}= 1"),
+        after("key-vertical-tab", "[d]\n\u{b}a = 1"),
+        after("key-astral-bare", "[d]\n😀 = 1"),
+        after("key-astral-quoted", "[d]\n\"😀\" = 1"),
+        after("key-quoted-duplicates-bare", "[d]\n\"a\" = 1\na = 2"),
+        after("header-empty-quoted", "[\"\"]\nx = 1"),
+        after("header-spaces-and-quotes", "[ a . \"b c\" ]\nx = 1"),
+        after("header-after-implicit", "[a.b]\n[a]\nx = 1\n[a.c]"),
+        after("header-reopen-implicit-twice", "[a.b]\n[a]\n[a]"),
         after(
             "array-static-then-aot",
             "[d]\na = [{x = 1}]\n[[d.a]]\nx = 2",
-            false,
         ),
-        after("array-aot-subtable", "[[d.e]]\nx = 1\n[d.e.f]\ny = 2", true),
-        after("array-comment-before-comma", "[d]\na = [\n 1 # c\n , 2\n]", true),
-        after("array-nested-inline", "[d]\na = [{x = [1,2]}, {y = {}}]", true),
-        after("array-leading-comma", "[d]\na = [,1]", false),
-        after("array-trailing-comma-multi", "[d]\na = [\n1,\n2,\n]", true),
-        after("value-with-trailing-comment", "[d]\na = 1 # c\nb = \"x\" # d", true),
-        after("no-spaces", "[d]\na=1\nb='x'", true),
-        after("tabs-around", "[d]\n\ta\t=\t1\t", true),
-        after("comment-without-newline", "[d]\na = 1 # c", true),
-        after("datetime-space-z", "[d]\na = 1979-05-27 07:32:00 Z", false),
-        after("datetime-offset-no-colon", "[d]\na = 1979-05-27T07:32:00+0000", false),
-        after("datetime-long-fraction", "[d]\na = 1979-05-27T07:32:00.1234567890123", false),
-        after("datetime-leap-second", "[d]\na = 1979-05-27T23:59:60Z", false),
-        after("datetime-leap-day-invalid", "[d]\na = 2023-02-29", false),
-        after("datetime-leap-day-valid", "[d]\na = 2024-02-29", true),
-        after("datetime-year-zero", "[d]\na = 0000-01-01", false),
-        after("datetime-short-year", "[d]\na = 979-05-27", false),
+        after("array-aot-subtable", "[[d.e]]\nx = 1\n[d.e.f]\ny = 2"),
+        after("array-comment-before-comma", "[d]\na = [\n 1 # c\n , 2\n]"),
+        after("array-nested-inline", "[d]\na = [{x = [1,2]}, {y = {}}]"),
+        after("array-leading-comma", "[d]\na = [,1]"),
+        after("array-trailing-comma-multi", "[d]\na = [\n1,\n2,\n]"),
+        after("value-with-trailing-comment", "[d]\na = 1 # c\nb = \"x\" # d"),
+        after("no-spaces", "[d]\na=1\nb='x'"),
+        after("tabs-around", "[d]\n\ta\t=\t1\t"),
+        after("comment-without-newline", "[d]\na = 1 # c"),
+        after("datetime-space-z", "[d]\na = 1979-05-27 07:32:00 Z"),
+        after("datetime-offset-no-colon", "[d]\na = 1979-05-27T07:32:00+0000"),
+        after("datetime-long-fraction", "[d]\na = 1979-05-27T07:32:00.1234567890123"),
+        after("datetime-leap-second", "[d]\na = 1979-05-27T23:59:60Z"),
+        after("datetime-leap-day-invalid", "[d]\na = 2023-02-29"),
+        after("datetime-leap-day-valid", "[d]\na = 2024-02-29"),
+        after("datetime-year-zero", "[d]\na = 0000-01-01"),
+        after("datetime-short-year", "[d]\na = 979-05-27"),
         text(
             "trust-level-multiline-string",
             headers.replace("trust_level = \"trusted\"", "trust_level = \"\"\"trusted\"\"\""),
-            true,
         ),
         text(
             "trust-level-escaped",
             headers.replace("trust_level = \"trusted\"", "trust_level = \"\\u0074rusted\""),
-            true,
         ),
         text(
             "project-key-escaped",
             headers.replace('é', "\\u00e9").replace('😀', "\\U0001F600"),
-            true,
         ),
         text(
             "project-key-literal-string",
@@ -384,39 +369,32 @@ fn corpus(project: &Project) -> Vec<Input> {
                 &format!("[projects.{}]", quoted(&project.root)),
                 &format!("[projects.'{}']", project.root),
             ),
-            true,
         ),
         text(
             "project-is-array-of-tables",
             "[[projects]]\ntrust_level = \"trusted\"\n".to_owned(),
-            true,
         ),
         text(
             "hooks-state-key-in-header-with-spaces",
             headers.replace("[hooks.state.", "[ hooks . state . "),
-            true,
         ),
         // Trust facts of the wrong shape.
-        text("trust-level-bool", base(project, Form::Headers).replace("\"trusted\"", "true"), true),
+        text("trust-level-bool", base(project, Form::Headers).replace("\"trusted\"", "true")),
         text(
             "trust-level-untrusted",
             base(project, Form::Headers).replace("trust_level = \"trusted\"", "trust_level = \"untrusted\""),
-            true,
         ),
         text(
             "projects-is-a-string",
             "projects = \"x\"\n".to_owned(),
-            true,
         ),
         text(
             "hooks-state-is-an-array",
             "[hooks]\nstate = [1, 2]\n".to_owned(),
-            true,
         ),
         text(
             "hash-is-a-number",
             base(project, Form::Headers).replace("trusted_hash = \"sha256:", "trusted_hash = 7\n# \"sha256:"),
-            true,
         ),
     ]);
     // Raw bytes that are not UTF-8: in a comment, in a string, in a key.
@@ -431,7 +409,6 @@ fn corpus(project: &Project) -> Vec<Input> {
         inputs.push(Input {
             name: name.to_owned(),
             bytes,
-            native: false,
         });
     }
     inputs
@@ -442,58 +419,67 @@ fn ts(project: &Project, home: &str) -> Result<Value, String> {
     NODE.ask(&json!({ "root": project.root, "toml": project.toml, "home": home }))
 }
 
-/// What Rust answers, or `None` when it delegates.
-fn rust(project: &Project, home: &str) -> Result<Option<Value>, String> {
-    let Ok(table) = read_codex_home_config(std::path::Path::new(home)) else {
-        return Ok(None);
-    };
+/// What Rust answers.
+fn rust(project: &Project, home: &str) -> Result<Value, String> {
+    let table = read_home_config(std::path::Path::new(home));
     let config = js_json::parse("{}").ok_or("config")?;
     let hooks = resolve_codex_hooks(&config, &[]).ok_or("hooks")?;
     let state = trust_state_from(table.as_ref(), &project.root, &project.toml, &hooks, "")
         .ok_or("trust state")?;
-    Ok(Some(json!({
+    Ok(json!({
         "projectTrusted": state.project_trusted,
         "hooks": state.hooks.iter().map(|h| json!([h.key, h.status.as_str()])).collect::<Vec<_>>(),
-    })))
+    }))
 }
 
+/// Inputs `smol-toml` takes and the `toml` crate rejects (impossible dates, an overflowing
+/// float). Rust reads them as absent, so untrusted where the TS says trusted. Declared
+/// in `divergences.json` as `codex-home-config-unparsed-is-untrusted` (#2081).
+const FAIL_CLOSED: [&str; 3] = [
+    "date-impossible-day",
+    "datetime-leap-day-invalid",
+    "float-huge-exponent",
+];
+
 // Covers: R66
+// Divergence: codex-home-config-unparsed-is-untrusted
 #[test]
-fn rust_delegates_or_agrees_with_smol_toml_on_every_input() -> Result<(), String> {
+fn rust_agrees_with_smol_toml_or_fails_closed_on_every_input() -> Result<(), String> {
+    assert!(support::declared("codex-home-config-unparsed-is-untrusted"));
     let project = project()?;
     std::fs::create_dir_all(&*DIR).map_err(|e| e.to_string())?;
     let home = DIR.join("config.toml").display().to_string();
     let mut wrong = Vec::new();
-    let mut widened = Vec::new();
-    let mut seen = Vec::new();
+    let mut declared = Vec::new();
     for input in corpus(&project) {
         std::fs::write(&home, &input.bytes).map_err(|e| e.to_string())?;
         let expected = ts(&project, &home)?;
-        let answer = rust(&project, &home)?;
-        seen.push((
-            input.name.clone(),
-            expected["projectTrusted"].clone(),
-            answer.is_some(),
-        ));
-        match answer {
-            Some(actual) if actual != expected => {
-                wrong.push(format!(
-                    "{}: ts trusted={} rust trusted={}",
-                    input.name, expected["projectTrusted"], actual["projectTrusted"]
-                ));
-            }
-            None if input.native => widened.push(input.name.clone()),
-            _ => {}
+        let actual = rust(&project, &home)?;
+        if actual == expected {
+            continue;
+        }
+        let closed = actual["projectTrusted"] == json!(false)
+            && actual["hooks"]
+                .as_array()
+                .is_some_and(|hooks| hooks.iter().all(|h| h[1] == json!("Untrusted")));
+        if closed && FAIL_CLOSED.contains(&input.name.as_str()) {
+            declared.push(input.name);
+        } else {
+            wrong.push(format!(
+                "{}: ts trusted={} rust trusted={}",
+                input.name, expected["projectTrusted"], actual["projectTrusted"]
+            ));
         }
     }
     assert!(
         wrong.is_empty(),
-        "Rust answers differently from smol-toml (it must delegate these):\n{}",
+        "Rust answers differently from smol-toml:\n{}",
         wrong.join("\n")
     );
-    assert!(
-        widened.is_empty(),
-        "Rust delegates inputs both parsers read the same: {widened:?}\n{seen:?}"
+    declared.sort();
+    assert_eq!(
+        declared, FAIL_CLOSED,
+        "the declared fail-closed classes drifted"
     );
     Ok(())
 }
@@ -509,7 +495,7 @@ fn absent_and_unreadable_files_are_untrusted_in_both() -> Result<(), String> {
     for home in [missing, directory.display().to_string()] {
         let expected = ts(&project, &home)?;
         assert_eq!(expected["projectTrusted"], json!(false));
-        assert_eq!(rust(&project, &home)?, Some(expected));
+        assert_eq!(rust(&project, &home)?, expected);
     }
     Ok(())
 }

@@ -22,7 +22,7 @@ import { withHeavyLock } from "./heavy-lock.mjs";
  *
  * It writes `.navori/state/bench/post-cutover-<stamp>.json` and `post-cutover-latest.json`
  * (`{ ok, host, seconds, budgetSeconds, steps }`), which `cutover:check` reads, and exits 1 when a
- * step fails, or on CI (`GITHUB_ACTIONS=true`) when the whole run exceeds the 1300 s R18 CI budget (900 s until #1972).
+ * step fails, or on CI (`GITHUB_ACTIONS=true`) when the whole run exceeds the 1900 s R18 CI budget (1300 s until #2099).
  * Locally the 400 s budget only warns (#1920): on a shared developer machine wall-clock time
  * measures the machine's load as much as the suite, and CI enforces the budget on every PR.
  *

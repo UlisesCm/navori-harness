@@ -20,6 +20,7 @@ use std::path::Path;
 use crate::config::effective_config;
 use crate::i18n;
 use crate::js_json::JsValue;
+use crate::markers::tidy_removal_active;
 use crate::render::block_plan::{AssetStatus, PlanEntry, PlanOptions, UpdateAvailable};
 use crate::render::claude_files::{collect_claude_files_scoped, session_state_on};
 use crate::render::claude_md::plan_claude_md;
@@ -32,7 +33,9 @@ use crate::render::harness_files::{
 };
 use crate::render::harness_plan::{HarnessPlan, preset_hooks, resolve_harness_plan};
 use crate::render::library_skills::unknown_libraries;
-use crate::render::mcp_file::{MCP_PATH, declares_mcp_server, plan_mcp_registration};
+use crate::render::mcp_file::{
+    MCP_PATH, declares_mcp_server, plan_mcp_registration, vacates_mcp_file,
+};
 use crate::render::native_hook::NativeEngine;
 use crate::render::native_hooks::{
     NativeHooksInput, apply_native_claude_settings, embedded_native_hooks, finalize_native_hooks,
@@ -300,6 +303,14 @@ pub fn plan_claude_engine(
     inventory_plan
         .skills
         .extend(hoists.iter().map(|h| h.unit.clone()));
+    // A `.mcp.json` this render empties is deleted below, so the seal never names it (#2102).
+    let mcp_vacated = !trimmed
+        && tidy_removal_active()
+        && vacates_mcp_file(view, &enabled, &disabled, floor, options.force, lang);
+    let mut excluded = options.extra_excluded.clone();
+    if mcp_vacated {
+        excluded.push(MCP_PATH.to_owned());
+    }
     let owned_paths = delegate(claude_owned_paths_scoped(
         view,
         &ClaudeOwnedInput {
@@ -310,7 +321,7 @@ pub fn plan_claude_engine(
             disabled: &disabled,
             extra: &options.extra_observed,
             classified: &options.extra_classified,
-            excluded: &options.extra_excluded,
+            excluded: &excluded,
         },
         trimmed,
     ))?;
@@ -377,7 +388,7 @@ pub fn plan_claude_engine(
     };
 
     // 2.5. `.mcp.json`, read at the repo root, so dead weight in a trimmed workspace.
-    let mcp_plan = if trimmed {
+    let mcp_plan = if trimmed || mcp_vacated {
         SettingsPlan::Noop
     } else {
         tolerate_corrupt(
@@ -455,6 +466,7 @@ pub fn plan_claude_engine(
             omitted,
             extra_selected: &selected_extra,
             hoisted: &hoist_ids,
+            root: Some(repo_root),
         },
     ))?;
     // A retired file with the user's text in it is cut around the blocks, not deleted (#1610).
@@ -499,6 +511,12 @@ pub fn plan_claude_engine(
         })
         .collect();
     removals.extend(retirements.removals);
+    if mcp_vacated {
+        removals.push(PendingRemoval {
+            rel_path: MCP_PATH.to_owned(),
+            recursive: false,
+        });
+    }
     // 8.9: copies of the skills this workspace no longer writes (spec 0043 R3). Only `render`
     // asks; `sync` never deletes. Judged by the single pristine criterion.
     let mut trimmed_kept = Vec::new();
@@ -627,6 +645,12 @@ pub fn plan_claude_engine(
     if !quality_gate_fast(&config) {
         warnings.push(i18n::quality_gate_hook_skipped(lang).to_owned());
     }
+    warnings.extend(
+        crate::render::project_permissions::check(&config, &enabled)
+            .warnings
+            .iter()
+            .map(|finding| crate::render::project_permissions::message(finding, lang)),
+    );
     warnings.extend(sub_blocks.warnings);
     warnings.extend(retirements.script_warnings);
     warnings.extend(sub_blocks.retired_warnings);

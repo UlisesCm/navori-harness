@@ -17,7 +17,8 @@
 //! # Failure contract
 //!
 //! [`Code::Unverified`] is every status other than 0, 41 and 42 of the shell's subshell: the
-//! caller denies ("could not verify"). It is also what an identifier over 1024 characters (after
+//! caller denies ("could not verify"). It is also what more than 256 identifiers (no distinct
+//! text: the stderr contract has one "could not verify" line), an identifier over 1024 characters (after
 //! trimming), an unreadable email, a `grep` that cannot answer (see [`HostGrep`]) and, in
 //! `guard_destructive::pii_bash`, a panic of the lane become.
 //!
@@ -50,6 +51,11 @@ const GREP_BUDGET: Duration = Duration::from_secs(4);
 /// Longest identifier, in characters (bytes under `LC_ALL=C`) after trimming, that is looked
 /// for: a longer one is [`Code::Unverified`], as in the shell (bash 3.2's `${//}` is cubic).
 const MAX_ID_CHARS: usize = 1024;
+
+/// Most identifiers (the git email plus the entries of `NAVORI_PERSONAL_IDS`, after the four
+/// character floor) one evaluation looks for: more is [`Code::Unverified`], before any `grep`.
+/// MUST equal `_pii_max_ids` in `_partials/pii-egress.sh`; the parity tests hold both at the cap.
+const MAX_IDS: usize = 256;
 
 /// Bytes of a personal identifier. `Debug` is redacted; there is no `Display` or `Serialize`.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -334,9 +340,12 @@ pub fn verdict(
     matcher: &mut dyn Matcher,
 ) -> Code {
     let mut protocol: Vec<u8> = Vec::new();
+    // Elements of the shell's `_l` array (a value is one even if it held a newline).
+    let mut counted = 0_usize;
     match email() {
         EmailRead::Unreadable => return Code::Unverified,
         EmailRead::Present(Secret(bytes)) if length(&bytes, locale) >= 4 => {
+            counted += 1;
             protocol.extend_from_slice(b"g:");
             protocol.extend_from_slice(&bytes);
             protocol.push(b'\n');
@@ -349,10 +358,15 @@ pub fn verdict(
     {
         let value = trim_space(entry, locale);
         if length(value, locale) >= 4 {
+            counted += 1;
             protocol.extend_from_slice(b"e:");
             protocol.extend_from_slice(value);
             protocol.push(b'\n');
         }
+    }
+    // Over the cap: could not verify, before any `grep` (the shell: `_pii_max_ids`).
+    if counted > MAX_IDS {
+        return Code::Unverified;
     }
     // Outside C, a line over the byte cap (`2 + 4 * MAX_ID_CHARS`: a character is at most four
     // bytes, so no longer line holds 1024 characters, valid or not) or one that is not valid

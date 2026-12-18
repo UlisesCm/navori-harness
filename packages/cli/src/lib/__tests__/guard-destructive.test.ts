@@ -291,6 +291,15 @@ describe.runIf(runsBash)("guard-destructive.sh", () => {
       "git commit -q -F - <<'EOF'\nmsg\nEOF\necho ok; cp x CLAUDE.md",
       ": $((1<<2))\ncp x CLAUDE.md",
       "let x=1<<3\ncp x CLAUDE.md",
+      // A literal that an expansion can leave as the destination, or a substitution that does not split the segment (#2053).
+      "cp x CLAUDE.md $(date)",
+      "install -m 644 x CLAUDE.md $(true)",
+      "cp x $(date) CLAUDE.md",
+      "cp x CLAUDE.md `date`",
+      "cp x CLAUDE.md $HOME",
+      "cp CLAUDE.md $OUT",
+      "cp x $(cp y CLAUDE.md)",
+      "cp x `cp y CLAUDE.md`",
     ];
     // Publisher commits from the 0053 live run (rule 6d false positives).
     const publisherCommit = String.raw`git add src/text.js test/text.test.js && git commit -q -m "$(cat <<'EOF'
@@ -340,6 +349,12 @@ echo exit=$?; git status --porcelain; git log -1 --stat --format='%H%n%s'`;
       "cp x /tmp/x; echo CLAUDE.md",
       "cp x /tmp/x >> /tmp/log",
       "cp x /tmp/x &>/tmp/log",
+      // Run for real by the harness: sources that do not exist, so nothing is ever written.
+      "cp /nonexistent-src $(date)",
+      "cp /nonexistent-src /nonexistent-dir/$(date +%s)",
+      'cp /nonexistent-src "$(date)"',
+      "cp /nonexistent-src $SRC",
+      "cat CLAUDE.md $(date)",
     ];
     // Same hang detector as every other primer in this file: without it the 10 s default
     // hookTimeout skipped the ~100 cases below under load (#1485).
@@ -400,10 +415,14 @@ echo exit=$?; git status --porcelain; git log -1 --stat --format='%H%n%s'`;
     });
 
     // #1557: rule 6d reads an interpreter heredoc body as shell, so a lone apostrophe
-    // in python prose leaves a quote open and the command is blocked. That false
-    // positive is known and kept (any "this is interpreter body" model diverges from
-    // bash and opens a bypass); what changed is the reason: unparseable quoting is
-    // reported as such, not as a confirmed "shell rewrite of a managed file".
+    // in python prose leaves a quote open and the command is blocked. 0081 narrows that
+    // false positive without adopting a "this is interpreter body" model: the body is
+    // skipped only when an independent read of the command confirms where every quoted
+    // heredoc starts and ends, nothing in the command names a shell (`sh`, `bash`, `eval`,
+    // `source`, `exec`, `xargs`, quotes dropped), and the body holds no copy verb, wrapper
+    // or `$` indirection. Everything else (P1-P15, a body with a `cp`, a shell anywhere)
+    // still reads the body as shell. Either way the reason is reported as unparseable
+    // quoting, not as a confirmed "shell rewrite of a managed file".
     describe("unparseable quoting is blocked with its own message (#1557)", () => {
       const parseMsg = "could not parse the quoting of this command";
       const parseRoute =
@@ -484,6 +503,47 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
         ["P13", String.raw`echo \$'\'; cp x CLAUDE.md; echo '\'`, 2],
         ["P14", String.raw`echo $$$'\'; cp x CLAUDE.md; echo '\'`, 2],
         ["P15", `echo "\`printf "\`\npython3 - <<B\n"; cp x CLAUDE.md\nB`, 2],
+        // 0081: the same shapes with a quoted delimiter, and a shell spawned by an interpreter
+        // on a file an inert body wrote: the body-free retry must not reach them.
+        ["P6 quoted", `echo "\`printf "\`; python3 - <<'B'\n"; cp x CLAUDE.md\nB`, 2],
+        ["P15 quoted", `echo "\`printf "\`\npython3 - <<'B'\n"; cp x CLAUDE.md\nB`, 2],
+        [
+          "perl spawns sh on a file the body wrote",
+          `cat > f <<'EOF'\necho it's\ncp x CLAUDE.md\nEOF\nperl -e "system(qq(sh f))"`,
+          2,
+        ],
+        [
+          "python spawns sh on a file the body wrote",
+          `cat > f <<'EOF'\necho it's\ncp x CLAUDE.md\nEOF\npython3 -c 'import os; os.system("sh f")'`,
+          2,
+        ],
+        [
+          "/bin/cp in a body run through os.system",
+          `cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/cp x CLAUDE.md\nE\npython3 -c 'import os; os.system(open("f").read())'`,
+          2,
+        ],
+        [
+          "/bin/mv in a body run through os.system",
+          `cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/mv x .claude/settings.json\nE\npython3 -c 'import os; os.system(open("f").read())'`,
+          2,
+        ],
+        ["python3 quoted heredoc, apostrophe and a cp", py("it's a cp of x"), 2],
+        [
+          "python3 body with a $ indirection",
+          `cat > f <<'EOF'\nit's\n$CP x CLAUDE.md\nEOF\npython3 f`,
+          2,
+        ],
+        // 0081 permits: an inert body with an apostrophe and no copy verb or shell.
+        [
+          "python3 heredoc, apostrophe and &str, no verb",
+          "python3 - <<'EOF'\nfn f(x: &str) -> &str { it's }\nEOF",
+          0,
+        ],
+        [
+          "cat heredoc with an apostrophe, then python3 -I",
+          "cat > f <<'EOF'\nit's a note\nEOF\npython3 -I - <<'EOF'\nprint(1)\nEOF",
+          0,
+        ],
       ];
       it.each(cases)("%s", (_name: string, command: string, expected: number) => {
         expect(runGuardScript(ownedGuard, command, env)).toBe(expected);
@@ -550,7 +610,7 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
       ]);
       primeGuard(renderGuard("main"), [
         "true;git push --force main",
-        "git push --force feature",
+        "git push --force origin feature",
         "git -C /repo push --force origin main",
         'git commit -m "wip (full: format:check + test + lint)" && ' +
           "git push -u origin feat/mi-rama && gh pr create --base main --body x",
@@ -593,9 +653,26 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
       expect(runGuardScript(rendered, "true;git push --force main")).toBe(2);
     });
 
-    it("still allows `git push --force feature` (not the base branch, exit 0)", () => {
+    // #2073: the base name followed by a glued `)` or `&` is still the base.
+    it.each([
+      "git push --force origin main)",
+      "git push --force origin main&",
+      "git push -f origin main)",
+    ])("blocks `%s` (terminator glued to the base, exit 2)", (cmd) => {
+      expect(runGuardScript(renderGuard("main"), cmd)).toBe(2);
+    });
+
+    it.each([
+      "git push origin feature)",
+      "git push --force origin feature&",
+      "(git push --force-with-lease origin main)",
+    ])("allows `%s` (not a force-push to the base, exit 0)", (cmd) => {
+      expect(runGuardScript(renderGuard("main"), cmd)).toBe(0);
+    });
+
+    it("still allows `git push --force origin feature` (not the base branch, exit 0)", () => {
       const rendered = renderGuard("main");
-      expect(runGuardScript(rendered, "git push --force feature")).toBe(0);
+      expect(runGuardScript(rendered, "git push --force origin feature")).toBe(0);
     });
 
     it("blocks `x&&git commit --no-verify` past a tight `&&` boundary (exit 2)", () => {
@@ -813,7 +890,7 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
       { cmd: "git push origin +main", blocked: true, why: "force refspec to base" },
       { cmd: "true;git push --force main", blocked: true, why: "tight `;` boundary" },
       { cmd: "FOO=1 git push --force main", blocked: true, why: "VAR=val prefix" },
-      { cmd: "git push --force feature", blocked: false, why: "not the base branch" },
+      { cmd: "git push --force origin feature", blocked: false, why: "not the base branch" },
       { cmd: 'echo "a + b" && git push -u origin feat/x', blocked: false, why: "#307" },
     ];
 
@@ -876,7 +953,34 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
     { cmd: "echo x | tee .claude/settings.json;ls", blocked: true, why: "tee with glued `;`" },
     { cmd: 'echo x > "CLAUDE.md"', blocked: true, why: "balanced double quotes" },
     { cmd: "echo x > './CLAUDE.md'", blocked: true, why: "balanced single quotes, ./ form" },
+    // #2073: residual spellings of the same writes, deletes and base force-pushes.
+    { cmd: "echo x >&CLAUDE.md", blocked: true, why: "`>&` sends stdout and stderr to the file" },
+    { cmd: "echo x >& CLAUDE.md", blocked: true, why: "`>&` with a blank before the target" },
+    { cmd: "echo x | tee -- CLAUDE.md", blocked: true, why: "tee after `--`" },
+    { cmd: 'echo x >"CLAUDE".md', blocked: true, why: "quote spliced after the stem" },
+    { cmd: 'echo x >CLA"UDE.md"', blocked: true, why: "quote spliced inside the stem" },
+    { cmd: "echo x >'CLAUDE'.md", blocked: true, why: "single quote spliced after the stem" },
+    { cmd: 'echo x >CLAUDE".md"', blocked: true, why: "quote spliced before the extension" },
+    { cmd: "(rm -rf /)", blocked: true, why: "root delete in a subshell" },
+    { cmd: "(rm -rf ~)", blocked: true, why: "home delete in a subshell" },
+    { cmd: "rm -rf /&", blocked: true, why: "root delete with a glued `&`" },
+    { cmd: "echo $(rm -rf /)", blocked: true, why: "root delete in a command substitution" },
+    { cmd: "echo `rm -rf /`", blocked: true, why: "root delete in backticks" },
     // Everything below is daily, legitimate work.
+    { cmd: "cmd >&2", blocked: false, why: "stderr redirect, not a target" },
+    { cmd: "cmd 2>&1", blocked: false, why: "fd duplication" },
+    { cmd: "cmd >&/dev/null", blocked: false, why: "`>&` onto /dev/null" },
+    { cmd: "echo x | tee -a -- CLAUDE.md", blocked: false, why: "tee -a appends, even after `--`" },
+    { cmd: "echo x | tee -- notes.txt", blocked: false, why: "tee after `--` onto another file" },
+    {
+      cmd: "echo x >$OUT/CLAUDE.md",
+      blocked: false,
+      why: "arbitrary variable prefix: the scratch route",
+    },
+    { cmd: 'echo x >"CLAUDE".md.bak', blocked: false, why: "spliced quote, different file" },
+    { cmd: 'echo "a >CLAUDE.md"', blocked: false, why: "quoted prose, unbalanced target" },
+    { cmd: "(cd /tmp && rm -rf build)", blocked: false, why: "subshell, relative delete" },
+    { cmd: "rm -rf dist & ls /usr", blocked: false, why: "background delete, then a listing" },
     { cmd: 'grep -rn "> CLAUDE.md" docs', blocked: false, why: "prose in a quoted pattern" },
     { cmd: "echo '>CLAUDE.md'", blocked: false, why: "quoted text, no balanced target" },
     { cmd: "rg 'x>AGENTS.md' .", blocked: false, why: "quoted pattern" },
@@ -1027,6 +1131,28 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
         cwd: PROJ,
         blocked: true,
         why: "quoted literal prefix + unquoted rest (#1034 round 2)",
+      },
+      // #2073: `$PWD`, `${PWD}` and `$(pwd)` spell the project root when the command runs from it.
+      { cmd: "echo x >$PWD/CLAUDE.md", cwd: PROJ, blocked: true, why: "`$PWD` prefix (#2073)" },
+      {
+        cmd: 'echo x >"$PWD/CLAUDE.md"',
+        cwd: PROJ,
+        blocked: true,
+        why: "quoted `$PWD` prefix (#2073)",
+      },
+      { cmd: "echo x >${PWD}/CLAUDE.md", cwd: PROJ, blocked: true, why: "`${PWD}` prefix (#2073)" },
+      { cmd: "echo x >$(pwd)/CLAUDE.md", cwd: PROJ, blocked: true, why: "`$(pwd)` prefix (#2073)" },
+      {
+        cmd: "echo x | tee -- $PWD/CLAUDE.md",
+        cwd: PROJ,
+        blocked: true,
+        why: "tee after `--`, `$PWD` prefix (#2073)",
+      },
+      {
+        cmd: "echo x >$PWD/out.txt",
+        cwd: PROJ,
+        blocked: false,
+        why: "`$PWD` onto a file that is not managed (#2073)",
       },
       // Everything below stays legal.
       {
