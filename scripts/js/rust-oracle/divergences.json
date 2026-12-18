@@ -893,7 +893,7 @@
     "kind": "cli",
     "cases": {
       "remove-plugin:remove-yes": "sha256:2c42c618cd0207cb742aa1545853a038624080b952e6a81f44b75457bef2715e",
-      "remove-plugin:remove-yes-native-hook": "sha256:67d728d1373b794f445e6ff49d0e9d8ec4c10df03da59d478f2e69b7ea0cfe40",
+      "remove-plugin:remove-yes-native-hook": "sha256:f242e0f2a9c84469a01bd9e34a29a1618f74ae52187124794bdd2c9b1da8f3c8",
       "codex:remove-yes": "sha256:2b112a68e4ed2a37c7429086262d02c6bd1bfcfb2a55d1344ef6ef314704f3af",
       "codex-untrusted:remove-yes": "sha256:a5ba9610743712c2fd60ee6b12d4a3d42df971010b01651155cdae09a6b4935e",
       "pi-controls:remove-yes": "sha256:6dd209d61431140d068f303e77e6f966c297e67448535edd982ca3a66bc1e161",
