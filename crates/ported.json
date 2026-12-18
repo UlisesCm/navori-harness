@@ -172,7 +172,9 @@
     { "path": ["director", "report"], "flags": ["body-file", "cwd", "h", "help", "to"] },
     { "path": ["director", "inbox"], "flags": ["cwd", "for", "h", "help"] },
     { "path": ["director", "release"], "flags": ["cwd", "h", "help"] },
-    { "path": ["director"], "flags": ["h", "help"] }
+    { "path": ["director"], "flags": ["h", "help"] },
+    { "path": ["worktree", "reclaim"], "flags": ["dry-run", "h", "help"] },
+    { "path": ["worktree"], "flags": ["h", "help"] }
   ],
   "hooks": {
     "guard-destructive": {
