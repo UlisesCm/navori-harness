@@ -386,6 +386,7 @@ dependencies = [
 name = "navori-core"
 version = "0.13.2"
 dependencies = [
+ "getrandom",
  "jiff",
  "regex",
  "ryu-js",
@@ -395,6 +396,7 @@ dependencies = [
  "sha2",
  "signal-hook",
  "toml",
+ "windows-sys",
 ]
 
 [[package]]

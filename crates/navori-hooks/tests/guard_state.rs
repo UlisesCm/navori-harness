@@ -1,5 +1,6 @@
 //! Spec 0057 T28 (R11): rules 6c (the Pi arm) and 7 (discards of uncommitted work) against the
 //! rendered guard-destructive.sh copies, run as the hosts run them, over real git repositories.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::fs;

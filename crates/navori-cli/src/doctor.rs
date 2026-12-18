@@ -29,7 +29,6 @@
 //! repeated-gate, heavy-fast-gate, obsolete-publisher-key and critical-coverage warnings.
 
 use std::ffi::OsString;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -406,7 +405,7 @@ fn project_strings(config: &JsValue, key: &str) -> Option<Vec<String>> {
 /// `process.getuid()`: `/proc/self`'s owner, or `id -u` where there is no procfs.
 fn current_uid() -> Option<u32> {
     if let Ok(meta) = std::fs::metadata("/proc/self") {
-        return Some(meta.uid());
+        return navori_core::platform::fsmeta::owner_uid(&meta);
     }
     let out = std::process::Command::new("id").arg("-u").output().ok()?;
     String::from_utf8(out.stdout).ok()?.trim().parse().ok()
@@ -1486,6 +1485,18 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         }
         rows.push(format!("  {bullet} {}", td.foreign_skill_index_hint()));
         note(&mut clack, &lines(rows), td.foreign_skill_index_title())?;
+    }
+    if config.win32()
+        && report
+            .configured_engines
+            .iter()
+            .any(|engine| engine == "codex")
+    {
+        note(
+            &mut clack,
+            &format!("  {update} {}", td.codex_win32_warning()),
+            td.codex_win32_title(),
+        )?;
     }
     for conflict in &report.permission_modes {
         note(
@@ -2660,6 +2671,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn the_hooks_section_prints_only_when_they_would_not_run_natively() {
         use std::os::unix::fs::PermissionsExt as _;

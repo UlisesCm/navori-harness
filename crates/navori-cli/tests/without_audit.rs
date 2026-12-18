@@ -2,7 +2,7 @@
 //! They used to go to the TS whenever a session identity was in the environment, so it could
 //! record an audit event; audit is retired, so an identity (and an old session log) changes
 //! nothing. The "TS CLI" is a stub that would leave a record if it were called.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

@@ -16,12 +16,12 @@
 //! locations are ignored and never written. Any doubt is a miss, and a miss probes the host.
 
 use navori_core::fs_write::OpenWrite as _;
+use navori_core::platform::fsmeta::{self, DirBuilderModeExt as _, OpenOptionsModeExt as _};
+use navori_core::platform::os_str;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -92,7 +92,8 @@ impl FactsCache {
         let mut file = File::open(&path).ok()?;
         let opened = file.metadata().ok()?;
         // The opened file must be the one inspected, and small.
-        if (opened.dev(), opened.ino()) != (before.dev(), before.ino())
+        if fsmeta::file_identity(&opened)
+            .is_none_or(|id| Some(id) != fsmeta::file_identity(&before))
             || opened.len() > MAX_ENTRY_BYTES
         {
             return None;
@@ -188,7 +189,7 @@ impl FactsCache {
 
 /// Entry name of a `navori` binary: one entry per canonical path, whatever its stamp.
 fn cli_name(path: &Path) -> String {
-    let digest = Sha256::digest(path.as_os_str().as_bytes());
+    let digest = Sha256::digest(os_str::to_bytes(path.as_os_str()));
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("navori-cli-{}", &hex[..32])
 }
@@ -200,23 +201,13 @@ fn private(meta: &fs::Metadata, directory: bool) -> bool {
     } else {
         meta.file_type().is_file()
     };
-    kind && meta.permissions().mode() & 0o022 == 0
+    kind && fsmeta::mode_bits(meta).is_some_and(|mode| mode & 0o022 == 0)
 }
 
 /// Identity of an executable: device, inode, size and both timestamps with nanoseconds.
 #[must_use]
 pub fn stamp(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    Some(format!(
-        "{}:{}:{}:{}.{}:{}.{}",
-        meta.dev(),
-        meta.ino(),
-        meta.len(),
-        meta.mtime(),
-        meta.mtime_nsec(),
-        meta.ctime(),
-        meta.ctime_nsec()
-    ))
+    fsmeta::stamp(&fs::metadata(path).ok()?)
 }
 
 /// jq's per-user init file for this environment (`$HOME/.jq`), loaded by every jq the shell runs.
@@ -251,14 +242,14 @@ pub fn key(bash: &Path, env: &[(OsString, OsString)]) -> Option<String> {
     }
     let mut hash = Sha256::new();
     hash.update(b"navori-rust-facts v1\0");
-    hash.update(bash.as_os_str().as_bytes());
+    hash.update(os_str::to_bytes(bash.as_os_str()));
     hash.update(b"\0");
     hash.update(stamp(bash)?.as_bytes());
     hash.update(b"\0");
     match jq_init_path(env) {
         Some(init) => {
             hash.update(b"jq-init=");
-            hash.update(init.as_os_str().as_bytes());
+            hash.update(os_str::to_bytes(init.as_os_str()));
             hash.update(b"=");
             hash.update(stamp(&init).as_deref().unwrap_or("absent").as_bytes());
         }
@@ -267,13 +258,13 @@ pub fn key(bash: &Path, env: &[(OsString, OsString)]) -> Option<String> {
     hash.update(b"\0");
     let mut relevant: BTreeMap<&[u8], &[u8]> = BTreeMap::new();
     for (name, value) in env {
-        let name = name.as_bytes();
+        let name = os_str::to_bytes(name);
         if name == b"PATH"
             || name == b"LANG"
             || name == b"POSIXLY_CORRECT"
             || name.starts_with(b"LC_")
         {
-            relevant.insert(name, value.as_bytes());
+            relevant.insert(name, os_str::to_bytes(value));
         }
     }
     for (name, value) in relevant {
@@ -304,7 +295,7 @@ pub fn lookup(path: &OsStr, name: &str) -> Option<PathBuf> {
         .map(|directory| directory.join(name))
         .find(|candidate| {
             fs::metadata(candidate)
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+                .is_ok_and(|meta| meta.is_file() && fsmeta::is_executable(&meta).unwrap_or(true))
         })
 }
 

@@ -1,5 +1,5 @@
 //! `NAVORI_TEST_HOOK_PROBE_EXTRA_MS` widens the host-fact probe deadline, and only widens it (#1901).
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

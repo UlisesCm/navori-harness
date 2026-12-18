@@ -6,9 +6,9 @@
 //! lone surrogate, or a write it cannot sort like `localeCompare` is a [`Delegate`] (an unmodeled stop), decided before
 //! anything is written, and the caller stops unmodeled.
 
+use crate::platform::fsmeta::OpenOptionsModeExt as _;
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::collate::sort_by_locale;

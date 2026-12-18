@@ -1,5 +1,5 @@
 //! Native `sync` (spec 0058 T29, R48; spec 0067 M3): the flags that answer and the ones that ask.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

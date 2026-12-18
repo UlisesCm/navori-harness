@@ -4,6 +4,7 @@
 //! `LC_ALL=C`; these tests run the real partials and the real guard in `C.UTF-8` with a raw
 //! `\351` byte and expect what Bash 3.2 and 5.3 answer. Each expectation is written down and is
 //! independent of the Bash version: the CI `bash-52` job proves it on 5.2.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::ffi::OsStr;

@@ -246,6 +246,14 @@ o `packages/plugins/*/` es la fuente del harness renderizado, así que dispara l
 - **Historial:** `crates/ported-history.jsonl` es de solo agregar (`rust-manifest-check.mjs`): una
   línea equivocada no se edita; la corrección queda en una línea posterior o en la spec.
 
+## Windows (win32)
+
+- **Job de CI bloqueante `windows`** (`.github/workflows/rust.yml`, `windows-latest`): `cargo check`, `cargo clippy -D warnings` y `cargo nextest` sobre el workspace sin `navori-oracle-tests`, con `core.autocrlf=false`. `scripts/js/check-eol.mjs` revisa el estado de EOL del índice y del árbol de trabajo.
+- **Lista de fallos conocidos.** `.config/windows-known-failing.txt` (54 entradas) nombra los tests cuyos fixtures asumen Unix. `scripts/js/windows-skip-filter.mjs` los deja fuera de la corrida bloqueante; un paso informativo corre solo esos. La lista solo se reduce: quita una entrada cuando su test pase en Windows.
+- **Piso de tests.** `.config/windows-test-floor` guarda el mínimo de tests (1247). `scripts/js/check-windows-test-floor.mjs` falla si el conteo queda por debajo o falta un test obligatorio (`platform::`, `deny_parity`, `pid_alive`, las comprobaciones de clave y CR). Sube el piso en el commit que desbloquea tests; nunca lo bajes.
+- **Trinquete de plataforma.** La regla de ast-grep `os-cfg-only-in-platform` prohíbe `cfg` específicos de un SO fuera de `crates/*/src/platform/`; su lista `ignores` solo contiene `platform/**` y los archivos de test, y así debe quedarse. La regla `no-lossy-path-key` prohíbe `to_string_lossy()` sobre resultados de `strip_prefix` o `join` que se vuelven claves; usa `platform::paths::to_key`.
+- En Windows los hooks corren con Git Bash.
+
 ## Probar un paquete construido localmente
 
 Empaqueta con `node scripts/js/dist-assemble.mjs ... --pack` y luego instala los paquetes en un directorio vacío:

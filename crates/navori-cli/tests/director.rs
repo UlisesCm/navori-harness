@@ -1,7 +1,7 @@
 //! `navori director status|verify|queue|report|inbox|release|log` (spec 0073, E4) on the built
 //! binary, with a recorded `gh` on `PATH`, a local bare origin, a consenting main checkout, a linked
 //! worktree and, where a terminal is needed, a pseudo-terminal from `script(1)`.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

@@ -3,6 +3,7 @@
 //!
 //! The identifier never reaches an assertion message: cases are named by index, and every
 //! identifier is the fictitious `dev@example.test` or a variation of it.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::ffi::OsString;

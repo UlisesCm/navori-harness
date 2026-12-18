@@ -4,7 +4,7 @@
 //! must stay silent with exit 0.
 //!
 //! Every run uses a scratch `HOME` and `NAVORI_AUDITS_ROOT` inside the scratch directory.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

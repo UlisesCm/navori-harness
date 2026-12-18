@@ -1,7 +1,7 @@
 //! The native version notices are on from 0.13.0 (spec 0062 T9, R85): the CLI prints the update
 //! notice before a command and answers the two private workers itself. The behavior is compared
 //! with the TS in `navori-oracle-tests/tests/notices_parity.rs`.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

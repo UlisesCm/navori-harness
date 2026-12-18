@@ -50,7 +50,7 @@ impl Sources {
                     .strip_prefix(&self.root)?
                     .to_str()
                     .ok_or("non-UTF-8 source path")?
-                    .to_owned();
+                    .replace('\\', "/");
                 self.files.push((name, path));
             } else {
                 return Err("non-regular file in Rust sources".into());

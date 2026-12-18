@@ -2,8 +2,8 @@
 //! their `mkdir` lock, and the value checks shared by the version notices. The network worker is
 //! not here: the TS runs it (R59).
 
+use crate::platform::fsmeta::DirBuilderModeExt as _;
 use std::fs::{self, DirBuilder};
-use std::os::unix::fs::DirBuilderExt as _;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
