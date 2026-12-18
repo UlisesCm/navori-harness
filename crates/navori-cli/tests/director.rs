@@ -135,7 +135,7 @@ impl World {
         git(&world.repo, &["push", "-q", "origin", "dev"])?;
         consent::prepare(&world.repo)
             .map_err(|e| e.to_string())?
-            .commit(&world.home, Path::new(BIN), "2026-12-05T00:00:00Z")?;
+            .commit(&world.home, "2026-12-05T00:00:00Z")?;
         git(
             &world.repo,
             &[

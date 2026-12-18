@@ -2,8 +2,8 @@
 //! declares the key. Without it nothing here runs and the output is unchanged.
 //!
 //! [`findings`] is pure over [`Facts`]; [`scan`] gathers the facts (a read-only `gh api`, the
-//! settings files, the consent and the flight rules) and never writes: a stale consent is
-//! reported, not deleted.
+//! settings files, the consent and the flight rules) and never writes: a consent that grants
+//! nothing is reported, never deleted.
 
 use std::path::Path;
 
@@ -42,7 +42,7 @@ pub struct Facts {
     pub user_issue_create_ask: Vec<String>,
     /// Settings files whose `crossSessionInbound` is `hold` or `refuse`, with the value.
     pub cross_session_inbound: Vec<(String, String)>,
-    /// The consent is stale: the component that no longer matches.
+    /// The consent grants nothing in this checkout: the component that no longer fits.
     pub stale_consent: Option<&'static str>,
     /// The flight rules file is missing or invalid: why.
     pub flight_rules: Option<String>,
@@ -76,7 +76,7 @@ pub enum Finding {
     UserIssueCreateAsk(String),
     /// `crossSessionInbound` holds or refuses the director's reports.
     CrossSessionInbound(String, String),
-    /// The consent is stale, naming the component.
+    /// The consent grants nothing here, naming the component.
     StaleConsent(&'static str),
     /// The flight rules are missing or invalid.
     FlightRules(String),
@@ -213,7 +213,7 @@ pub fn row(finding: &Finding) -> String {
             "{path} sets crossSessionInbound to {value}: the reports of the work sessions do not reach the director"
         ),
         Finding::StaleConsent(component) => format!(
-            "the autonomy consent is stale ({component}) and grants nothing: run `navori autonomy consent`"
+            "the autonomy consent grants nothing in this checkout ({component}): see `navori autonomy status`; `navori autonomy consent` in the main checkout grants it again"
         ),
         Finding::FlightRules(why) => format!("flight rules: {why}"),
         Finding::PiLane(why) => why.clone(),
@@ -314,7 +314,7 @@ pub fn scan(
     cwd: &Path,
     config: &Config,
     home: Option<&Path>,
-    exe: Option<&Path>,
+    _exe: Option<&Path>,
     runner: &dyn ProcessRunner,
     env: &Env,
 ) -> Option<Vec<Finding>> {
@@ -379,8 +379,8 @@ pub fn scan(
                 .push((path.display().to_string(), value));
         }
     }
-    if let (Some(home), Some(exe)) = (home, exe)
-        && let State::Stale(component) = consent::effective(cwd, home, exe).state
+    if let Some(home) = home
+        && let State::Stale(component) = consent::effective(cwd, home).state
     {
         facts.stale_consent = Some(component.as_str());
     }

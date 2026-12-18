@@ -170,16 +170,23 @@ plane" no longer applies. These rules hold after the cutover:
    the project's own repository (opening a PR into a declared integration branch, commenting,
    reviewing without approving, creating an issue), only in the interactive session, only with a
    body file it read, and recording the session before the command runs. Consent lapses when the
-   policy, the installed Pi harness, the host's Pi extensions or the `navori-rust` binary change.
+   policy, the installed Pi harness, the host's Pi extensions or the navori version change.
    Merging and every other publication keep the per-operation decision; with the key present,
    publishing packages, releases, tags, administrator merges and writes to `main` are blocked.
    The project sets its level per project, in `autonomy.mode` of its own `navori.config.json`:
    `off` (the default: no director and no autonomous merge), `routine` or `orchestrated`. The user gives consent once
    with `navori autonomy consent`, only from an interactive terminal and only in the main checkout.
-   The consent is stored outside the tree, bound to the git common directory and the origin
-   remote, and to hashes of `autonomy`, of the `knownReds` read from the integration branches, of
-   `.navori/flight-rules.json` and of the binary. Lowering the level applies at once; raising it or
-   any hash change needs new consent. The flight rules live in `.navori/flight-rules.json`; each
+   The consent is stored outside the tree and asked once per repo and per navori version. It is bound
+   to the git common directory, the origin remote, the main checkout and the navori version, and it
+   records the consented policy as values: the level, the integration branches, the director's flight
+   rules and the text of the owner floor rules, and the `knownReds` read from the integration branches.
+   A checkout is granted only what fits inside that consent: a level above the consented one, wider
+   integration branches, wider director rules or `knownReds` (a new entry or a later expiry), or another
+   navori version need new consent. Changes that do not widen do not. A checkout that widens grants
+   nothing for itself and does not delete the shared consent. Lowering the level applies at once and,
+   in the director checkout, deletes the consent; `navori autonomy revoke` deletes it explicitly.
+   Accepted risk: any build carrying the same version (a dev or branch build, `NAVORI_RUST_BIN`)
+   inherits the consent, because it binds the version and not the bytes. The flight rules live in `.navori/flight-rules.json`; each
    rule carries a dated origin and a class: (a) for the director or (c) for the repository owner. The class (c)
    floor (`main`, `npm`, `tags`, `releases`, `accept-spec`, `change-invariant`, `level2-design`,
    `escalation-reset`, `irreversible-or-scope`) cannot be removed or downgraded. Editing the flight

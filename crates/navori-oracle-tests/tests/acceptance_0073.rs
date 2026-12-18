@@ -131,7 +131,7 @@ impl World {
         git(&world.repo, &["commit", "-q", "-m", "init"])?;
         git(&world.repo, &["push", "-q", "origin", "dev"])?;
         let prepared = consent::prepare(&world.repo).map_err(|e| e.to_string())?;
-        prepared.commit(&world.home, &binary(), "2026-12-05T00:00:00Z")?;
+        prepared.commit(&world.home, "2026-12-05T00:00:00Z")?;
         world.take_lease(SESSION)?;
         git(
             &world.repo,
@@ -272,7 +272,7 @@ impl World {
     }
 
     fn consent_file(&self) -> Result<PathBuf, Box<dyn Error>> {
-        Ok(self.store_dir()?.join("consent.json"))
+        Ok(self.store_dir()?.join("consent.v2.json"))
     }
 
     /// The director logs its second review of PR 9 at the head.

@@ -159,6 +159,7 @@
     { "path": ["handoff"], "flags": ["h", "help"] },
     { "path": ["autonomy", "init"], "flags": ["cwd", "h", "help"] },
     { "path": ["autonomy", "consent"], "flags": ["cwd", "h", "help"] },
+    { "path": ["autonomy", "revoke"], "flags": ["cwd", "h", "help"] },
     { "path": ["autonomy", "status"], "flags": ["cwd", "h", "help"] },
     { "path": ["autonomy"], "flags": ["h", "help"] },
     { "path": ["merge"], "flags": ["cwd", "feature", "h", "help"] },

@@ -1,33 +1,45 @@
 //! The consent of a repo to autonomy, stored outside the work tree at
-//! `~/.navori/autonomy/<repoId>/consent.json`.
+//! `~/.navori/autonomy/<repoId>/consent.v2.json`.
 //!
 //! The store is keyed by the git common directory and the `origin` remote, so worktrees share it
-//! and a second clone or a fork does not inherit it. The file also keeps the consented remote and
-//! the main checkout, and the hashes of `autonomy`, of the `knownReds` read from the base branches,
-//! of the flight rules and of the binary.
+//! and a second clone or a fork does not inherit it. The consent binds the repo (remote, common
+//! directory, main checkout), the navori version and the policy as it was consented: the level,
+//! the integration branches, the director's flight rules (and the text of the owner floor) and the
+//! `knownReds` of the integration branches.
 //!
-//! [`effective`] is pure: it never writes, so a hook can call it. A stale consent is deleted only
-//! by [`reconcile`], which the non-hook paths (`autonomy status`, `merge`, `director`, `render`,
-//! `doctor`) run. If the deletion fails the consent stays stale and the error is reported.
+//! A checkout is granted only what fits inside that consent: a policy that is equal or narrower is
+//! `Valid`; a wider one grants nothing in that checkout. [`effective`] is pure: it never writes,
+//! so a hook can call it. [`reconcile`], which the non-hook paths run, deletes the shared file only
+//! for facts that are the same in every worktree (the file itself, the remote, the common
+//! directory and the main checkout) and when the level is lowered in the director checkout. A
+//! worktree on an old branch, or a binary of another version, only pauses the consent for that
+//! call. `consent` and `revoke` are the only other writers.
+//!
+//! The legacy `consent.json` (schema 1, bound to the bytes of the binary) is never honored: it is
+//! reported as `Stale(Version)`, and `consent` removes it once the new file is written.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::str::FromStr as _;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use super::flight_rules::{self, FlightRules, FlightRulesError};
+use super::flight_rules::{self, Class, FlightRules, FlightRulesError, OWNER_FLOOR};
 use super::{
-    Autonomy, AutonomyError, IdentityError, Mode, RepoIdentity, hash_autonomy, hash_known_reds,
-    identity, known_reds_of_base, sha256_hex, store_root,
+    Autonomy, AutonomyError, IdentityError, KnownRed, Mode, RepoIdentity, identity,
+    known_reds_of_base, sha256_hex, store_root,
 };
 use crate::atomic;
 use crate::contain::Scope;
 
 /// File name inside the repo's store directory.
-pub const CONSENT_FILE: &str = "consent.json";
+pub const CONSENT_FILE: &str = "consent.v2.json";
+
+/// The schema-1 file: bound to the bytes of the binary, so it can never be honored again.
+pub const LEGACY_CONSENT_FILE: &str = "consent.json";
 
 /// What a stale consent no longer matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,14 +52,14 @@ pub enum Component {
     CommonDir,
     /// The main checkout moved: the director role needs a new consent.
     Checkout,
-    /// The `autonomy` subtree changed.
+    /// The checkout lists an integration branch that was not consented.
     Autonomy,
-    /// The `knownReds` of a base branch changed.
+    /// A `knownReds` entry of a base branch is new or expires later than the consented one.
     KnownReds,
-    /// `.navori/flight-rules.json` changed.
+    /// The flight rules widen what the director may decide, or an owner rule changed its text.
     FlightRules,
-    /// The navori binary changed (a reinstall).
-    Binary,
+    /// The consent was given under another navori version (or is a legacy file).
+    Version,
     /// The consent file is unreadable or malformed.
     File,
 }
@@ -64,20 +76,31 @@ impl Component {
             Self::Autonomy => "autonomy",
             Self::KnownReds => "knownReds",
             Self::FlightRules => "flightRules",
-            Self::Binary => "binary",
+            Self::Version => "version",
             Self::File => "file",
         }
+    }
+
+    /// Whether a stale consent for this component is deleted by [`reconcile`]. True only for facts
+    /// that are the same in every worktree and every binary; the rest only grant nothing for the
+    /// call that observed them.
+    #[must_use]
+    pub const fn deletes(self) -> bool {
+        matches!(
+            self,
+            Self::File | Self::Remote | Self::CommonDir | Self::Checkout
+        )
     }
 }
 
 /// Whether the repo's consent grants anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
-    /// Every component matches.
+    /// Every component matches or is narrower than the consent.
     Valid,
     /// There is no consent (or no identity to look one up).
     Missing,
-    /// There is one and a component no longer matches: nothing is granted.
+    /// There is one and a component no longer fits: nothing is granted.
     Stale(Component),
 }
 
@@ -88,8 +111,11 @@ pub struct Effective {
     pub level: Mode,
     /// The state of the consent.
     pub state: State,
-    /// The `consent.json` a stale state should delete.
+    /// The consent file a stale state refers to; `None` for a legacy file, which is never deleted
+    /// by [`reconcile`].
     pub consent_path: Option<PathBuf>,
+    /// Whether [`reconcile`] deletes `consent_path`.
+    pub delete: bool,
 }
 
 impl Effective {
@@ -98,21 +124,165 @@ impl Effective {
             level: Mode::Off,
             state,
             consent_path,
+            delete: false,
         }
     }
 }
 
-/// The four hashes a consent binds.
+/// The policy a consent binds, as values: a checkout is granted what fits inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hashes {
-    /// The `autonomy` subtree without `knownReds`.
-    pub autonomy: String,
-    /// The `knownReds` of each integration branch, read from `origin/<branch>`.
-    pub known_reds: String,
-    /// The bytes of `.navori/flight-rules.json`.
-    pub flight_rules: String,
-    /// The navori binary.
-    pub binary: String,
+pub struct Policy {
+    /// The integration branches `navori merge` may target.
+    pub integration_branches: BTreeSet<String>,
+    /// Class-(a) flight rules: id to the sha256 of the rule text.
+    pub director_rules: BTreeMap<String, String>,
+    /// The text hash of every `OWNER_FLOOR` rule: the director reads that prose.
+    pub owner_floor: BTreeMap<String, String>,
+    /// Per integration branch, the tolerated reds `(workflow, job)` and their `expires`.
+    pub known_reds: BTreeMap<String, BTreeMap<RedKey, String>>,
+}
+
+/// `(workflow, job)` of a tolerated red.
+pub type RedKey = (Option<String>, String);
+
+impl Policy {
+    /// The policy of a checkout, as it declares it now: `knownReds` are read from
+    /// `origin/<branch>`, the copy `navori merge` reads.
+    fn of(checkout: &Path, autonomy: &Autonomy, rules: &FlightRules) -> Self {
+        let mut director_rules = BTreeMap::new();
+        let mut owner_floor = BTreeMap::new();
+        for rule in &rules.rules {
+            let sha = sha256_hex(rule.text.as_bytes());
+            match rule.class {
+                Class::Director => {
+                    director_rules.insert(rule.id.clone(), sha);
+                }
+                Class::Owner if OWNER_FLOOR.contains(&rule.id.as_str()) => {
+                    owner_floor.insert(rule.id.clone(), sha);
+                }
+                Class::Owner => {}
+            }
+        }
+        Self {
+            integration_branches: autonomy.integration_branches.iter().cloned().collect(),
+            director_rules,
+            owner_floor,
+            known_reds: autonomy
+                .integration_branches
+                .iter()
+                .map(|branch| (branch.clone(), reds_map(&base_reds(checkout, branch))))
+                .collect(),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let reds: Map<String, Value> = self
+            .known_reds
+            .iter()
+            .map(|(branch, reds)| {
+                let entries = reds.iter().map(|((workflow, job), expires)| {
+                    let mut entry = json!({ "job": job, "expires": expires });
+                    if let (Some(workflow), Some(map)) = (workflow, entry.as_object_mut()) {
+                        map.insert("workflow".to_owned(), Value::String(workflow.clone()));
+                    }
+                    entry
+                });
+                (branch.clone(), Value::Array(entries.collect()))
+            })
+            .collect();
+        json!({
+            "integrationBranches": self.integration_branches,
+            "directorRules": self.director_rules,
+            "ownerFloor": self.owner_floor,
+            "knownReds": reds,
+        })
+    }
+
+    fn from_json(value: &Value) -> Option<Self> {
+        let strings = |key: &str| -> Option<BTreeMap<String, String>> {
+            value
+                .get(key)?
+                .as_object()?
+                .iter()
+                .map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .collect()
+        };
+        let integration_branches = value
+            .get("integrationBranches")?
+            .as_array()?
+            .iter()
+            .map(|v| v.as_str().map(str::to_owned))
+            .collect::<Option<BTreeSet<_>>>()?;
+        let known_reds = value
+            .get("knownReds")?
+            .as_object()?
+            .iter()
+            .map(|(branch, list)| {
+                let reds = list
+                    .as_array()?
+                    .iter()
+                    .map(|entry| {
+                        Some((
+                            (
+                                entry
+                                    .get("workflow")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned),
+                                entry.get("job")?.as_str()?.to_owned(),
+                            ),
+                            entry.get("expires")?.as_str()?.to_owned(),
+                        ))
+                    })
+                    .collect::<Option<BTreeMap<_, _>>>()?;
+                Some((branch.clone(), reds))
+            })
+            .collect::<Option<BTreeMap<_, _>>>()?;
+        Some(Self {
+            integration_branches,
+            director_rules: strings("directorRules")?,
+            owner_floor: strings("ownerFloor")?,
+            known_reds,
+        })
+    }
+}
+
+/// The `knownReds` of `origin/<branch>`; an unreadable copy tolerates nothing.
+fn base_reds(checkout: &Path, branch: &str) -> Vec<KnownRed> {
+    known_reds_of_base(checkout, branch).unwrap_or_default()
+}
+
+fn reds_map(reds: &[KnownRed]) -> BTreeMap<RedKey, String> {
+    let mut map: BTreeMap<RedKey, String> = BTreeMap::new();
+    for red in reds {
+        let key = (red.workflow.clone(), red.job.clone());
+        match map.get(&key) {
+            Some(known) if !expires_later(&red.expires, known) => {}
+            _ => {
+                map.insert(key, red.expires.clone());
+            }
+        }
+    }
+    map
+}
+
+/// The last instant a tolerated red counts: a date counts through its whole UTC day.
+fn expiry_instant(text: &str) -> Option<jiff::Timestamp> {
+    if let Ok(date) = jiff::civil::Date::from_str(text) {
+        return date
+            .at(23, 59, 59, 999_999_999)
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .ok()
+            .map(|zoned| zoned.timestamp());
+    }
+    jiff::Timestamp::from_str(text).ok()
+}
+
+/// Whether `current` expires after `consented`; an unreadable value counts as later.
+fn expires_later(current: &str, consented: &str) -> bool {
+    match (expiry_instant(current), expiry_instant(consented)) {
+        (Some(current), Some(consented)) => current > consented,
+        _ => true,
+    }
 }
 
 /// The stored consent.
@@ -126,8 +296,10 @@ pub struct Consent {
     pub level: Mode,
     /// The main checkout recorded as the director checkout.
     pub director_checkout: String,
-    /// The bound hashes.
-    pub hashes: Hashes,
+    /// The navori version the consent was given under.
+    pub navori_version: String,
+    /// The consented policy.
+    pub policy: Policy,
     /// RFC 3339 time of the consent.
     pub at: String,
 }
@@ -135,27 +307,22 @@ pub struct Consent {
 impl Consent {
     fn to_json(&self) -> Value {
         json!({
-            "v": 1,
+            "v": 2,
             "repo": { "commonDir": self.common_dir, "remote": self.remote },
             "level": self.level.as_str(),
             "directorCheckout": self.director_checkout,
-            "hashes": {
-                "autonomy": self.hashes.autonomy,
-                "knownReds": self.hashes.known_reds,
-                "flightRules": self.hashes.flight_rules,
-                "binary": self.hashes.binary,
-            },
+            "navoriVersion": self.navori_version,
+            "policy": self.policy.to_json(),
             "at": self.at,
         })
     }
 
     fn from_json(value: &Value) -> Option<Self> {
-        if value.get("v") != Some(&json!(1)) {
+        if value.get("v") != Some(&json!(2)) {
             return None;
         }
         let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
         let repo = value.get("repo")?;
-        let hashes = value.get("hashes")?;
         Some(Self {
             common_dir: text(repo, "commonDir")?,
             remote: text(repo, "remote")?,
@@ -165,12 +332,8 @@ impl Consent {
                 _ => return None,
             },
             director_checkout: text(value, "directorCheckout")?,
-            hashes: Hashes {
-                autonomy: text(hashes, "autonomy")?,
-                known_reds: text(hashes, "knownReds")?,
-                flight_rules: text(hashes, "flightRules")?,
-                binary: text(hashes, "binary")?,
-            },
+            navori_version: text(value, "navoriVersion")?,
+            policy: Policy::from_json(value.get("policy")?)?,
             at: text(value, "at")?,
         })
     }
@@ -186,22 +349,21 @@ pub fn consent_path(home: &Path, id: &RepoIdentity) -> PathBuf {
     consent_dir(home, &id.repo_id()).join(CONSENT_FILE)
 }
 
-/// The consent that belongs to this repo: its own file, or, when the remote changed, the file
+/// The file named `name` that belongs to this repo: its own, or, when the remote changed, the one
 /// stored under the old remote for the same common directory (so the change is a `Stale`, not a
 /// silent `Missing` that a revert would bring back).
-fn locate(home: &Path, id: &RepoIdentity) -> Option<PathBuf> {
-    let own = consent_path(home, id);
+fn locate(home: &Path, id: &RepoIdentity, name: &str) -> Option<PathBuf> {
+    let own = consent_dir(home, &id.repo_id()).join(name);
     if own.exists() {
         return Some(own);
     }
-    let root = store_root(home);
     let common = id.common_dir.to_string_lossy();
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+    let mut files: Vec<PathBuf> = std::fs::read_dir(store_root(home))
         .ok()?
-        .filter_map(|entry| entry.ok().map(|e| e.path().join(CONSENT_FILE)))
+        .filter_map(|entry| entry.ok().map(|e| e.path().join(name)))
         .collect();
-    dirs.sort();
-    dirs.into_iter().find(|path| {
+    files.sort();
+    files.into_iter().find(|path| {
         std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -215,87 +377,213 @@ fn locate(home: &Path, id: &RepoIdentity) -> Option<PathBuf> {
     })
 }
 
-fn binary_hash(exe: &Path) -> String {
-    std::fs::read(exe).map_or_else(|_| "unreadable".to_owned(), |bytes| sha256_hex(&bytes))
-}
-
-fn flight_hash(checkout: &Path) -> String {
-    flight_rules::read_bytes(checkout).map_or_else(|_| "absent".to_owned(), |b| sha256_hex(&b))
-}
-
-fn current_hashes(checkout: &Path, autonomy: &Autonomy, exe: &Path) -> Hashes {
-    let by_branch: BTreeMap<String, _> = autonomy
-        .integration_branches
-        .iter()
-        .map(|branch| (branch.clone(), known_reds_of_base(checkout, branch)))
-        .collect();
-    Hashes {
-        autonomy: hash_autonomy(autonomy),
-        known_reds: hash_known_reds(&by_branch),
-        flight_rules: flight_hash(checkout),
-        binary: binary_hash(exe),
+/// Deletes a consent file: `Ok(false)` when it was already gone.
+fn delete(path: &Path) -> std::io::Result<bool> {
+    match crate::fs_write::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
-/// The effective autonomy of `checkout`. Pure: it reads and never writes, so a hook may call it.
-/// Any observed difference gives `Stale(component)` and grants nothing.
-#[must_use]
-pub fn effective(checkout: &Path, home: &Path, exe: &Path) -> Effective {
+/// What [`evaluate`] found: the effective autonomy and, for a stale state, what no longer fits.
+struct Evaluation {
+    effective: Effective,
+    detail: Option<String>,
+}
+
+impl Evaluation {
+    fn missing() -> Self {
+        Self {
+            effective: Effective::off(State::Missing, None),
+            detail: None,
+        }
+    }
+
+    fn stale(component: Component, path: Option<&PathBuf>, delete: bool, why: String) -> Self {
+        Self {
+            effective: Effective {
+                delete,
+                ..Effective::off(State::Stale(component), path.cloned())
+            },
+            detail: Some(why),
+        }
+    }
+}
+
+/// The wider-than-consented fact of a checkout's flight rules, if any. A missing file declares no
+/// rules, which is narrower.
+fn flight_rules_widened(checkout: &Path, policy: &Policy) -> Option<String> {
+    let rules = match flight_rules::read(checkout) {
+        Ok(rules) => rules,
+        Err(FlightRulesError::Missing) => return None,
+        Err(error) => return Some(error.to_string()),
+    };
+    for rule in &rules.rules {
+        let sha = sha256_hex(rule.text.as_bytes());
+        match rule.class {
+            Class::Director if policy.director_rules.get(&rule.id) != Some(&sha) => {
+                return Some(format!("director rule {} is new or changed", rule.id));
+            }
+            Class::Owner
+                if OWNER_FLOOR.contains(&rule.id.as_str())
+                    && policy.owner_floor.get(&rule.id) != Some(&sha) =>
+            {
+                return Some(format!("the text of owner rule {} changed", rule.id));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The first `knownReds` entry of an integration branch that the consent does not cover: new, or
+/// expiring later. Removed or shortened entries are narrower.
+fn known_reds_widened(checkout: &Path, autonomy: &Autonomy, policy: &Policy) -> Option<String> {
+    for branch in &autonomy.integration_branches {
+        let consented = policy.known_reds.get(branch);
+        for ((workflow, job), expires) in reds_map(&base_reds(checkout, branch)) {
+            let covered = consented
+                .and_then(|reds| reds.get(&(workflow.clone(), job.clone())))
+                .is_some_and(|known| !expires_later(&expires, known));
+            if !covered {
+                let name = workflow.map_or(job.clone(), |w| format!("{w}/{job}"));
+                return Some(format!(
+                    "knownReds of {branch}: {name} is new or expires later than consented"
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// The checks that depend on the checkout or the binary: they never delete a shared consent,
+/// except a lowered level in the director checkout (the owner's way of revoking).
+fn check_policy(
+    checkout: &Path,
+    id: &RepoIdentity,
+    consent: &Consent,
+    path: &PathBuf,
+    version: &str,
+) -> Option<Evaluation> {
+    if consent.navori_version != version {
+        return Some(Evaluation::stale(
+            Component::Version,
+            Some(path),
+            false,
+            format!(
+                "consented with navori {}, this is {version}",
+                consent.navori_version
+            ),
+        ));
+    }
+    let config = super::read(checkout);
+    let declared = config.as_ref().ok().and_then(Option::as_ref);
+    let mode = declared.map_or(Mode::Off, |a| a.mode);
+    if mode < consent.level {
+        let at_director = !id.linked && id.toplevel == id.main_checkout;
+        let why = declared.map_or_else(
+            || "navori.config.json has no valid autonomy key".to_owned(),
+            |a| {
+                format!(
+                    "the level is {}, the consented one is {}",
+                    a.mode.as_str(),
+                    consent.level.as_str()
+                )
+            },
+        );
+        return Some(Evaluation::stale(
+            Component::Level,
+            Some(path),
+            at_director && declared.is_some(),
+            why,
+        ));
+    }
+    let autonomy = declared?;
+    let stale = |component, why| Some(Evaluation::stale(component, Some(path), false, why));
+    if let Some(branch) = autonomy
+        .integration_branches
+        .iter()
+        .find(|b| !consent.policy.integration_branches.contains(*b))
+    {
+        return stale(
+            Component::Autonomy,
+            format!("integration branch {branch} is not consented"),
+        );
+    }
+    if let Some(why) = flight_rules_widened(checkout, &consent.policy) {
+        return stale(Component::FlightRules, why);
+    }
+    known_reds_widened(checkout, autonomy, &consent.policy)
+        .and_then(|why| stale(Component::KnownReds, why))
+}
+
+/// [`effective`] for an explicit navori `version`, with the detail of a stale state.
+fn evaluate(checkout: &Path, home: &Path, version: &str) -> Evaluation {
     let Ok(id) = identity(checkout) else {
-        return Effective::off(State::Missing, None);
+        return Evaluation::missing();
     };
-    let Some(path) = locate(home, &id) else {
-        return Effective::off(State::Missing, None);
+    let Some(path) = locate(home, &id, CONSENT_FILE) else {
+        return if locate(home, &id, LEGACY_CONSENT_FILE).is_some() {
+            Evaluation::stale(
+                Component::Version,
+                None,
+                false,
+                format!("consented with an earlier navori ({LEGACY_CONSENT_FILE})"),
+            )
+        } else {
+            Evaluation::missing()
+        };
     };
-    let stale = |component| Effective::off(State::Stale(component), Some(path.clone()));
     let Some(consent) = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|value| Consent::from_json(&value))
     else {
-        return stale(Component::File);
+        return Evaluation::stale(
+            Component::File,
+            Some(&path),
+            true,
+            "the consent file is unreadable".to_owned(),
+        );
     };
-    let config = super::read(checkout);
-    let mode = config
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .map_or(Mode::Off, |a| a.mode);
-    if mode < consent.level {
-        return stale(Component::Level);
-    }
-    if consent.remote != id.remote {
-        return stale(Component::Remote);
-    }
-    if Path::new(&consent.common_dir) != id.common_dir {
-        return stale(Component::CommonDir);
-    }
-    if Path::new(&consent.director_checkout) != id.main_checkout {
-        return stale(Component::Checkout);
-    }
-    let Ok(Some(autonomy)) = config else {
-        return stale(Component::Autonomy);
-    };
-    let now = current_hashes(checkout, &autonomy, exe);
-    let component = if now.autonomy != consent.hashes.autonomy {
-        Some(Component::Autonomy)
-    } else if now.known_reds != consent.hashes.known_reds {
-        Some(Component::KnownReds)
-    } else if now.flight_rules != consent.hashes.flight_rules {
-        Some(Component::FlightRules)
-    } else if now.binary != consent.hashes.binary {
-        Some(Component::Binary)
+    let repo_level = if consent.remote != id.remote {
+        Some((
+            Component::Remote,
+            "the origin remote is not the consented one",
+        ))
+    } else if Path::new(&consent.common_dir) != id.common_dir {
+        Some((
+            Component::CommonDir,
+            "the git common directory is not the consented one",
+        ))
+    } else if Path::new(&consent.director_checkout) != id.main_checkout {
+        Some((
+            Component::Checkout,
+            "the main checkout moved: the director role needs a new consent",
+        ))
     } else {
         None
     };
-    component.map_or(
-        Effective {
+    if let Some((component, why)) = repo_level {
+        return Evaluation::stale(component, Some(&path), component.deletes(), why.to_owned());
+    }
+    check_policy(checkout, &id, &consent, &path, version).unwrap_or_else(|| Evaluation {
+        effective: Effective {
             level: consent.level,
             state: State::Valid,
             consent_path: Some(path.clone()),
+            delete: false,
         },
-        stale,
-    )
+        detail: None,
+    })
+}
+
+/// The effective autonomy of `checkout`. Pure: it reads and never writes, so a hook may call it.
+/// A policy wider than the consented one gives `Stale(component)` and grants nothing.
+#[must_use]
+pub fn effective(checkout: &Path, home: &Path) -> Effective {
+    evaluate(checkout, home, crate::STAMP_VERSION).effective
 }
 
 /// An [`Effective`] after a non-hook path acted on it.
@@ -303,26 +591,57 @@ pub fn effective(checkout: &Path, home: &Path, exe: &Path) -> Effective {
 pub struct Reconciled {
     /// What [`effective`] said; a stale consent stays stale for this call.
     pub effective: Effective,
+    /// What no longer fits, for a stale state: the one evaluation the caller prints.
+    pub detail: Option<String>,
     /// Set when a stale consent could not be deleted: the path must report it as an error.
     pub deletion_error: Option<String>,
 }
 
-/// [`effective`], plus the deletion of a stale consent. Only non-hook paths may call it. A failed
-/// deletion is returned, never hidden, and the consent keeps granting nothing.
+/// [`effective`], plus the deletion of a consent that [`Effective::delete`] marks. Only non-hook
+/// paths may call it. A failed deletion is returned, never hidden, and the consent keeps granting
+/// nothing.
 #[must_use]
-pub fn reconcile(checkout: &Path, home: &Path, exe: &Path) -> Reconciled {
-    let effective = effective(checkout, home, exe);
+pub fn reconcile(checkout: &Path, home: &Path) -> Reconciled {
+    reconcile_as(checkout, home, crate::STAMP_VERSION)
+}
+
+fn reconcile_as(checkout: &Path, home: &Path, version: &str) -> Reconciled {
+    let Evaluation { effective, detail } = evaluate(checkout, home, version);
     let mut deletion_error = None;
-    if let (State::Stale(_), Some(path)) = (effective.state, &effective.consent_path)
-        && let Err(error) = crate::fs_write::remove_file(path)
-        && error.kind() != std::io::ErrorKind::NotFound
+    if effective.delete
+        && let Some(path) = &effective.consent_path
+        && let Err(error) = delete(path)
     {
         deletion_error = Some(format!("cannot delete {}: {error}", path.display()));
     }
     Reconciled {
         effective,
+        detail,
         deletion_error,
     }
+}
+
+/// Deletes the consent of the repo `checkout` belongs to, the legacy file included. Returns the
+/// files removed (none when there was no consent). Only an interactive command may call it.
+///
+/// # Errors
+/// The identity problem, or the first file that cannot be deleted.
+pub fn revoke(checkout: &Path, home: &Path) -> Result<Vec<PathBuf>, String> {
+    let id = identity(checkout).map_err(|error| match error {
+        IdentityError::NotARepo => "not inside a git repository".to_owned(),
+        IdentityError::NoOrigin => "the repo has no origin remote".to_owned(),
+    })?;
+    let mut removed = Vec::new();
+    for name in [CONSENT_FILE, LEGACY_CONSENT_FILE] {
+        if let Some(path) = locate(home, &id, name) {
+            match delete(&path) {
+                Ok(true) => removed.push(path),
+                Ok(false) => {}
+                Err(error) => return Err(format!("cannot delete {}: {error}", path.display())),
+            }
+        }
+    }
+    Ok(removed)
 }
 
 /// Why consent cannot be given.
@@ -461,25 +780,27 @@ impl Prepared {
             .any(|branch| branch == default_branch)
     }
 
-    /// The consent this would store, hashing the state as it is now.
+    /// The consent this would store, binding the policy as it is now and this navori version.
     #[must_use]
-    pub fn consent(&self, exe: &Path, at: &str) -> Consent {
+    pub fn consent(&self, at: &str) -> Consent {
         Consent {
             common_dir: self.identity.common_dir.to_string_lossy().into_owned(),
             remote: self.identity.remote.clone(),
             level: self.autonomy.mode,
             director_checkout: self.identity.main_checkout.to_string_lossy().into_owned(),
-            hashes: current_hashes(&self.checkout, &self.autonomy, exe),
+            navori_version: crate::STAMP_VERSION.to_owned(),
+            policy: Policy::of(&self.checkout, &self.autonomy, &self.flight_rules),
             at: at.to_owned(),
         }
     }
 
-    /// Writes the consent into the store, atomically, replacing a previous one.
+    /// Writes the consent into the store, atomically, replacing a previous one, and removes the
+    /// legacy `consent.json` so an older binary cannot keep honoring it.
     ///
     /// # Errors
     /// Any I/O failure.
-    pub fn commit(&self, home: &Path, exe: &Path, at: &str) -> std::io::Result<PathBuf> {
-        let consent = self.consent(exe, at);
+    pub fn commit(&self, home: &Path, at: &str) -> std::io::Result<PathBuf> {
+        let consent = self.consent(at);
         let dir = consent_dir(home, &self.identity.repo_id());
         for dir in [store_root(home), dir.clone()] {
             if let Some(parent) = dir.parent() {
@@ -499,6 +820,14 @@ impl Prepared {
             &target,
             format!("{text}\n").as_bytes(),
         )?;
+        if let Some(legacy) = locate(home, &self.identity, LEGACY_CONSENT_FILE) {
+            delete(&legacy).map_err(|error| {
+                std::io::Error::other(format!(
+                    "the consent was stored, but the legacy {} cannot be deleted: {error}",
+                    legacy.display()
+                ))
+            })?;
+        }
         Ok(target)
     }
 }
@@ -527,15 +856,15 @@ mod tests {
         assert!(status.success(), "git {args:?}");
     }
 
-    /// A scratch world: HOME, a main checkout with `origin/dev`, a fake binary and valid files.
+    /// A scratch world: HOME, a main checkout with `origin/dev` and valid files.
     struct World {
         root: PathBuf,
         home: PathBuf,
         repo: PathBuf,
-        exe: PathBuf,
     }
 
     const CONFIG: &str = r#"{"autonomy":{"mode":"orchestrated","integrationBranches":["dev"]}}"#;
+    const LOWER: &str = r#"{"autonomy":{"mode":"routine","integrationBranches":["dev"]}}"#;
 
     fn world(name: &str) -> World {
         let root = std::fs::canonicalize(std::env::temp_dir())
@@ -558,30 +887,66 @@ mod tests {
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-q", "-m", "init"]);
         git(&repo, &["push", "-q", "origin", "dev"]);
-        let exe = root.join("navori-bin");
-        std::fs::write(&exe, b"binary-v1").expect("exe");
-        World {
-            root,
-            home,
-            repo,
-            exe,
-        }
+        World { root, home, repo }
     }
 
     impl World {
         fn consent(&self) {
             let prepared = prepare(&self.repo).expect("prepares");
             prepared
-                .commit(&self.home, &self.exe, "2026-12-04T00:00:00Z")
+                .commit(&self.home, "2026-12-04T00:00:00Z")
                 .expect("writes");
         }
 
         fn effective(&self) -> Effective {
-            effective(&self.repo, &self.home, &self.exe)
+            effective(&self.repo, &self.home)
         }
 
         fn set_config(&self, text: &str) {
             std::fs::write(self.repo.join("navori.config.json"), text).expect("config");
+        }
+
+        fn consent_file(&self) -> PathBuf {
+            let id = identity(&self.repo).expect("identity");
+            consent_path(&self.home, &id)
+        }
+
+        /// Edits the flight rules: `edit` gets the parsed `rules` array.
+        fn edit_rules(&self, edit: impl FnOnce(&mut Vec<Value>)) {
+            let path = flight_rules::path(&self.repo);
+            let mut root: Value =
+                serde_json::from_slice(&std::fs::read(&path).expect("rules")).expect("json");
+            edit(root["rules"].as_array_mut().expect("array"));
+            std::fs::write(&path, serde_json::to_string_pretty(&root).expect("json"))
+                .expect("write rules");
+        }
+
+        /// Pushes a `knownReds` list to `origin/dev` and restores the checkout copy.
+        fn push_reds(&self, expires: &str) {
+            let with_red = format!(
+                r#"{{"autonomy":{{"mode":"orchestrated","integrationBranches":["dev"],
+                "knownReds":[{{"workflow":"CI","job":"j","issue":1,"expires":"{expires}"}}]}}}}"#
+            );
+            self.set_config(&with_red);
+            git(&self.repo, &["commit", "-qam", "red"]);
+            git(&self.repo, &["push", "-q", "origin", "dev"]);
+            self.set_config(CONFIG);
+        }
+
+        fn linked(&self, name: &str) -> PathBuf {
+            let linked = self.root.join(name);
+            git(
+                &self.repo,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    name,
+                    linked.to_str().expect("utf8"),
+                ],
+            );
+            linked
         }
     }
 
@@ -602,60 +967,191 @@ mod tests {
     }
 
     #[test]
-    fn autonomy_consent_each_changed_hash_is_stale_and_effective_writes_nothing() {
-        let w = world("hashes");
+    fn autonomy_consent_other_version_is_stale_and_keeps_the_file() {
+        let w = world("version");
         w.consent();
-        let path = w.effective().consent_path.expect("path");
-        let before = std::fs::read(&path).expect("consent");
-
-        // Binary (a reinstall).
-        std::fs::write(&w.exe, b"binary-v2").expect("exe");
-        assert_eq!(w.effective().state, State::Stale(Component::Binary));
-        std::fs::write(&w.exe, b"binary-v1").expect("exe");
+        let path = w.consent_file();
+        let other = evaluate(&w.repo, &w.home, "0.0.0");
+        assert_eq!(other.effective.state, State::Stale(Component::Version));
+        assert_eq!(other.effective.level, Mode::Off);
+        assert!(other.detail.expect("detail").contains("0.0.0"));
+        let done = reconcile_as(&w.repo, &w.home, "0.0.0");
+        assert!(done.deletion_error.is_none());
+        assert!(path.exists(), "a build of another version deletes nothing");
         assert_eq!(w.effective().state, State::Valid);
+    }
 
-        // Flight rules.
-        let rules = flight_rules::path(&w.repo);
-        let original = std::fs::read(&rules).expect("rules");
-        let mut edited = original.clone();
-        edited.push(b'\n');
-        std::fs::write(&rules, &edited).expect("edit");
-        assert_eq!(w.effective().state, State::Stale(Component::FlightRules));
-        std::fs::write(&rules, &original).expect("restore");
+    #[test]
+    fn autonomy_consent_old_branch_worktree_grants_nothing_there_and_deletes_nothing() {
+        let w = world("oldbranch");
+        w.consent();
+        let linked = w.linked("old");
+        std::fs::write(linked.join("navori.config.json"), "{}").expect("config");
+        let path = w.consent_file();
+        let done = reconcile(&linked, &w.home);
+        assert_eq!(done.effective.state, State::Stale(Component::Level));
+        assert_eq!(done.effective.level, Mode::Off);
+        assert!(done.deletion_error.is_none());
+        assert!(path.exists());
+        assert_eq!(w.effective().state, State::Valid);
+        // A lowered level in a worktree pauses too; it never deletes.
+        std::fs::write(linked.join("navori.config.json"), LOWER).expect("config");
+        let done = reconcile(&linked, &w.home);
+        assert_eq!(done.effective.state, State::Stale(Component::Level));
+        assert!(path.exists());
+    }
 
-        // The autonomy subtree (the method), and a raised level.
-        w.set_config(r#"{"autonomy":{"mode":"orchestrated","integrationBranches":["dev"],"mergeMethod":"squash"}}"#);
-        assert_eq!(w.effective().state, State::Stale(Component::Autonomy));
+    #[test]
+    fn autonomy_consent_lowering_in_the_director_checkout_deletes_it() {
+        let w = world("lower");
+        w.consent();
+        let path = w.consent_file();
+        w.set_config(LOWER);
+        let stale = w.effective();
+        assert_eq!(stale.state, State::Stale(Component::Level));
+        assert_eq!(stale.level, Mode::Off);
+        assert!(path.exists(), "effective() does not delete");
+        let done = reconcile(&w.repo, &w.home);
+        assert!(done.deletion_error.is_none());
+        assert!(
+            !path.exists(),
+            "raising it back must not revive the consent"
+        );
+        w.set_config(CONFIG);
+        assert_eq!(w.effective().state, State::Missing);
+    }
 
-        // knownReds are read from the base branch, not from the checkout.
+    #[test]
+    fn autonomy_consent_missing_key_in_the_director_checkout_only_pauses() {
+        let w = world("nokey");
+        w.consent();
+        w.set_config("{}");
+        let done = reconcile(&w.repo, &w.home);
+        assert_eq!(done.effective.state, State::Stale(Component::Level));
+        assert!(w.consent_file().exists(), "an old branch is not a lowering");
+        w.set_config("not json");
+        assert_eq!(w.effective().state, State::Stale(Component::Level));
         w.set_config(CONFIG);
         assert_eq!(w.effective().state, State::Valid);
-        let with_red = r#"{"autonomy":{"mode":"orchestrated","integrationBranches":["dev"],
-            "knownReds":[{"workflow":"CI","job":"j","issue":1,"expires":"2030-01-01"}]}}"#;
-        w.set_config(with_red);
+    }
+
+    #[test]
+    fn autonomy_consent_narrow_or_neutral_flight_rules_stay_valid() {
+        let w = world("rules-ok");
+        w.consent();
+        let rules = flight_rules::path(&w.repo);
+        let mut edited = std::fs::read(&rules).expect("rules");
+        edited.push(b'\n');
+        std::fs::write(&rules, &edited).expect("edit");
+        assert_eq!(w.effective().state, State::Valid, "a trailing newline");
+        w.edit_rules(|rules| {
+            for rule in rules.iter_mut() {
+                rule["origin"]["date"] = json!("2030-01-01");
+            }
+        });
+        assert_eq!(w.effective().state, State::Valid, "a re-dated origin");
+        w.edit_rules(|rules| rules.push(json!({"id":"extra","class":"owner","text":"x","origin":{"date":"2026-12-04","source":"s"}})));
+        assert_eq!(w.effective().state, State::Valid, "a non-floor owner rule");
+        w.edit_rules(|rules| rules.retain(|r| r["id"] != "comment" && r["id"] != "extra"));
+        assert_eq!(w.effective().state, State::Valid, "a removed director rule");
+        std::fs::remove_file(&rules).expect("rm");
         assert_eq!(
             w.effective().state,
             State::Valid,
-            "the checkout copy does not count"
+            "no file declares nothing"
         );
-        git(&w.repo, &["commit", "-qam", "red"]);
-        git(&w.repo, &["push", "-q", "origin", "dev"]);
-        assert_eq!(w.effective().state, State::Stale(Component::KnownReds));
+    }
 
+    #[test]
+    fn autonomy_consent_wider_flight_rules_grant_nothing_and_delete_nothing() {
+        let w = world("rules-wide");
+        w.consent();
+        let path = w.consent_file();
+        let before = std::fs::read(&path).expect("consent");
+        let original = std::fs::read(flight_rules::path(&w.repo)).expect("rules");
+        type Edit = Box<dyn Fn(&mut Vec<Value>)>;
+        let widen: [Edit; 4] = [
+            Box::new(|r| {
+                r.push(json!({"id":"new","class":"director","text":"t","origin":{"date":"2026-12-04","source":"s"}}))
+            }),
+            Box::new(|r| {
+                if let Some(rule) = r.iter_mut().find(|x| x["id"] == "comment") {
+                    rule["text"] = json!("Comment on anything");
+                }
+            }),
+            Box::new(|r| {
+                if let Some(rule) = r.iter_mut().find(|x| x["id"] == "npm") {
+                    rule["class"] = json!("director");
+                }
+            }),
+            Box::new(|r| {
+                if let Some(rule) = r.iter_mut().find(|x| x["id"] == "main") {
+                    rule["text"] = json!("The director may change main");
+                }
+            }),
+        ];
+        for edit in widen {
+            w.edit_rules(|rules| edit(rules));
+            let done = reconcile(&w.repo, &w.home);
+            assert_eq!(done.effective.state, State::Stale(Component::FlightRules));
+            assert_eq!(done.effective.level, Mode::Off);
+            assert!(path.exists());
+            std::fs::write(flight_rules::path(&w.repo), &original).expect("restore");
+            assert_eq!(w.effective().state, State::Valid);
+        }
         assert_eq!(std::fs::read(&path).expect("still there"), before);
     }
 
     #[test]
-    fn autonomy_consent_lower_level_or_missing_key_is_stale() {
-        let w = world("level");
+    fn autonomy_consent_integration_branches_subset_valid_superset_stale() {
+        let w = world("branches");
         w.consent();
-        w.set_config(r#"{"autonomy":{"mode":"routine","integrationBranches":["dev"]}}"#);
-        assert_eq!(w.effective().state, State::Stale(Component::Level));
-        assert_eq!(w.effective().level, Mode::Off);
-        w.set_config("{}");
-        assert_eq!(w.effective().state, State::Stale(Component::Level));
-        w.set_config("not json");
-        assert_eq!(w.effective().state, State::Stale(Component::Level));
+        let method = r#"{"autonomy":{"mode":"orchestrated","integrationBranches":["dev"],"mergeMethod":"squash","delivery":"merge"}}"#;
+        w.set_config(method);
+        assert_eq!(
+            w.effective().state,
+            State::Valid,
+            "method and delivery do not bind"
+        );
+        w.set_config(
+            r#"{"autonomy":{"mode":"orchestrated","integrationBranches":["dev","release"]}}"#,
+        );
+        let done = reconcile(&w.repo, &w.home);
+        assert_eq!(done.effective.state, State::Stale(Component::Autonomy));
+        assert!(done.detail.expect("detail").contains("release"));
+        assert!(w.consent_file().exists());
+        w.set_config(r#"{"autonomy":{"mode":"orchestrated","integrationBranches":[]}}"#);
+        assert_eq!(
+            w.effective().state,
+            State::Valid,
+            "fewer branches are narrower"
+        );
+    }
+
+    #[test]
+    fn autonomy_consent_known_reds_only_widening_grants_nothing() {
+        let w = world("reds");
+        w.consent();
+        let path = w.consent_file();
+        // A red that reaches the base after the consent widens it.
+        w.push_reds("2030-01-01");
+        let done = reconcile(&w.repo, &w.home);
+        assert_eq!(done.effective.state, State::Stale(Component::KnownReds));
+        assert!(done.detail.expect("detail").contains("CI/j"));
+        assert!(path.exists());
+        // Consenting again covers it; a later expiry is wider, an earlier one is not.
+        w.consent();
+        assert_eq!(w.effective().state, State::Valid);
+        w.push_reds("2029-01-01");
+        assert_eq!(w.effective().state, State::Valid, "a shorter expiry");
+        w.push_reds("2031-01-01");
+        assert_eq!(w.effective().state, State::Stale(Component::KnownReds));
+        w.consent();
+        w.set_config(CONFIG);
+        git(&w.repo, &["commit", "-qam", "drop"]);
+        git(&w.repo, &["push", "-q", "origin", "dev"]);
+        assert_eq!(w.effective().state, State::Valid, "a removed red");
+        assert!(path.exists());
     }
 
     #[test]
@@ -674,7 +1170,7 @@ mod tests {
         let path = stale.consent_path.expect("path");
         assert!(path.exists(), "effective() does not delete");
         // A non-hook path deletes it; reverting the remote must not revive the consent.
-        let done = reconcile(&w.repo, &w.home, &w.exe);
+        let done = reconcile(&w.repo, &w.home);
         assert!(done.deletion_error.is_none());
         assert!(!path.exists());
         git(
@@ -695,7 +1191,7 @@ mod tests {
         w.consent();
         let moved = w.root.join("moved");
         std::fs::rename(&w.repo, &moved).expect("move the checkout");
-        let e = effective(&moved, &w.home, &w.exe);
+        let e = effective(&moved, &w.home);
         // The common dir moved with it: the consent no longer matches that repo at all.
         assert_ne!(e.state, State::Valid);
         assert_eq!(e.level, Mode::Off);
@@ -714,43 +1210,74 @@ mod tests {
     fn autonomy_consent_reconcile_deletes_and_a_failed_delete_stays_stale_with_an_error() {
         let w = world("delete");
         w.consent();
-        let path = w.effective().consent_path.expect("path");
-        std::fs::write(&w.exe, b"binary-v2").expect("exe");
+        let path = w.consent_file();
+        std::fs::write(&path, "not json").expect("corrupt");
         // Make the deletion impossible: the directory is read-only.
         let dir = path.parent().expect("dir").to_path_buf();
         let mut ro = std::fs::metadata(&dir).expect("meta").permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut ro, 0o500);
         std::fs::set_permissions(&dir, ro).expect("ro");
-        let blocked = reconcile(&w.repo, &w.home, &w.exe);
+        let blocked = reconcile(&w.repo, &w.home);
         let mut rw = std::fs::metadata(&dir).expect("meta").permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut rw, 0o700);
         std::fs::set_permissions(&dir, rw).expect("rw");
         if blocked.deletion_error.is_some() {
-            assert_eq!(blocked.effective.state, State::Stale(Component::Binary));
+            assert_eq!(blocked.effective.state, State::Stale(Component::File));
             assert!(path.exists());
             assert_eq!(w.effective().level, Mode::Off);
         }
-        let done = reconcile(&w.repo, &w.home, &w.exe);
+        let done = reconcile(&w.repo, &w.home);
         assert!(done.deletion_error.is_none());
         assert!(!path.exists());
         assert_eq!(w.effective().state, State::Missing);
     }
 
     #[test]
+    fn autonomy_consent_legacy_file_is_stale_version_never_deleted_and_consent_removes_it() {
+        let w = world("legacy");
+        let id = identity(&w.repo).expect("identity");
+        let dir = consent_dir(&w.home, &id.repo_id());
+        std::fs::create_dir_all(&dir).expect("dir");
+        let legacy = dir.join(LEGACY_CONSENT_FILE);
+        let body = json!({"v":1,"repo":{"commonDir":id.common_dir,"remote":id.remote},"level":"orchestrated"});
+        std::fs::write(&legacy, body.to_string()).expect("legacy");
+        let done = reconcile(&w.repo, &w.home);
+        assert_eq!(done.effective.state, State::Stale(Component::Version));
+        assert_eq!(done.effective.consent_path, None);
+        assert!(done.deletion_error.is_none());
+        assert!(legacy.exists());
+        w.consent();
+        assert!(!legacy.exists(), "consent removes the v1 file");
+        assert_eq!(w.effective().state, State::Valid);
+    }
+
+    #[test]
+    fn autonomy_consent_legacy_file_under_another_remote_is_found_and_revoke_removes_both() {
+        let w = world("legacy-remote");
+        let id = identity(&w.repo).expect("identity");
+        let old = store_root(&w.home).join("0123456789abcdef");
+        std::fs::create_dir_all(&old).expect("dir");
+        let legacy = old.join(LEGACY_CONSENT_FILE);
+        let body = json!({"v":1,"repo":{"commonDir":id.common_dir,"remote":"x/y/z"},"level":"orchestrated"});
+        std::fs::write(&legacy, body.to_string()).expect("legacy");
+        assert_eq!(w.effective().state, State::Stale(Component::Version));
+        w.consent();
+        assert!(
+            !legacy.exists(),
+            "consent removes the legacy file found by common dir"
+        );
+        std::fs::write(&legacy, body.to_string()).expect("legacy again");
+        let removed = revoke(&w.repo, &w.home).expect("revokes");
+        assert_eq!(removed.len(), 2, "{removed:?}");
+        assert!(!legacy.exists());
+        assert_eq!(w.effective().state, State::Missing);
+        assert!(revoke(&w.repo, &w.home).expect("again").is_empty());
+    }
+
+    #[test]
     fn autonomy_consent_prepare_refuses_a_linked_worktree_and_bad_inputs() {
         let w = world("prepare");
-        let linked = w.root.join("linked");
-        git(
-            &w.repo,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                "feat",
-                linked.to_str().expect("utf8"),
-            ],
-        );
+        let linked = w.linked("feat");
         match prepare(&linked) {
             Err(PrepareError::LinkedWorktree { main_checkout }) => {
                 assert_eq!(main_checkout, w.repo);

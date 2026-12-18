@@ -152,6 +152,10 @@ pub const NATIVE: &[NativeCommand] = &[
         run: autonomy::run_consent,
     },
     NativeCommand {
+        path: &["autonomy", "revoke"],
+        run: autonomy::run_revoke,
+    },
+    NativeCommand {
         path: &["autonomy", "status"],
         run: autonomy::run_status,
     },

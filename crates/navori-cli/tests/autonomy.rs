@@ -1,4 +1,4 @@
-//! `navori autonomy init|consent|status` (spec 0073, E1) on the built binary, with a local bare
+//! `navori autonomy init|consent|revoke|status` (spec 0073, E1) on the built binary, with a local bare
 //! origin, a `gh` stub on `PATH` and, where a terminal is needed, a pseudo-terminal from
 //! `script(1)`.
 
@@ -145,7 +145,7 @@ impl World {
         fs::read_dir(root)
             .ok()?
             .filter_map(Result::ok)
-            .map(|entry| entry.path().join("consent.json"))
+            .map(|entry| entry.path().join("consent.v2.json"))
             .find(|path| path.exists())
     }
 
@@ -361,7 +361,37 @@ fn consent_in_a_repo_without_origin_is_refused() -> TestResult {
 /// Stores a consent the way the command does, without a terminal.
 fn store_consent(w: &World) -> TestResult {
     let prepared = consent::prepare(&w.repo).map_err(|e| e.to_string())?;
-    prepared.commit(&w.home, Path::new(BIN), "2026-12-04T00:00:00Z")?;
+    prepared.commit(&w.home, "2026-12-04T00:00:00Z")?;
+    Ok(())
+}
+
+/// Points `origin` at another bare repo: the remote no longer is the consented one.
+fn change_remote(w: &World) -> TestResult {
+    git(&w.root, &["init", "--bare", "-q", "other.git"])?;
+    git(
+        &w.repo,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            w.root.join("other.git").to_str().ok_or("utf8")?,
+        ],
+    )
+}
+
+#[test]
+fn status_keeps_the_consent_valid_when_the_rules_only_change_in_form() -> TestResult {
+    let w = World::new("neutral", "main")?;
+    w.with_rules()?;
+    store_consent(&w)?;
+    let rules = w.repo.join(".navori/flight-rules.json");
+    fs::write(&rules, [fs::read(&rules)?.as_slice(), b"\n"].concat())?;
+    let out = w.run(&["autonomy", "status"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("consent: valid"), "{stdout}");
+    assert!(stdout.contains("effective orchestrated"), "{stdout}");
+    assert!(w.consent_file().is_some());
     Ok(())
 }
 
@@ -370,15 +400,79 @@ fn status_names_the_stale_component_and_deletes_the_consent() -> TestResult {
     let w = World::new("stale", "main")?;
     w.with_rules()?;
     store_consent(&w)?;
-    let rules = w.repo.join(".navori/flight-rules.json");
-    fs::write(&rules, [fs::read(&rules)?.as_slice(), b"\n"].concat())?;
+    change_remote(&w)?;
     let out = w.run(&["autonomy", "status"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let stdout = text(&out.stdout);
-    assert!(stdout.contains("consent: stale (flightRules)"), "{stdout}");
+    assert!(stdout.contains("consent: stale (remote)"), "{stdout}");
     assert!(stdout.contains("effective off"), "{stdout}");
     assert!(w.consent_file().is_none(), "the stale consent was deleted");
-    // Raising it again needs a new consent: the file is gone.
+    assert!(text(&w.run(&["autonomy", "status"]).stdout).contains("consent: missing"));
+    Ok(())
+}
+
+#[test]
+fn status_in_an_old_worktree_keeps_the_consent() -> TestResult {
+    let w = World::new("oldworktree", "main")?;
+    w.with_rules()?;
+    store_consent(&w)?;
+    let linked = w.root.join("linked");
+    let path = linked.to_str().ok_or("utf8")?;
+    git(&w.repo, &["worktree", "add", "-q", "-b", "old", path])?;
+    fs::write(linked.join("navori.config.json"), "{}")?;
+    let out = w
+        .command(BIN)
+        .args(["autonomy", "status"])
+        .current_dir(&linked)
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("not applied here (level)"), "{stdout}");
+    assert!(w.consent_file().is_some(), "the shared consent is kept");
+    assert!(text(&w.run(&["autonomy", "status"]).stdout).contains("consent: valid"));
+    Ok(())
+}
+
+#[test]
+fn status_names_a_version_mismatch_and_keeps_the_file() -> TestResult {
+    let w = World::new("version", "main")?;
+    w.with_rules()?;
+    store_consent(&w)?;
+    let file = w.consent_file().ok_or("consent")?;
+    let kept = fs::read_to_string(&file)?;
+    let marker = "\"navoriVersion\": \"";
+    assert!(kept.contains(marker), "{kept}");
+    fs::write(&file, kept.replace(marker, &format!("{marker}0.0.0-")))?;
+    let out = w.run(&["autonomy", "status"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("not applied here (version)"), "{stdout}");
+    assert!(stdout.contains("consented with navori 0.0.0-"), "{stdout}");
+    assert!(file.exists());
+    Ok(())
+}
+
+#[test]
+fn revoke_needs_a_terminal_and_deletes_the_consent_and_the_legacy_file() -> TestResult {
+    let w = World::new("revoke", "main")?;
+    w.with_rules()?;
+    store_consent(&w)?;
+    let file = w.consent_file().ok_or("consent")?;
+    let legacy = file.with_file_name("consent.json");
+    fs::write(&legacy, "{}")?;
+    let out = w.run(&["autonomy", "revoke"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("interactive terminal"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(file.exists(), "an agent's Bash cannot revoke");
+    let (ok, screen) = w.pty(&w.repo, &["autonomy", "revoke"], "", "")?;
+    assert!(ok, "{screen}");
+    assert!(screen.contains("Consent deleted"), "{screen}");
+    assert!(!file.exists());
     assert!(text(&w.run(&["autonomy", "status"]).stdout).contains("consent: missing"));
     Ok(())
 }
@@ -390,8 +484,7 @@ fn status_reports_a_failed_deletion_and_keeps_nothing_granted() -> TestResult {
     store_consent(&w)?;
     let file = w.consent_file().ok_or("consent")?;
     let dir = file.parent().ok_or("dir")?.to_path_buf();
-    let rules = w.repo.join(".navori/flight-rules.json");
-    fs::write(&rules, [fs::read(&rules)?.as_slice(), b"\n"].concat())?;
+    change_remote(&w)?;
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o500))?;
     let out = w.run(&["autonomy", "status"]);
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
@@ -467,7 +560,7 @@ fn root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have() -> TestResult
     );
     let group = w.run(&["autonomy", "--help"]);
     let stdout = text(&group.stdout);
-    for sub in ["init", "consent", "status"] {
+    for sub in ["init", "consent", "revoke", "status"] {
         assert!(stdout.contains(sub), "{stdout}");
     }
     Ok(())

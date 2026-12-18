@@ -1,8 +1,10 @@
-//! `navori autonomy init|consent|status`, native only (spec 0073, E1).
+//! `navori autonomy init|consent|revoke|status`, native only (spec 0073, E1).
 //!
 //! `init` writes the flight rules once. `consent` shows what it binds and asks, and only runs in
-//! the main checkout with a terminal on stdin and stdout: an agent's Bash has neither. `status`
-//! reads the effective level, deletes a stale consent and reports a failed deletion.
+//! the main checkout with a terminal on stdin and stdout: an agent's Bash has neither. `revoke`
+//! deletes the consent and needs that terminal too. `status` reads the effective level, deletes a
+//! consent only when a fact that is the same everywhere no longer matches, and reports a failed
+//! deletion.
 //!
 //! These commands have no counterpart in the frozen TS, so nothing here delegates: every shape
 //! ends in an exit code.
@@ -11,9 +13,7 @@ use std::ffi::OsString;
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
-use navori_core::autonomy::consent::{
-    self, Component, DefaultBranchError, PrepareError, Prepared, State,
-};
+use navori_core::autonomy::consent::{self, DefaultBranchError, PrepareError, Prepared, State};
 use navori_core::autonomy::flight_rules::{self, Class, InitError};
 use navori_core::autonomy::{self, Mode};
 
@@ -43,6 +43,13 @@ const CONSENT: CommandDef = CommandDef {
     sub_commands: &[],
 };
 
+const REVOKE: CommandDef = CommandDef {
+    name: "revoke",
+    description: "Delete the consent of this repo (interactive terminal only)",
+    args: &[CWD],
+    sub_commands: &[],
+};
+
 const STATUS: CommandDef = CommandDef {
     name: "status",
     description: "Show the effective autonomy level and the state of the consent",
@@ -52,11 +59,12 @@ const STATUS: CommandDef = CommandDef {
 
 const AUTONOMY: CommandDef = CommandDef {
     name: "autonomy",
-    description: "Per-project autonomy: flight rules, consent and status",
+    description: "Per-project autonomy: flight rules, consent, revoke and status",
     args: &[],
     sub_commands: &[
         ("init", INIT.description),
         ("consent", CONSENT.description),
+        ("revoke", REVOKE.description),
         ("status", STATUS.description),
     ],
 };
@@ -76,6 +84,7 @@ enum Row {
     Group,
     Init,
     Consent,
+    Revoke,
     Status,
 }
 
@@ -106,6 +115,12 @@ pub fn run_consent(call: &NativeCall<'_>) -> Outcome {
     dispatch(call.args, Row::Consent)
 }
 
+/// `autonomy revoke`.
+#[must_use]
+pub fn run_revoke(call: &NativeCall<'_>) -> Outcome {
+    dispatch(call.args, Row::Revoke)
+}
+
 /// `autonomy status`.
 #[must_use]
 pub fn run_status(call: &NativeCall<'_>) -> Outcome {
@@ -132,7 +147,6 @@ fn dispatch(args: &[OsString], row: Row) -> Outcome {
 /// What the commands read from the process: kept apart so a test can pin each one.
 struct Env {
     home: Option<PathBuf>,
-    exe: Option<PathBuf>,
     cwd: Option<PathBuf>,
     stdin_tty: bool,
     stdout_tty: bool,
@@ -144,7 +158,6 @@ impl Env {
             home: std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .filter(|home| home.is_absolute()),
-            exe: std::env::current_exe().ok(),
             cwd: std::env::current_dir().ok(),
             stdin_tty: std::io::stdin().is_terminal(),
             stdout_tty: std::io::stdout().is_terminal(),
@@ -171,6 +184,7 @@ fn run(args: &[OsString], row: Row, ask: &mut dyn Ask, env: &Env) -> Output {
     let (def, leaf_row) = match rest[at] {
         "init" => (&INIT, Row::Init),
         "consent" => (&CONSENT, Row::Consent),
+        "revoke" => (&REVOKE, Row::Revoke),
         "status" => (&STATUS, Row::Status),
         name => {
             let paint = Paint {
@@ -199,6 +213,7 @@ fn run(args: &[OsString], row: Row, ask: &mut dyn Ask, env: &Env) -> Output {
     match row {
         Row::Init => init(&cwd),
         Row::Consent => consent_command(&cwd, ask, env),
+        Row::Revoke => revoke_command(&cwd, env),
         Row::Status => status(&cwd, env),
         Row::Group => Output::usage(&AUTONOMY, ROOT, None),
     }
@@ -253,7 +268,7 @@ fn summary(prepared: &Prepared) -> String {
         ));
     }
     text.push_str(
-        "Consent binds the autonomy key, the knownReds of the integration branches, the flight rules and this binary.\nLowering the level revokes it at once; raising it, or changing any of those, needs a new consent.\n",
+        "Consent binds this repo (remote, common directory and main checkout) and this navori version.\nWhat a checkout declares is granted only while it fits inside what you consent to here: the level, the integration branches, the director's flight rules and the text of the owner rules, and the knownReds of the base branches (new entries or later expiries need a new consent).\nThe merge method and delivery do not bind.\nLowering the level in this main checkout deletes the consent; elsewhere a lower level only grants nothing for that call. `navori autonomy revoke` deletes it. A new navori version asks again.\n",
     );
     text
 }
@@ -265,10 +280,8 @@ fn consent_command(cwd: &Path, ask: &mut dyn Ask, env: &Env) -> Output {
                 .to_owned(),
         );
     }
-    let (Some(home), Some(exe)) = (&env.home, &env.exe) else {
-        return fail(
-            "navori: HOME is not an absolute path or the binary cannot be found\n".to_owned(),
-        );
+    let Some(home) = &env.home else {
+        return fail("navori: HOME is not an absolute path\n".to_owned());
     };
     let prepared = match consent::prepare(cwd) {
         Ok(prepared) => prepared,
@@ -308,7 +321,7 @@ fn consent_command(cwd: &Path, ask: &mut dyn Ask, env: &Env) -> Output {
         }
         Decision::Failed(error) => return fail(prompt::failed_message(&error)),
     }
-    match prepared.commit(home, exe, &autonomy::now_rfc3339()) {
+    match prepared.commit(home, &autonomy::now_rfc3339()) {
         Ok(path) => {
             out.stdout = format!("Consent stored in {}\n", path.display());
             out
@@ -321,17 +334,29 @@ fn refusal(error: &PrepareError) -> String {
     format!("navori autonomy consent: {error}\n")
 }
 
-fn describe(component: Component) -> &'static str {
-    match component {
-        Component::Level => "the level in navori.config.json is lower than the consented one",
-        Component::Remote => "the origin remote is not the consented one",
-        Component::CommonDir => "the git common directory is not the consented one",
-        Component::Checkout => "the main checkout moved: the director role needs a new consent",
-        Component::Autonomy => "the autonomy key changed",
-        Component::KnownReds => "the knownReds of an integration branch changed",
-        Component::FlightRules => "the flight rules changed",
-        Component::Binary => "the navori binary changed",
-        Component::File => "the consent file is unreadable",
+fn revoke_command(cwd: &Path, env: &Env) -> Output {
+    if prompt::ensure_interactive(env.stdin_tty, env.stdout_tty).is_err() {
+        return fail(
+            "navori autonomy revoke needs an interactive terminal (stdin and stdout must be a TTY): run it yourself\n"
+                .to_owned(),
+        );
+    }
+    let Some(home) = &env.home else {
+        return fail("navori: HOME is not an absolute path\n".to_owned());
+    };
+    match consent::revoke(cwd, home) {
+        Ok(removed) if removed.is_empty() => Output {
+            stdout: "There was no consent to revoke.\n".to_owned(),
+            ..Output::default()
+        },
+        Ok(removed) => Output {
+            stdout: removed
+                .iter()
+                .map(|path| format!("Consent deleted: {}\n", path.display()))
+                .collect(),
+            ..Output::default()
+        },
+        Err(error) => fail(format!("navori autonomy revoke: {error}\n")),
     }
 }
 
@@ -341,13 +366,13 @@ fn status(cwd: &Path, env: &Env) -> Output {
         Err(error) => return fail(format!("navori autonomy status: {error}\n")),
     };
     let declared = config.as_ref().map_or(Mode::Off, |a| a.mode);
-    let (Some(home), Some(exe)) = (&env.home, &env.exe) else {
+    let Some(home) = &env.home else {
         return Output {
             stdout: "autonomy: off (HOME is not an absolute path: nothing is granted)\n".to_owned(),
             ..Output::default()
         };
     };
-    let done = consent::reconcile(cwd, home, exe);
+    let done = consent::reconcile(cwd, home);
     let mut stdout = format!(
         "autonomy: declared {}, effective {}\n",
         if config.is_some() {
@@ -362,21 +387,24 @@ fn status(cwd: &Path, env: &Env) -> Output {
         State::Valid => stdout.push_str("consent: valid\n"),
         State::Missing => stdout.push_str("consent: missing\n"),
         State::Stale(component) => {
-            stdout.push_str(&format!(
-                "consent: stale ({}): {}\n",
-                component.as_str(),
-                describe(component)
-            ));
-            match done.deletion_error {
-                None => {
-                    stdout.push_str("the stale consent was deleted; consent again to grant it\n")
+            let why = done.detail.as_deref().unwrap_or("it no longer fits");
+            if done.effective.delete {
+                stdout.push_str(&format!("consent: stale ({}): {why}\n", component.as_str()));
+                match done.deletion_error {
+                    None => stdout
+                        .push_str("the stale consent was deleted; consent again to grant it\n"),
+                    Some(error) => {
+                        out.stderr = format!(
+                            "navori autonomy status: {error}; the consent stays stale and grants nothing\n"
+                        );
+                        out.code = 1;
+                    }
                 }
-                Some(error) => {
-                    out.stderr = format!(
-                        "navori autonomy status: {error}; the consent stays stale and grants nothing\n"
-                    );
-                    out.code = 1;
-                }
+            } else {
+                stdout.push_str(&format!(
+                    "consent: not applied here ({}): {why}\nthe stored consent is kept; nothing is granted in this checkout until it fits (run navori autonomy consent in the main checkout to consent again)\n",
+                    component.as_str()
+                ));
             }
         }
     }

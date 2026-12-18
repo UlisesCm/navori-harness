@@ -136,7 +136,7 @@ impl World {
         git(&world.repo, &["commit", "-q", "-m", "init"])?;
         git(&world.repo, &["push", "-q", "origin", "dev"])?;
         let prepared = consent::prepare(&world.repo).map_err(|e| e.to_string())?;
-        prepared.commit(&world.home, Path::new(BIN), "2026-12-05T00:00:00Z")?;
+        prepared.commit(&world.home, "2026-12-05T00:00:00Z")?;
         world.take_lease(SESSION)?;
         git(
             &world.repo,
@@ -515,7 +515,7 @@ fn merge_without_gh_says_sin_conexion() -> TestResult {
 fn merge_refuses_without_consent() -> TestResult {
     let world = World::new("noconsent", "merge")?;
     world.second_review()?;
-    fs::remove_file(world.store_dir()?.join("consent.json"))?;
+    fs::remove_file(world.store_dir()?.join("consent.v2.json"))?;
     let out = world.merge(&world.repo);
     assert!(!out.status.success());
     assert!(stderr(&out).contains("[consent]"), "{}", stderr(&out));
