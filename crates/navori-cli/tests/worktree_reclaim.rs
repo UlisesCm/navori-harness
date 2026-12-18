@@ -429,3 +429,34 @@ fn it_calls_gh_once_for_all_the_worktrees() -> TestResult {
     assert!(log.contains("pr list --state merged"), "{log}");
     Ok(())
 }
+
+#[test]
+fn status_show_untracked_files_no_does_not_hide_untracked_or_ignored_state() -> TestResult {
+    let mut world = World::new("shownone")?;
+    for name in ["untracked", "state"] {
+        world.worktree(name)?;
+    }
+    for name in ["untracked", "state"] {
+        fs::write(world.wt(name).join(".gitignore"), ".navori/state/\n")?;
+        git(&world.wt(name), &["add", ".gitignore"])?;
+        git(&world.wt(name), &["commit", "-q", "-m", "ignore"])?;
+        git(&world.wt(name), &["push", "-q"])?;
+    }
+    for name in ["untracked", "state"] {
+        let head = git_out(&world.wt(name), &["rev-parse", "HEAD"])?;
+        world.merged_at(name, &head)?;
+    }
+    fs::write(world.wt("untracked").join("new.txt"), "n\n")?;
+    fs::create_dir_all(world.wt("state").join(".navori/state"))?;
+    fs::write(world.wt("state").join(".navori/state/x.json"), "{}")?;
+    // Shared by every worktree: would hide untracked files from a plain `git status`.
+    git(&world.repo, &["config", "status.showUntrackedFiles", "no"])?;
+
+    let (ok, out, err) = world.run(&world.repo, &[]);
+    assert!(ok, "{err}");
+    assert!(line(&out, "untracked").contains("untracked"), "{out}");
+    assert!(line(&out, "state").contains("ignored state"), "{out}");
+    assert!(world.wt("untracked").join("new.txt").exists());
+    assert!(world.wt("state").join(".navori/state/x.json").exists());
+    Ok(())
+}

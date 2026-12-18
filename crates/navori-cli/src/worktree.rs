@@ -225,7 +225,12 @@ fn keep_reason(
     let Some(branch) = &entry.branch else {
         return Some("detached HEAD".to_owned());
     };
-    match git(runner, env, &entry.path, &["status", "--porcelain"]) {
+    match git(
+        runner,
+        env,
+        &entry.path,
+        &["status", "--porcelain", "--untracked-files=all"],
+    ) {
         Ok(status) if status.is_empty() => {}
         Ok(_) => return Some("uncommitted or untracked changes".to_owned()),
         Err(_) => return Some("cannot read its git status".to_owned()),
@@ -239,7 +244,14 @@ fn keep_reason(
             runner,
             env,
             &entry.path,
-            &["status", "--porcelain", "--ignored", "--", pathspec],
+            &[
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--ignored",
+                "--",
+                pathspec,
+            ],
         ) {
             Ok(status) if status.lines().any(|l| l.starts_with("!!")) => {
                 return Some(reason.to_owned());
