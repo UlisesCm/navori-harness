@@ -121,6 +121,24 @@ pub(crate) const CHECK: CommandDef = CommandDef {
     sub_commands: &[],
 };
 
+/// Native only (#2132): the frozen TS has no `receipt batch`.
+pub(crate) const BATCH: CommandDef = CommandDef {
+    name: "batch",
+    description: "Print the paths of a batch branch that no member branch's sealed review covers",
+    args: &[
+        FEATURE_POS,
+        arg(
+            "member",
+            ArgKind::String,
+            "Member as <slug>=<branch> (repeat the flag for each member)",
+        ),
+        TARGET,
+        CWD,
+        JSON,
+    ],
+    sub_commands: &[],
+};
+
 pub(crate) const BEGIN: CommandDef = CommandDef {
     name: "begin",
     description: "Stamp the content identity; prints the nonce",
@@ -191,6 +209,11 @@ const RECEIPT: CommandDef = CommandDef {
         ),
         ("review", REVIEW_DESCRIPTION),
         ("check", "Check the current publish set against a receipt"),
+        // Keep it last: the TS parity test renders the group without this row.
+        (
+            "batch",
+            "Print the paths of a batch branch that no member branch's sealed review covers",
+        ),
     ],
 };
 
@@ -289,12 +312,22 @@ mod tests {
     /// `--help` of each command in the tree, captured from the TS with `NO_COLOR=1`.
     const FIXTURE: &str = include_str!("../tests/fixtures/receipt_usage.json");
 
+    // Divergence: receipt-batch-surface
     #[test]
     fn every_usage_is_the_ts_one_byte_for_byte() {
         let expected: serde_json::Value = serde_json::from_str(FIXTURE).expect("fixture");
         let plain = Paint { color: false };
+        // The group lists `batch` (native only, #2132) after the TS's five subcommands.
+        let ts_receipt = CommandDef {
+            sub_commands: &RECEIPT.sub_commands[..RECEIPT.sub_commands.len() - 1],
+            ..RECEIPT
+        };
+        assert_eq!(
+            RECEIPT.sub_commands.last().map(|(name, _)| *name),
+            Some("batch")
+        );
         let cases: [(&str, &CommandDef, Parent<'_>); 9] = [
-            ("receipt", &RECEIPT, ROOT),
+            ("receipt", &ts_receipt, ROOT),
             ("review", &REVIEW, RECEIPT_PARENT),
             ("sign", &SIGN, RECEIPT_PARENT),
             ("check", &CHECK, RECEIPT_PARENT),

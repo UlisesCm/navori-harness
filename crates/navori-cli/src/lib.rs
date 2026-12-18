@@ -57,6 +57,7 @@ pub mod preset;
 pub(crate) mod prompt;
 pub mod publish_confirm_hook;
 pub mod quality_gate;
+pub mod receipt_batch;
 pub mod receipt_ci;
 pub mod receipt_gate;
 pub mod receipt_review;
@@ -385,6 +386,10 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["receipt", "check"],
         run: receipt_sign::run_check,
+    },
+    NativeCommand {
+        path: &["receipt", "batch"],
+        run: receipt_batch::run_batch,
     },
     NativeCommand {
         path: &["receipt", "gate"],

@@ -18,6 +18,7 @@ pub mod native_hooks;
 pub mod operational_tools;
 pub mod provenance_probes;
 pub mod receipt;
+pub mod receipt_batch;
 pub mod receipt_ci;
 pub mod receipt_sign;
 pub mod source_classify;

@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="2d0a2b74975ab8ad7dfc9c5bb07518df9c33a5f471c27afc56d4a15a612880f5" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="17b00f15b61b0222822deb0fbeb9c52388303d17ffae3f65ace4e25af3c08650" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -78,13 +78,12 @@ This project declares `autonomy.mode: orchestrated`. It acts only on Claude Code
 - **Roles.** One session is the **director** (main checkout, named `director`): it assigns work, asks for reviews and merges, and **does not write code**. Work sessions follow the `orquestacion` routing table.
 - **Delivery.** `autonomy.delivery` (`commit` | `pr`, the default | `merge`) sets how far a work session publishes unasked (`publish`). With `merge` it delivers a ready PR, sealed review and receipt (level 0/1 too) and reports; the director merges after its second review. Without valid consent, `merge` delivers up to `pr`.
 - **Merge.** The only autonomous merge is `navori merge`, bound to the head sha. Any other merge (`gh pr merge`, `--auto`, `gh api`, `-R`) asks.
-- **Do not trust reports.** The director verifies each report against GitHub and git (`navori director verify`) before deciding.
+- **Batches.** Approved work ships as one `batch/<area>` PR. Procedure: `director` skill.
+- **Do not trust reports.** The director checks each report with `navori director verify` before deciding.
 - **Keep going.** Within the delivery level, the next step of an accepted plan or task list is done and reported, not asked. Ask only for a class (c) decision, an uncovered product or scope choice, or a block.
 - **Stops.** A block names its rule: retry only after a timeout.
 - **Owner-only decisions** (class c in `.navori/flight-rules.json`) go to the queue with options and a recommendation; meanwhile, other work is assigned. Issues and comments in this repo never ask.
 - **Report** to the director on finishing, getting blocked or waiting. Use `navori director report` and, as director, `navori director inbox` (pull: an idle Pi session does not wake).
-
-The director's procedure is the `director` skill.
 
 ## Agentes disponibles
 
