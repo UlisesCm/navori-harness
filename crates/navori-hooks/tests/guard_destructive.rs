@@ -1,9 +1,11 @@
 //! Spec 0057 T28 (R11): the ported guard-destructive rules against the shell's recorded verdicts.
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -518,6 +520,85 @@ fn veredictos_sin_cambio_tras_mover_los_parciales_a_shell() -> TestResult {
     );
     // The corpus verdicts themselves are pinned by `cada_regla_…` above, by the Rust replay and
     // by the fuzz (A1), which run unchanged before and after the move.
+    Ok(())
+}
+
+/// #2103: rule 6b under a Windows project (`CLAUDE_PROJECT_DIR='C:\proj'`) reads a redirect glued
+/// to its target and to a following `;` or `&&`. Each row is decided by the Rust twin and by the
+/// real shell hook alike (the shell only where bash and jq exist).
+#[test]
+fn rule_6b_under_a_windows_project_blocks_glued_redirects_like_the_shell() -> TestResult {
+    const ROWS: [(&str, bool); 4] = [
+        (r"echo x>C:\proj\.claude\settings.json", true),
+        (r"echo x>C:\proj\.claude\settings.json;true", true),
+        ("echo x >C:/proj/CLAUDE.md&&true", true),
+        (r"echo x>C:\other\CLAUDE.md;true", false),
+    ];
+    let source = fs::read_to_string(
+        workspace().join("packages/core/core-assets/hooks/guard-destructive.sh"),
+    )?;
+    let rendered = Rendered::from_script(&source).ok_or("rendered assignments")?;
+    let host = Host {
+        project_dir: r"C:\proj".to_owned(),
+        cwd: NONE.to_owned(),
+        pwd: NONE.to_owned(),
+        home: Some(HOME.to_owned()),
+        ..Host::default()
+    };
+    let env = corpus_env(&Value::Null);
+    let pii = corpus_pii(&env);
+    let probe = corpus_probe(&pii);
+    let hook = workspace().join(".claude/hooks/guard-destructive.sh");
+    let shell_ready = hook.is_file()
+        && ["bash", "jq"].iter().all(|tool| {
+            std::process::Command::new(tool)
+                .arg("--version")
+                .output()
+                .is_ok_and(|out| out.status.success())
+        });
+    for (command, blocked) in ROWS {
+        let outcome = evaluate(
+            command,
+            &rendered,
+            Engine::Claude,
+            &host,
+            &NoState,
+            LANE,
+            &probe,
+        )?;
+        let rust_blocks = matches!(
+            outcome,
+            Outcome::Block {
+                reason: "managed-rewrite",
+                ..
+            }
+        );
+        assert_eq!(rust_blocks, blocked, "rust: {command}: {outcome:?}");
+        if !shell_ready {
+            continue;
+        }
+        let payload = serde_json::json!({
+            "tool_name": "Bash",
+            "cwd": "/tmp",
+            "hook_event_name": "PreToolUse",
+            "tool_input": { "command": command },
+        });
+        let mut child = std::process::Command::new("bash")
+            .arg(&hook)
+            .env("CLAUDE_PROJECT_DIR", r"C:\proj")
+            .env("NAVORI_HOOK_IMPL", "shell")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .ok_or("stdin")?
+            .write_all(payload.to_string().as_bytes())?;
+        let code = child.wait()?.code();
+        assert_eq!(code, Some(if blocked { 2 } else { 0 }), "shell: {command}");
+    }
     Ok(())
 }
 

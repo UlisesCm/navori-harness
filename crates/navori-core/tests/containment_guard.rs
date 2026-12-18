@@ -70,7 +70,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "navori-cli/src/codex.rs",
-        9,
+        7,
         "$CODEX_HOME or ~/.codex/config.toml (temp sibling, rename) and its backup under the navori backup root",
     ),
     (
@@ -80,8 +80,8 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "navori-core/src/platform/fsmeta.rs",
-        1,
-        "create_private (0600) helper; its callers pass state or home paths, none a repo file",
+        3,
+        "create_private (0600) and the unscoped set_mode (its only caller chmods the codex config temp and backup under $CODEX_HOME or the backup root); the third is a unit-test fixture file in a scratch dir. set_mode_scoped goes through Scoped::set_permissions",
     ),
     // Git-ignored runtime state under `<state root>/.navori/state/`.
     (

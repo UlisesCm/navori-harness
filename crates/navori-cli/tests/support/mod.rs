@@ -7,10 +7,12 @@
 
 use std::error::Error;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(unix)]
 /// Install `body` at `path` as an executable that this process never held open for writing.
 /// Tests run on parallel threads that fork: a write descriptor open here at that moment lives
 /// on in the forked child until its exec, and running `path` in that window fails with ETXTBSY

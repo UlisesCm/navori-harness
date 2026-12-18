@@ -5,6 +5,7 @@
 //! The interleaving is forced, not raced: evidence validation runs `git` between the read and the
 //! write, and a `git` shim first on `PATH` rewrites the workplan when the tree is fingerprinted.
 
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

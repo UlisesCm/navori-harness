@@ -1,5 +1,5 @@
 //! Real prepared profiles/oracles and bounded collection, without registry or CLI hook wiring.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

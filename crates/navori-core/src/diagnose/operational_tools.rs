@@ -768,6 +768,14 @@ pub fn codegraph_wiring_findings(report: &CodegraphWiringReport) -> Vec<Codegrap
 
 #[cfg(test)]
 mod tests {
+    #![cfg_attr(
+        not(unix),
+        allow(
+            unused_imports,
+            dead_code,
+            reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+        )
+    )]
     use super::*;
     use crate::process::{RecordedRunner, Recording};
 
@@ -796,6 +804,7 @@ mod tests {
     );
 
     impl Repo {
+        #[cfg(unix)]
         fn new(name: &str, tools: &[&str]) -> Self {
             use std::os::unix::fs::PermissionsExt as _;
             let dir =
@@ -873,6 +882,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn tgrep_is_absent_stale_failed_or_serving() -> Result<(), Unmodeled> {
         let cfg = config(r#"{"plugins":{"tgrep":{"enabled":true}}}"#);
@@ -963,6 +973,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn codegraph_reads_the_index_directory_then_asks_once() -> Result<(), Unmodeled> {
         let cfg = config(r#"{"plugins":{"codegraph":{"enabled":true}}}"#);
@@ -1018,6 +1029,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn engram_only_looks_for_its_binary() -> Result<(), Unmodeled> {
         let cfg = config(r#"{"plugins":{"engram":{"enabled":true}}}"#);
@@ -1069,6 +1081,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_wiring_counts_grants_agents_and_the_project_path_rule() -> Result<(), Unmodeled> {
         let cfg = config(r#"{"plugins":{"codegraph":{"enabled":true}}}"#);

@@ -303,3 +303,22 @@ fn the_deprecated_harness_codex_integration_key_loads_but_plans_nothing() {
         assert!(hooks.iter().all(|h| h.script != "model-advisor"), "{value}");
     }
 }
+
+#[test]
+fn platforms_accepts_the_three_oses_and_rejects_an_unknown_one() -> Result<(), Delegate> {
+    let with = |value: &str| {
+        format!(
+            r#"{{"name":"my-repo","engines":["claude"],"preset":"node","project":{{"platforms":{value}}}}}"#
+        )
+    };
+    let config = config::read(with(r#"["linux","win32"]"#).as_bytes())?;
+    assert_eq!(config.platforms(), ["linux", "win32"]);
+    assert!(config.win32());
+    let none = config::read(MINIMAL.as_bytes())?;
+    assert!(none.platforms().is_empty() && !none.win32());
+    assert_eq!(
+        config::read(with(r#"["beos"]"#).as_bytes()).err(),
+        Some(Delegate::Schema)
+    );
+    Ok(())
+}

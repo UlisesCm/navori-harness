@@ -1,6 +1,7 @@
 //! Spec 0060 T12 (R70): implementer-no-markdown against the shell's recorded verdicts. Policy
 //! parity only: registration and shadow run elsewhere; the end-to-end replay of every corpus
 //! case through the binary is `hook-verdict-replay --impl rust`.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::fs;

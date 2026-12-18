@@ -7,10 +7,10 @@
 //! log means no merge (spec 0073 C8).
 
 use crate::fs_write::OpenWrite as _;
+use crate::platform::fsmeta::DirBuilderModeExt as _;
 use std::fmt;
 use std::fs::OpenOptions;
 use std::io::Write as _;
-use std::os::unix::fs::DirBuilderExt as _;
 use std::path::Path;
 
 use serde_json::{Value, json};

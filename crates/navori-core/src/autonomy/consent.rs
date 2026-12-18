@@ -18,9 +18,9 @@
 //! The legacy `consent.json` (schema 1, bound to the bytes of the binary) is never honored: it is
 //! reported as `Stale(Version)`, and `consent` removes it once the new file is written.
 
+use crate::platform::fsmeta::DirBuilderModeExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::str::FromStr as _;
@@ -932,7 +932,7 @@ mod tests {
     const LOWER: &str = r#"{"autonomy":{"mode":"routine","integrationBranches":["dev"]}}"#;
 
     fn world(name: &str) -> World {
-        let root = std::fs::canonicalize(std::env::temp_dir())
+        let root = crate::platform::paths::canonical_path(&std::env::temp_dir())
             .expect("tmp")
             .join(format!("navori-consent-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1417,6 +1417,7 @@ mod tests {
         assert!(matches!(prepare(&w.repo), Err(PrepareError::NoOrigin)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn autonomy_consent_reconcile_deletes_and_a_failed_delete_stays_stale_with_an_error() {
         let w = world("delete");

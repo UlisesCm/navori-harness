@@ -15,6 +15,7 @@ use crate::config::Config;
 use crate::diagnose::doctor_assets::{gate_command, normalized_segments};
 use crate::diagnose::health::Unmodeled;
 use crate::js_json::JsValue;
+use crate::platform::fsmeta;
 use crate::posix::{self, js_trim};
 use crate::process::{Env, ProcessRunner, Request};
 use crate::render::plugins::PluginsLoadResult;
@@ -287,10 +288,7 @@ fn classify(
     if meta.len() == 0 {
         return Ok(absent(event, at, NativeHookAbsence::Empty, None));
     }
-    let executable = {
-        use std::os::unix::fs::MetadataExt as _;
-        meta.mode() & 0o111 != 0
-    };
+    let executable = fsmeta::is_executable(&meta).unwrap_or(true);
     if !executable {
         return Ok(absent(event, at, NativeHookAbsence::NotExecutable, None));
     }

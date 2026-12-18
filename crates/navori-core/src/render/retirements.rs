@@ -786,7 +786,7 @@ impl RetiredAssetContext {
 /// The asset name (`check-x.sh`, `cognitive-tool`) a script path belongs to, or `None`.
 #[must_use]
 pub fn retired_asset_name_of(cwd: &Path, abs: &Path) -> Option<String> {
-    let rel = abs.strip_prefix(cwd).ok()?.to_str()?;
+    let rel = crate::platform::paths::to_key_strict(abs.strip_prefix(cwd).ok()?)?;
     let rest = rel
         .strip_prefix(".claude/scripts/")
         .or_else(|| rel.strip_prefix(".codex/scripts/"))?;
@@ -850,8 +850,8 @@ fn ownership_keep_reason(cwd: &Path, file: &Path, delete_foreign: bool) -> Optio
     };
     let content = String::from_utf8_lossy(&bytes);
     if content.contains("navori:managed") {
-        let rel = file.strip_prefix(cwd).ok()?.to_str()?;
-        let authorship = navori_authorship(&DiskView(cwd), rel, None, true);
+        let rel = crate::platform::paths::to_key_strict(file.strip_prefix(cwd).ok()?)?;
+        let authorship = navori_authorship(&DiskView(cwd), &rel, None, true);
         if let Some(reason) = KeepReason::of_authorship(authorship) {
             return Some(reason);
         }
@@ -1671,6 +1671,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[allow(clippy::expect_used, reason = "test assertions")]
     #[test]
     fn retired_script_naming_another_retired_asset_is_not_a_caller() {
@@ -1690,6 +1691,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[allow(clippy::expect_used, reason = "test assertions")]
     #[test]
     fn retired_asset_directory_with_a_symlink_is_kept_as_symlink() {

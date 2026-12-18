@@ -496,7 +496,7 @@ fn workspaces_root(ctx: &Ctx<'_>) -> Result<PathBuf, String> {
 }
 
 fn path_text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    navori_core::platform::paths::to_key(path)
 }
 
 /// What a string flag holds: `--no-x` makes it a boolean the pin crashes on.

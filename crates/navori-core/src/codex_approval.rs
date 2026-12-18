@@ -10,9 +10,9 @@
 //! Declared differences from the pinned TS: a lone UTF-16 surrogate in the payload or in a stored
 //! request is refused (the TS accepts it); the output of git is capped at [`LIMIT`] like `maxBuffer`.
 
+use crate::platform::fsmeta::OpenOptionsModeExt as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read as _, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::time::Instant;
 
@@ -470,16 +470,23 @@ fn git(ctx: &Context<'_>, cwd: &str, args: &[&str]) -> Step<String> {
 fn physical(ctx: &Context<'_>, path: &str) -> Step<String> {
     let process_cwd = ctx.process_cwd.to_str().ok_or(Unavailable)?;
     let absolute = resolve(process_cwd, path);
-    let mut current = String::new();
-    for part in absolute.split('/').filter(|p| !p.is_empty()) {
-        current = format!("{current}/{part}");
+    let mut current = std::path::PathBuf::new();
+    for part in Path::new(&absolute).components() {
+        current.push(part);
+        if matches!(
+            part,
+            std::path::Component::RootDir | std::path::Component::Prefix(_)
+        ) {
+            continue;
+        }
         let meta = fs::symlink_metadata(&current).map_err(|_| Unavailable)?;
         if meta.file_type().is_symlink() {
             return Err(Unavailable);
         }
     }
     let real = fs::canonicalize(&absolute).map_err(|_| Unavailable)?;
-    real.to_str().map(str::to_owned).ok_or(Unavailable)
+    real.to_str().ok_or(Unavailable)?;
+    crate::platform::paths::canonical_key(&real).map_err(|_| Unavailable)
 }
 
 /// `stateRoot(cwd, deadline)`: the physical checkout and its handoffs directory.
@@ -887,6 +894,7 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "test assertions")]
 
     use std::ffi::OsString;
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
     use std::path::PathBuf;
     use std::process::Command;
@@ -922,7 +930,7 @@ mod tests {
 
     /// A checkout on `feat/x` with `body.md`, under a canonical (symlink-free) temp directory.
     fn repo() -> PathBuf {
-        let base = std::env::temp_dir().canonicalize().unwrap();
+        let base = crate::platform::paths::canonical_path(&std::env::temp_dir()).unwrap();
         let dir = base.join(format!(
             "navori-approval-{}-{}",
             std::process::id(),
@@ -1112,6 +1120,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_request_file_has_the_ts_shape() {
         let dir = repo();
@@ -1225,6 +1234,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlinks_in_the_checkout_state_or_body_are_refused() {
         // A symlinked checkout path.
@@ -1290,6 +1300,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_claim_is_never_followed() {
         let dir = repo();
@@ -1511,6 +1522,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_hung_git_is_killed_at_the_deadline() {
         let dir = repo();

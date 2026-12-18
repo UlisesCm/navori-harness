@@ -25,7 +25,6 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
@@ -38,6 +37,8 @@ use navori_core::config;
 use navori_core::fs_write::{self, OpenWrite};
 use navori_core::i18n::CodexTrust;
 use navori_core::js_json::JsValue;
+use navori_core::platform::fsmeta::{self, OpenOptionsModeExt as _};
+use navori_core::platform::proc::{self, EmptyEntry};
 use navori_core::render::codex_hooks::{ResolvedCodexHook, resolve_codex_hooks};
 use navori_core::render::codex_trust::{CodexTrustState, TrustStatus, read_codex_trust_state};
 use navori_core::render::context::Lang;
@@ -352,7 +353,7 @@ fn read_snapshot(path: &Path) -> Result<Snapshot, String> {
         path: real,
         bytes,
         exists: true,
-        mode: meta.permissions().mode() & 0o777,
+        mode: fsmeta::mode_bits(&meta).map_or(0o666, |bits| bits & 0o777),
     })
 }
 
@@ -623,9 +624,7 @@ fn back_up(root: &Path, backup_path: &Path, shown: &Snapshot) -> std::io::Result
         .open_write(backup_path)?;
     let result = file
         .write_all(&shown.bytes)
-        .and_then(|()| {
-            fs_write::set_permissions(backup_path, fs::Permissions::from_mode(shown.mode))
-        })
+        .and_then(|()| fsmeta::set_mode(backup_path, shown.mode))
         .and_then(|()| file.sync_all());
     if result.is_err() {
         let _ = fs_write::remove_file(backup_path);
@@ -665,7 +664,7 @@ fn write_through(shown: &Snapshot, text: &str, before_rename: &dyn Fn()) -> Resu
             .open_write(&tmp)
             .map_err(failed)?;
         file.write_all(text.as_bytes()).map_err(failed)?;
-        fs_write::set_permissions(&tmp, fs::Permissions::from_mode(shown.mode)).map_err(failed)?;
+        fsmeta::set_mode(&tmp, shown.mode).map_err(failed)?;
         file.sync_all().map_err(failed)?;
         drop(file);
         before_rename();
@@ -715,12 +714,8 @@ fn extract_entries(value: &serde_json::Value, out: &mut Vec<VerifyEntry>) {
 
 /// `hasBinary("codex")` over `path_var`: the first executable regular file named `codex`.
 fn find_codex(path_var: Option<&OsStr>) -> Option<PathBuf> {
-    std::env::split_paths(path_var?)
-        .map(|dir| dir.join("codex"))
-        .find(|candidate| {
-            fs::metadata(candidate)
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
+    let env = [(OsString::from("PATH"), path_var?.to_owned())];
+    proc::find_on_path(&env, Path::new(""), "codex", EmptyEntry::Cwd)
 }
 
 /// The best-effort JSON-RPC probe: `codex app-server`, `initialize`, `initialized`, `hooks/list`.

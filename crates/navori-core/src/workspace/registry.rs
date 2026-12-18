@@ -34,6 +34,7 @@ pub fn planning_legacy<T>(f: impl FnOnce() -> T) -> T {
 
 use crate::fs::Fs;
 use crate::js_json::{self, JsObject, JsValue};
+use crate::platform::paths;
 use crate::posix::{basename, dirname, js_trim, normalize};
 use crate::process::{Env, ProcessRunner, Request};
 
@@ -88,28 +89,21 @@ pub fn kebab(text: &str) -> bool {
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn var<'e>(env: &'e Env, name: &str) -> Option<&'e std::ffi::OsStr> {
-    env.iter()
-        .rev()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value.as_os_str())
-}
-
 /// `safeHomedir()`: `HOME`, which must be absolute. Without `HOME` Node asks the password
 /// database, which the port does not.
 ///
 /// # Errors
 /// [`Stop::Throw`] for a relative `HOME`, [`Stop::Delegate`] when it is unset, empty or not UTF-8.
 pub fn home(env: &Env) -> Result<PathBuf, Stop> {
-    let home = var(env, "HOME")
-        .filter(|home| !home.is_empty())
-        .ok_or(Stop::Delegate("HOME is unset"))?
-        .to_str()
-        .ok_or(Stop::Delegate("HOME is not UTF-8"))?;
-    if !home.starts_with('/') {
+    // Unix: `HOME`. Windows: `HOME` (Git Bash) or `USERPROFILE`; see `platform::env::home`.
+    let home = crate::platform::env::home(env).ok_or(Stop::Delegate("HOME is unset"))?;
+    if home.to_str().is_none() {
+        return Err(Stop::Delegate("HOME is not UTF-8"));
+    }
+    if !home.is_absolute() {
         return Err(Stop::Throw);
     }
-    Ok(PathBuf::from(home))
+    Ok(home)
 }
 
 /// `workspacesRoot()`.
@@ -429,11 +423,20 @@ pub fn load(env: &Env, name: &str) -> Result<Option<Workspace>, Stop> {
     validate(&parsed)?.map(Some).ok_or(Stop::Throw)
 }
 
-/// `path.resolve(input)` from `cwd`, lexical.
+/// Whether `text` is an absolute path: rooted at `/`, or (Windows) at a drive (`C:/`).
+fn is_absolute(text: &str) -> bool {
+    text.starts_with('/')
+        || (text.as_bytes().get(1) == Some(&b':') && text.as_bytes().get(2) == Some(&b'/'))
+}
+
+/// `path.resolve(input)` from `cwd`, lexical. Windows spellings (`C:\x`, `\\?\C:\x`) are read in
+/// their `/` form first, so a drive path is absolute and every key compares by text.
 #[must_use]
 pub fn resolve(cwd: &str, input: &str) -> String {
-    let joined = if input.starts_with('/') {
-        input.to_owned()
+    let key = |text: &str| paths::to_key(Path::new(text));
+    let (cwd, input) = (key(cwd), key(input));
+    let joined = if is_absolute(&input) {
+        input
     } else {
         format!("{cwd}/{input}")
     };
@@ -444,17 +447,19 @@ pub fn resolve(cwd: &str, input: &str) -> String {
     }
 }
 
-/// `canonicalPath(input)`: `realpath` of the resolved path, or the resolved path itself.
+/// `canonicalPath(input)`: `realpath` of the resolved path, or the resolved path itself. On Windows
+/// the result is the `/` key without the `\\?\` prefix, like every other stored path.
 ///
 /// # Errors
 /// [`Stop::Delegate`] when the real path is not UTF-8.
 pub fn canonical(cwd: &str, input: &str) -> Result<String, Stop> {
     let absolute = resolve(cwd, input);
     match fs::canonicalize(&absolute) {
-        Ok(real) => real
-            .into_os_string()
-            .into_string()
-            .map_err(|_| Stop::Delegate("real path is not UTF-8")),
+        Ok(real) => {
+            real.to_str()
+                .ok_or(Stop::Delegate("real path is not UTF-8"))?;
+            paths::canonical_key(&real).map_err(|_| Stop::Delegate("real path is not UTF-8"))
+        }
         Err(_) => Ok(absolute),
     }
 }

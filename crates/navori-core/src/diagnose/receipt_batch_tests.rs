@@ -3,6 +3,7 @@
 #![allow(clippy::expect_used, reason = "test assertions")]
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -75,7 +76,7 @@ fn commit(dir: &Path, message: &str) {
 /// A bare origin with `dev`, a clone on branch `batch/x` (the batch), and the base files.
 fn world() -> World {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let root = fs::canonicalize({
+    let root = crate::platform::paths::canonical_path(&{
         let dir = std::env::temp_dir().join(format!("navori-batch-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).expect("temp dir");
         dir
@@ -360,6 +361,7 @@ fn receipt_batch_stacked_members_cover_the_shared_path() {
 }
 
 /// Same bytes, another mode: the blob alone would call it covered.
+#[cfg(unix)]
 #[test]
 fn receipt_batch_a_mode_change_is_delta() {
     let world = world();

@@ -1,4 +1,5 @@
 //! Pure policy parity only. These tests do not prove auditing, CLI registration or shadow mode.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::fs;

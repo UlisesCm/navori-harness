@@ -1,7 +1,7 @@
 //! Spec 0057 T28 (R11, R13): guard-destructive through the production registry. The rendered
 //! copies of every engine, signed for the compiled implementation, answer through `navori-rust`
 //! exactly as the shell does, and no path (native, shell or shadow) writes an audit event.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

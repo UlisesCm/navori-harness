@@ -532,6 +532,7 @@ fn keeps_a_foreign_a_hand_edited_and_a_user_extended_copy() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(unix)]
 #[test]
 fn plans_the_legacy_flat_copy_and_never_follows_a_link() {
     let dir = fixture("flat");
@@ -551,6 +552,7 @@ fn plans_the_legacy_flat_copy_and_never_follows_a_link() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(unix)]
 #[test]
 fn disk_probes_use_lstat_and_authorship() {
     let dir = fixture("probes");

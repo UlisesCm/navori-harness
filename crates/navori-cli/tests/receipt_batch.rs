@@ -61,7 +61,7 @@ fn git(dir: &Path, args: &[&str]) -> TestResult {
 /// and NO review or receipt.
 fn world() -> Result<World, Box<dyn Error>> {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let root = fs::canonicalize({
+    let root = navori_core::platform::paths::canonical_path(&{
         let dir = std::env::temp_dir().join(format!("navori-batch-cli-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir)?;
         dir

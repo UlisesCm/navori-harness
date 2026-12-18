@@ -12,10 +12,10 @@
 //! group delegates `gate`, which has its own manifest row.
 
 use navori_core::fs_write::OpenWrite as _;
+use navori_core::platform::fsmeta::OpenOptionsModeExt as _;
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::process::ExitCode;
 
 use crate::cause::CauseId;

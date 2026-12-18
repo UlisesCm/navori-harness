@@ -16,6 +16,7 @@ use crate::diagnose::health::{
 use crate::integrity::is_js_whitespace;
 use crate::js_json::{JsObject, JsValue, number_to_js};
 use crate::markers::{CommentStyle, extract_managed_content, prose_lines, reorder_managed_blocks};
+use crate::platform::fsmeta;
 use crate::render::block_plan::canonical_managed_order;
 use crate::render::claude_md::CLAUDE_COMPUTED_BLOCK_IDS;
 use crate::render::collect::DiskView;
@@ -819,9 +820,8 @@ pub fn scan_retired_plugin_leftovers(
                         .path
                         .strip_prefix(cwd)
                         .ok()
-                        .and_then(Path::to_str)
-                        .ok_or(Unmodeled)?
-                        .to_owned();
+                        .and_then(crate::platform::paths::to_key_strict)
+                        .ok_or(Unmodeled)?;
                     references.push(RetiredReference {
                         script: (*script).to_owned(),
                         source,
@@ -1193,18 +1193,10 @@ pub(crate) fn collect_hook_script_refs(
 }
 
 /// `(statSync(abs).mode & 0o111) === 0`; `None` when `stat` fails.
-#[cfg(unix)]
-fn lacks_exec_bit(abs: &Path) -> Result<Option<bool>, Unmodeled> {
-    use std::os::unix::fs::PermissionsExt;
-    Ok(std::fs::metadata(abs)
-        .ok()
-        .map(|meta| meta.permissions().mode() & 0o111 == 0))
-}
-
-/// Windows modes are synthesized by libuv; not modelled.
-#[cfg(not(unix))]
-fn lacks_exec_bit(_abs: &Path) -> Result<Option<bool>, Unmodeled> {
-    Err(Unmodeled)
+fn lacks_exec_bit(abs: &Path) -> Option<bool> {
+    let meta = std::fs::metadata(abs).ok()?;
+    // Windows has no execute bit (libuv synthesizes modes): "not applicable", never "unmodeled".
+    fsmeta::is_executable(&meta).map(|exec| !exec)
 }
 
 /// `scanClaudeHookScripts(cwd, config)`: `None` without the Claude engine or a settings file.
@@ -1234,7 +1226,7 @@ pub fn scan_claude_hook_scripts(
             report.missing.push(rel);
             continue;
         }
-        if lacks_exec_bit(&abs)? == Some(true) {
+        if lacks_exec_bit(&abs) == Some(true) {
             report.not_executable.push(rel);
         }
     }

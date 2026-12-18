@@ -5,6 +5,7 @@
 //! The fake `navori` is this test binary behind a symlink: run with `NAVORI_T4_DUMP` set, the
 //! `dump_helper` test records what it received and exits with a known status. A shell script
 //! cannot stand in for it, because a shell edits `PWD`, `SHLVL` and `_` before it could dump them.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
