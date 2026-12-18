@@ -26,6 +26,7 @@ crates/navori-cli/tests/unmodeled.rs
 crates/navori-cli/tests/update.rs
 crates/navori-cli/tests/win32_floor.rs
 crates/navori-cli/tests/without_audit.rs
+crates/navori-cli/tests/worktree_reclaim.rs
 crates/navori-core/tests/containment.rs
 crates/navori-core/tests/pi_extension_fingerprint.rs
 crates/navori-core/tests/plan_gate_ts_parity.rs
