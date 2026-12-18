@@ -12,8 +12,8 @@ use crate::markers::{CommentStyle, locate_managed_blocks};
 pub const CEILINGS: [(&str, usize); 31] = [
     ("navori-agents", 3142),
     ("arranque-sesion", 200),
-    // Spec 0073 E4: the TS table has it too (`doc-budgets.ts`, 310).
-    ("autonomia", 310),
+    // Spec 0073 E4: the TS table has it too (`doc-budgets.ts`, 300).
+    ("autonomia", 300),
     ("claude-apendice", 153),
     ("code-discovery-routing", 159),
     ("codex-cross-review", 146),
