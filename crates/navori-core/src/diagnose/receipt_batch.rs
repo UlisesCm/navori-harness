@@ -159,6 +159,13 @@ fn as_state(tree: &HashMap<String, (String, String)>, path: &str) -> State {
         })
 }
 
+/// The path of one `git status --porcelain=v1 --no-renames -z` entry: `XY<space>path`, so the
+/// path starts at byte 3. Rename entries (which carry a second path) are excluded by
+/// `--no-renames`; changing either flag breaks this slice.
+fn dirty_path(entry: &str) -> Option<&str> {
+    entry.get(3..)
+}
+
 fn message(stop: Stop) -> String {
     match stop {
         Stop::Message(message) => message,
@@ -241,11 +248,11 @@ pub fn batch_delta(
     };
     let git = Git::new(Path::new(options.cwd), &check);
     let dirty = git
-        .run(&["status", "--porcelain", "--no-renames", "-z"], true)
+        .run(&["status", "--porcelain=v1", "--no-renames", "-z"], true)
         .map_err(message)?;
     if let Some(path) = dirty
         .split('\0')
-        .filter_map(|entry| entry.get(3..))
+        .filter_map(dirty_path)
         .find(|path| !PROGRESS_DIRS.iter().any(|dir| path.starts_with(dir)))
     {
         return Err(format!(

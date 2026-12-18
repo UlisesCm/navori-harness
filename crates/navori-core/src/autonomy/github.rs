@@ -494,6 +494,11 @@ mod tests {
         let body = "Batch of the repo area.\n\nCloses #12\nfixes: #13, resolved #14.\nCLOSES #12 again\nSee #99 and closes the loop; Closes owner/repo#7; closing #5\n- Fixes\n#6";
         assert_eq!(closing_issues(body), [12, 13, 14]);
         assert!(closing_issues("no keyword, only #3").is_empty());
+        // GitHub closes only the ref right after each keyword: "To link multiple issues, use the
+        // full syntax for each issue" (docs, "Linking a pull request to an issue").
+        assert_eq!(closing_issues("Closes #12 and #13"), [12]);
+        assert_eq!(closing_issues("Fixes #12, #13"), [12]);
+        assert_eq!(closing_issues("Closes #12, closes #13"), [12, 13]);
         assert!(closing_issues("").is_empty());
         let state = parse_pr_state(
             br#"{"number":4,"state":"OPEN","isDraft":false,"baseRefName":"dev","headRefOid":"abc","body":"Closes #8"}"#,

@@ -675,6 +675,7 @@ fn docs_resign_keeps_the_signed_gate_and_refuses_anything_else() {
     );
 }
 
+// Divergence: receipt-ci-gate-fresh
 #[test]
 fn a_ci_receipt_reads_back_as_ci() {
     let t = checkout(Origin::None, false, true);
@@ -687,19 +688,29 @@ fn a_ci_receipt_reads_back_as_ci() {
             .unwrap_or_default()
             .contains(" gate=ci ")
     );
-    let (read, _) = same(
-        &t,
-        &Call {
-            json: true,
-            ..check()
-        },
-    );
+    let json_check = Call {
+        json: true,
+        ..check()
+    };
+    let theirs = ts(&t, &json_check);
+    let read = rust(&t, &json_check).expect("Rust answers natively");
     assert!(
         read.stdout.contains("\"gateKind\":\"ci\""),
         "{}",
         read.stdout
     );
-    same(&t, &check());
+    if support::declared("receipt-ci-gate-fresh") {
+        // The TS marks a ci receipt stale (gate); Rust leaves its gate to CI (#2145).
+        assert!(
+            theirs.stdout.contains("\"stale\":[\"gate\"]"),
+            "{}",
+            theirs.stdout
+        );
+        assert!(read.stdout.contains("\"fresh\":true"), "{}", read.stdout);
+    } else {
+        assert_eq!(theirs, read);
+        same(&t, &check());
+    }
     let undeclared = checkout(Origin::None, false, false);
     let (refused, _) = same(&undeclared, &gate_ran("ci"));
     assert!(
