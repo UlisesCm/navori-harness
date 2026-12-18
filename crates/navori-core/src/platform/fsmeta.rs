@@ -185,11 +185,7 @@ pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
 /// # Errors
 ///
 /// A containment refusal, or any error of `set_permissions`.
-pub fn set_mode_scoped(
-    fs: &crate::fs_write::Scoped<'_>,
-    path: &Path,
-    mode: u32,
-) -> io::Result<()> {
+pub fn set_mode_scoped(fs: &crate::fs_write::Scoped<'_>, path: &Path, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;

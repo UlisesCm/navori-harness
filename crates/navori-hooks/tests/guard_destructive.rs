@@ -557,7 +557,15 @@ fn rule_6b_under_a_windows_project_blocks_glued_redirects_like_the_shell() -> Te
                 .is_ok_and(|out| out.status.success())
         });
     for (command, blocked) in ROWS {
-        let outcome = evaluate(command, &rendered, Engine::Claude, &host, &NoState, LANE, &probe)?;
+        let outcome = evaluate(
+            command,
+            &rendered,
+            Engine::Claude,
+            &host,
+            &NoState,
+            LANE,
+            &probe,
+        )?;
         let rust_blocks = matches!(
             outcome,
             Outcome::Block {
