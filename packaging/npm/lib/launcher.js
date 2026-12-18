@@ -73,8 +73,8 @@ const LAST_TS_RELEASE = "0.13.1";
 function noBinaryMessage(root, platform = process.platform, arch = process.arch) {
   const { version } = require(join(root, "package.json"));
   return (
-    `navori ${version} has no native binary for ${platform}-${arch}. Supported: darwin/linux arm64/x64. ` +
-    `On Windows use WSL2, or pin navori@${LAST_TS_RELEASE} exactly (last release with the TypeScript CLI).\n`
+    `navori ${version} has no native binary for ${platform}-${arch}. Supported: darwin, linux and win32 on arm64/x64. ` +
+    `Otherwise pin navori@${LAST_TS_RELEASE} exactly (last release with the TypeScript CLI).\n`
   );
 }
 

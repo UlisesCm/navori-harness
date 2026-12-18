@@ -5,14 +5,12 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
-use std::os::fd::OwnedFd;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use navori_core::platform::{fsmeta, proc};
 use navori_hooks::hooks::general_purpose_confirm;
 use navori_hooks::hooks::subagent_no_background;
 use navori_hooks::hooks::subagent_no_background::prepare::{
@@ -341,7 +339,6 @@ fn node_identity(env: &[(OsString, OsString)], cwd: &Path) -> String {
 /// the physical directory. Bash keeps such a `PWD` literally even when it is not canonical
 /// (`.`, `..` or `//` components, or a trailing slash); that case is not modeled and defers.
 pub(crate) fn shell_pwd(inherited: Option<String>, cwd: &Path) -> Result<String, String> {
-    use std::os::unix::fs::MetadataExt;
     let physical = || {
         cwd.to_str()
             .map(str::to_owned)
@@ -351,7 +348,10 @@ pub(crate) fn shell_pwd(inherited: Option<String>, cwd: &Path) -> Result<String,
         return physical();
     };
     let same = match (fs::metadata(&pwd), fs::metadata(cwd)) {
-        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        (Ok(a), Ok(b)) => {
+            let identity = fsmeta::file_identity;
+            identity(&a).is_some() && identity(&a) == identity(&b)
+        }
         _ => false,
     };
     if !same {
@@ -446,7 +446,13 @@ pub fn collect_cached_traced<'a>(
     }
     let path = prepare::env_value(env, "PATH").ok_or_else(|| Ineligible("missing PATH".into()))?;
     let mut bash = None;
-    for directory in std::env::split_paths(path) {
+    // Windows: Git for Windows' `bash.exe` through PATHEXT, never the WSL launcher in System32.
+    if navori_core::platform::host::is_windows() {
+        bash = proc::git_bash(env, cwd)
+            .map(|found| found.canonicalize().map_err(io_failure))
+            .transpose()?;
+    }
+    for directory in std::env::split_paths(path).filter(|_| bash.is_none()) {
         if Instant::now() >= deadline {
             return Err(Ineligible("probe deadline expired resolving Bash".into()));
         }
@@ -456,9 +462,9 @@ pub fn collect_cached_traced<'a>(
             cwd.join(directory)
         };
         let candidate = directory.join("bash");
-        if fs::metadata(&candidate)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-        {
+        if fs::metadata(&candidate).is_ok_and(|metadata| {
+            metadata.is_file() && fsmeta::is_executable(&metadata).unwrap_or(true)
+        }) {
             bash = Some(candidate.canonicalize().map_err(io_failure)?);
             break;
         }
@@ -586,18 +592,16 @@ fn probe(
     if Instant::now() >= deadline {
         return Err(Ineligible("probe deadline expired".into()));
     }
-    let (mut stdout, out_child) = UnixStream::pair().map_err(io_failure)?;
-    let (mut stderr, err_child) = UnixStream::pair().map_err(io_failure)?;
-    stdout.set_nonblocking(true).map_err(io_failure)?;
-    stderr.set_nonblocking(true).map_err(io_failure)?;
+    let (mut stdout, out_child) = proc::probe_pipe().map_err(io_failure)?;
+    let (mut stderr, err_child) = proc::probe_pipe().map_err(io_failure)?;
     let mut child = Command::new(program)
         .args(args)
         .current_dir(cwd)
         .env_clear()
         .envs(env.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::null())
-        .stdout(Stdio::from(OwnedFd::from(out_child)))
-        .stderr(Stdio::from(OwnedFd::from(err_child)))
+        .stdout(out_child)
+        .stderr(err_child)
         .spawn()
         .map_err(io_failure)?;
     let mut output = Output::default();
@@ -634,7 +638,11 @@ fn probe(
     result
 }
 
-fn drain(stream: &mut UnixStream, output: &mut Vec<u8>, other: usize) -> Result<bool, Ineligible> {
+fn drain(
+    stream: &mut proc::ProbeReader,
+    output: &mut Vec<u8>,
+    other: usize,
+) -> Result<bool, Ineligible> {
     let mut buffer = [0; 4096];
     loop {
         let available = (prepare::MAX_OUTPUT + 1)

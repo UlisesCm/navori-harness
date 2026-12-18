@@ -102,6 +102,14 @@
 - **历史：** `crates/ported-history.jsonl` 只能追加（`rust-manifest-check.mjs`）：错误的行不会被修改，
   更正记录在后续的行或 spec 中。
 
+## Windows（win32）
+
+- **阻塞式 CI 任务 `windows`**（`.github/workflows/rust.yml`，`windows-latest`）：在不含 `navori-oracle-tests` 的 workspace 上运行 `cargo check`、`cargo clippy -D warnings` 和 `cargo nextest`，并设置 `core.autocrlf=false`。`scripts/js/check-eol.mjs` 检查索引和工作树的 EOL 状态。
+- **已知失败列表。** `.config/windows-known-failing.txt`（54 条）列出 fixture 假设 Unix 环境的测试。`scripts/js/windows-skip-filter.mjs` 把它们排除在阻塞运行之外；一个仅供参考的步骤只运行这些测试。该列表只减不增：某个测试在 Windows 上通过后，删除对应条目。
+- **测试下限。** `.config/windows-test-floor` 保存最少测试数（1247）。当测试数低于下限或缺少必须运行的测试（`platform::`、`deny_parity`、`pid_alive`、键和 CR 检查）时，`scripts/js/check-windows-test-floor.mjs` 失败。在解除测试限制的提交中提高下限；永远不要降低。
+- **平台棘轮。** ast-grep 规则 `os-cfg-only-in-platform` 禁止在 `crates/*/src/platform/` 之外使用特定操作系统的 `cfg`；其 `ignores` 列表只包含 `platform/**` 和测试文件，且必须保持如此。规则 `no-lossy-path-key` 禁止对会成为键的 `strip_prefix` 或 `join` 结果调用 `to_string_lossy()`；请使用 `platform::paths::to_key`。
+- 在 Windows 上，hook 通过 Git Bash 运行。
+
 ## 测试本地构建的包
 
 用 `node scripts/js/dist-assemble.mjs ... --pack` 打包，然后把包安装到一个空目录：

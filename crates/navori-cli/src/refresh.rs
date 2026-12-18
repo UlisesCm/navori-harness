@@ -480,7 +480,9 @@ fn commit(ready: Ready, host: &Host, ask: &mut dyn Ask, sink: &mut dyn Sink) -> 
             p.sink.err(&stderr);
             rendered
         }
-        Err(message) => {
+        Err(error) => {
+            let refused = error.refused();
+            let message = error.message();
             if let Some(home) = &home {
                 // `runRenderCore` refreshes an ALREADY registered repo's cached name from the
                 // new config before it renders, so a render that then fails keeps it (#589).
@@ -489,7 +491,11 @@ fn commit(ready: Ready, host: &Host, ask: &mut dyn Ask, sink: &mut dyn Sink) -> 
             }
             p.say(Say::Error(message));
             p.say(Say::Outro(tu.render_after_config_failed().to_owned()));
-            return 1;
+            return if refused {
+                crate::cause::EXIT_UNMODELED
+            } else {
+                1
+            };
         }
     };
     if let Some(home) = &home {

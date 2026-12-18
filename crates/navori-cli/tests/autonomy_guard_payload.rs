@@ -2,7 +2,7 @@
 //! evaluation answer byte for byte alike when the command string cannot be read without jq or node
 //! (the sed lane cannot decode `\u001b`), for every `permission_mode`, and both skip an empty or
 //! absent command. The native side runs under a really probed profile (no jq, no node on `PATH`).
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

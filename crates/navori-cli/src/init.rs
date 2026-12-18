@@ -684,9 +684,13 @@ fn commit(ready: Ready) -> ExitCode {
                         }
                     }
                     // `renderInline` logs a failed render and init goes on (spec R7).
-                    Err(message) => {
-                        if !emit(&[Say::Error(message)]) {
+                    Err(error) => {
+                        let refused = error.refused();
+                        if !emit(&[Say::Error(error.message())]) {
                             return ExitCode::FAILURE;
+                        }
+                        if refused {
+                            return ExitCode::from(crate::cause::EXIT_UNMODELED);
                         }
                     }
                 }

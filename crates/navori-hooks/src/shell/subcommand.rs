@@ -6,11 +6,12 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+use navori_core::platform::proc;
 
 /// What the call reads on stdin.
 #[derive(Debug, Clone, Copy)]
@@ -186,7 +187,7 @@ pub fn run(call: &Call<'_>) -> io::Result<Finished> {
     let finished = Finished {
         status: status
             .code()
-            .or_else(|| status.signal().map(|signal| 128 + signal))
+            .or_else(|| proc::exit_signal(status).map(|signal| 128 + signal))
             .unwrap_or(128),
         stdout: collect(stdout),
         stderr: collect(stderr),

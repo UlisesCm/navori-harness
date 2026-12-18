@@ -1,4 +1,12 @@
 //! `repo_registry` over a temp HOME: bytes, sorting, name refresh, prune, lock and delegations.
+#![cfg_attr(
+    not(unix),
+    allow(
+        unused_imports,
+        dead_code,
+        reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+    )
+)]
 #![allow(clippy::expect_used, reason = "test assertions")]
 
 use std::ffi::OsString;
@@ -21,7 +29,9 @@ impl Home {
         let dir = std::env::temp_dir().join(format!("navori-repo-reg-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("home");
-        let home = Self(fs::canonicalize(dir).expect("canonical home"));
+        let home = Self(PathBuf::from(crate::platform::paths::to_key(
+            &fs::canonicalize(dir).expect("canonical home"),
+        )));
         if let Some(text) = registry {
             fs::create_dir_all(home.0.join(".navori")).expect("navori dir");
             fs::write(home.registry(), text).expect("seed registry");
@@ -39,7 +49,8 @@ impl Home {
 
     /// A repo directory under the home, with or without its `navori.config.json`.
     fn repo(&self, name: &str, configured: bool) -> String {
-        let dir = self.0.join(name);
+        // `/` joins keep every path in the one form the registry stores.
+        let dir = PathBuf::from(format!("{}/{name}", self.0.display()));
         fs::create_dir_all(&dir).expect("repo dir");
         if configured {
             fs::write(dir.join("navori.config.json"), "{}").expect("config");
@@ -281,6 +292,7 @@ fn repo_registry_lock_timeout_delegates_and_leaves_the_lock_alone() {
     assert_eq!(home.text(), seed);
 }
 
+#[cfg(unix)]
 #[test]
 fn repo_registry_refresh_name_canonicalizes_a_symlinked_repo_path() {
     let home = Home::new(None);
@@ -301,6 +313,7 @@ fn repo_registry_refresh_name_canonicalizes_a_symlinked_repo_path() {
     let _ = Path::new(link);
 }
 
+#[cfg(unix)]
 #[test]
 fn repo_registry_write_truncates_in_place_keeping_the_mode_and_inode() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -322,6 +335,7 @@ fn repo_registry_write_truncates_in_place_keeping_the_mode_and_inode() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn repo_registry_write_goes_through_a_symlinked_registry_like_write_file_sync() {
     let home = Home::new(None);

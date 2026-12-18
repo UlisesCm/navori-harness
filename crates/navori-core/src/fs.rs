@@ -9,11 +9,13 @@
 
 use crate::contain::{self, GitHooksDir, Kind, RepoRoot, Scope, StoreRoot};
 use crate::fs_write;
+use crate::platform::errno;
+use crate::platform::fsmeta::{self, OpenOptionsModeExt as _};
+use crate::platform::rand;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// An open file of an [`Fs`].
@@ -247,7 +249,7 @@ impl RealFs {
     fn file(&mut self, file: FileId) -> io::Result<&mut File> {
         self.open
             .get_mut(&file)
-            .ok_or_else(|| io::Error::from_raw_os_error(errno::EBADF))
+            .ok_or_else(|| errno::error(errno::EBADF))
     }
 }
 
@@ -286,7 +288,7 @@ impl Fs for RealFs {
         self.open
             .remove(&file)
             .map(drop)
-            .ok_or_else(|| io::Error::from_raw_os_error(errno::EBADF))
+            .ok_or_else(|| errno::error(errno::EBADF))
     }
 
     fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
@@ -307,7 +309,7 @@ impl Fs for RealFs {
             scoped.remove_dir_all(path)
         } else {
             // `rmSync` on a directory without `recursive` throws `ERR_FS_EISDIR`.
-            Err(io::Error::from_raw_os_error(errno::EISDIR))
+            Err(errno::error(errno::EISDIR))
         };
         match result {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -324,7 +326,7 @@ impl Fs for RealFs {
     }
 
     fn chmod(&mut self, path: &Path, mode: u32) -> io::Result<()> {
-        fs_write::scoped(&self.scope).set_permissions(path, std::fs::Permissions::from_mode(mode))
+        fsmeta::set_mode_scoped(&fs_write::scoped(&self.scope), path, mode)
     }
 
     fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -371,7 +373,7 @@ impl RecordingFs {
         self.open
             .get(&file)
             .cloned()
-            .ok_or_else(|| io::Error::from_raw_os_error(errno::EBADF))
+            .ok_or_else(|| errno::error(errno::EBADF))
     }
 }
 
@@ -529,38 +531,6 @@ impl Syscall {
     }
 }
 
-/// The errno values the messages depend on: identical on Linux and macOS except where noted.
-mod errno {
-    pub const EPERM: i32 = 1;
-    pub const ENOENT: i32 = 2;
-    pub const EIO: i32 = 5;
-    pub const EBADF: i32 = 9;
-    pub const EACCES: i32 = 13;
-    pub const EBUSY: i32 = 16;
-    pub const EEXIST: i32 = 17;
-    pub const EXDEV: i32 = 18;
-    pub const ENOTDIR: i32 = 20;
-    pub const EISDIR: i32 = 21;
-    pub const EINVAL: i32 = 22;
-    pub const ENFILE: i32 = 23;
-    pub const EMFILE: i32 = 24;
-    pub const ETXTBSY: i32 = 26;
-    pub const ENOSPC: i32 = 28;
-    pub const EROFS: i32 = 30;
-    #[cfg(target_os = "linux")]
-    pub const ENAMETOOLONG: i32 = 36;
-    #[cfg(not(target_os = "linux"))]
-    pub const ENAMETOOLONG: i32 = 63;
-    #[cfg(target_os = "linux")]
-    pub const ELOOP: i32 = 40;
-    #[cfg(not(target_os = "linux"))]
-    pub const ELOOP: i32 = 62;
-    #[cfg(target_os = "linux")]
-    pub const ENOTEMPTY: i32 = 39;
-    #[cfg(not(target_os = "linux"))]
-    pub const ENOTEMPTY: i32 = 66;
-}
-
 /// `strerror(errno)`, the text `rmSync`'s C++ messages carry (same on Linux and macOS).
 fn strerror(raw: i32) -> Option<&'static str> {
     Some(match raw {
@@ -613,11 +583,11 @@ pub fn node_message(
     path: &Path,
     dest: Option<&Path>,
 ) -> String {
-    let Some((code, description)) = error.raw_os_error().and_then(uv_error) else {
+    let Some((code, description)) = errno::raw(error).and_then(uv_error) else {
         return error.to_string();
     };
     if syscall == Syscall::Rm {
-        let Some(text) = error.raw_os_error().and_then(strerror) else {
+        let Some(text) = errno::raw(error).and_then(strerror) else {
             return error.to_string();
         };
         let path = path.display();
@@ -641,7 +611,7 @@ fn friendly_fs_error(
     target: &Path,
 ) -> FsError {
     let target = target.display();
-    let message = match error.raw_os_error() {
+    let message = match errno::raw(error) {
         Some(errno::EACCES) => format!(
             "Cannot write {target}: permission denied. Check that you own the file and the parent directory is writable."
         ),
@@ -664,8 +634,7 @@ fn friendly_fs_error(
 /// `randomBytes(6).toString("hex")`: twelve hex digits from the OS.
 fn random_hex() -> String {
     let mut bytes = [0_u8; 6];
-    let filled = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
-    if filled.is_err() {
+    if rand::fill(&mut bytes).is_err() {
         // Uniqueness, not secrecy, is what the name needs: fall back to the std hasher's seed.
         use std::hash::{BuildHasher, RandomState};
         let seed = RandomState::new().hash_one(std::process::id());
@@ -800,7 +769,7 @@ pub mod fault {
             self.trace.push(op);
             match self.fail {
                 Some((k, nth, errno)) if k == kind && nth == seen => {
-                    Err(io::Error::from_raw_os_error(errno))
+                    Err(crate::platform::errno::error(errno))
                 }
                 _ => Ok(()),
             }
@@ -962,7 +931,7 @@ mod tests {
         let dest = Path::new("/r/a");
         let msg = |raw: i32, syscall: Syscall| {
             let to = (syscall == Syscall::Rename).then_some(dest);
-            friendly_fs_error(&io::Error::from_raw_os_error(raw), syscall, tmp, to, dest).message
+            friendly_fs_error(&errno::error(raw), syscall, tmp, to, dest).message
         };
         assert_eq!(
             msg(errno::EROFS, Syscall::Open),

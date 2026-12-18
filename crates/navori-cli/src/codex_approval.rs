@@ -161,6 +161,7 @@ mod tests {
 
     use std::fs;
     use std::io::{self, Cursor};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
     use std::process::Command;
@@ -208,6 +209,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     /// A host whose `git` hangs.
     fn hung_git_host(dir: &Path) -> Host {
         let bin = scratch("bin");
@@ -374,6 +376,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_hung_git_is_killed_by_the_inner_deadline_before_the_outer_one() {
         let dir = repo();
@@ -400,6 +403,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_relay_over_a_hung_git_is_pending_at_the_outer_deadline_at_the_latest() {
         let dir = repo();

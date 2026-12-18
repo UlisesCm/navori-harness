@@ -95,7 +95,10 @@ fn a_free_lock_is_held_with_a_json_body_and_released_on_drop() {
     assert_eq!(value["v"], 1);
     assert_eq!(value["pid"], std::process::id());
     assert_eq!(value["job"], "gate full");
-    assert_eq!(value["worktree"], repo.0.to_str().expect("utf8"));
+    assert_eq!(
+        value["worktree"],
+        navori_core::platform::paths::to_key(&repo.0).as_str()
+    );
     let since = value["since"].as_str().expect("since");
     assert!(since.len() == 24 && since.ends_with('Z') && since.as_bytes()[19] == b'.');
     assert_eq!(guard.pid(), std::process::id());

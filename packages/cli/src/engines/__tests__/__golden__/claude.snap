@@ -5938,6 +5938,8 @@ rm_quote="[\"']?"                     # ONE optional quote, either flavour
 rm_var='\$'                           # `$VAR`, `${VAR}` — any variable
 rm_home='~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?'
 rm_root='/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?'
+# Windows (Git Bash): a drive root `C:` `C:/` `C:\` `/c` `/c/*`, and the system trees below it.
+rm_drive='[a-zA-Z]:[/\\]?\*?|/[a-zA-Z]/?\*?|([a-zA-Z]:|/[a-zA-Z])[/\\](Windows|Users|ProgramData)([/\\][^[:space:]/\\]*)?'
 rm_tmp='/private(/tmp)?|/tmp'         # scratch root: the root itself, never a child
 # The CLOSING quote is part of the ending, not an afterthought: without it the
 # rule read `rm -rf "/"` as "root, then a character that is not the end of the
@@ -5958,7 +5960,7 @@ rm_run_post="(^|[[:space:]])rm[[:space:]]+(${rm_arg})*${rm_quote}${rm_var}[^<>&[
 # Split in two (#1117) so each block carries the message it deserves: a root /
 # home / system / scratch-root target has NO safe route; a variable target does.
 if printf '%s' "$segments_rm" \
-  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_tmp})${rm_end})"; then
+  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_drive}|${rm_tmp})${rm_end})"; then
   block "recursive rm over root / home / system / scratch root" rm-root
 fi
 if printf '%s' "$segments_rm" \
@@ -6143,7 +6145,38 @@ if [ -n "${nv_project_dir:-}" ]; then
   # Strip a trailing slash before escaping: a trailing `/` would otherwise
   # need a doubled `//` to line up with `/${managed_path}` below and silently
   # stop matching (round 2 review, informational note 1).
-  cpd_literal=$(printf '%s' "${nv_project_dir%/}" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g')
+  # A Windows drive project is also spelled C:/x and /c/x (Git Bash): every spelling is matched,
+  # like `project_spellings` in the Rust twin. A Unix project has the one spelling.
+  cpd_base=${nv_project_dir%/}
+  cpd_forms=$cpd_base
+  cpd_drive=
+  case $cpd_base in
+    /[A-Za-z]|/[A-Za-z]/*)
+      # Parameter expansion only: the hook's tools are sed, tr, grep and awk (no cut, no paste).
+      cpd_tail=${cpd_base#??}
+      cpd_letter=${cpd_base#/}
+      cpd_letter=${cpd_letter%"${cpd_letter#?}"}
+      cpd_drive="$(printf '%s' "$cpd_letter" | tr 'a-z' 'A-Z'):${cpd_tail:-/}" ;;
+  esac
+  cpd_slashed=$(printf '%s' "$cpd_base" | sed -E -e 's#\\#/#g' -e 's#^//\?/##')
+  if [ -z "$cpd_drive" ]; then
+    case $cpd_slashed in [A-Za-z]:/*) cpd_drive=$cpd_slashed ;; esac
+  fi
+  if [ -n "$cpd_drive" ]; then
+    cpd_msys="/$(printf '%s' "${cpd_drive%%:*}" | tr 'A-Z' 'a-z')${cpd_drive#??}"
+    for cpd_form in "$cpd_drive" "$cpd_slashed" "$cpd_msys"; do
+      case "
+$cpd_forms
+" in
+        *"
+$cpd_form
+"*) ;;
+        *) cpd_forms="$cpd_forms
+$cpd_form" ;;
+      esac
+    done
+  fi
+  cpd_literal=$(printf '%s\n' "$cpd_forms" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g' | tr '\n' '|' | sed 's#|$##')
   if [ "$nv_engine" = codex ]; then
     # The UNRESOLVED command substitution text itself — the exact form
     # `.codex/config.toml` uses for every hook command (build-config-toml.ts)
@@ -6155,8 +6188,20 @@ if [ -n "${nv_project_dir:-}" ]; then
     unresolved_prefix='\$\{?(CLAUDE_PROJECT_DIR|PWD)\}?|\$(\(|[[:space:]])pwd\)'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
-  if printf '%s' "$scan" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
-    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
+  # A Windows project: the same file is also written 'C:\proj\x', C:\\proj\\x, //?/C:/proj/x,
+  # /c/proj//x or /c/proj/./x. Fold those spellings in the ORIGINAL text (a backslash run to /, the
+  # //?/ prefix, // runs and /./) and rebuild the scan and the segments from it: `scan` has already
+  # turned each backslash into a space. Like `fold_windows_spellings` in the Rust twin. A Unix
+  # project is matched as it is.
+  scan_6b=$scan
+  segments_6b=$segments
+  if [ -n "$cpd_drive" ]; then
+    live_6b=$(printf '%s' "$live" | sed -E -e 's#\\+([^\\])#/\1#g' -e 's#//\?/##g' -e ':f' -e 's#//+#/#g' -e 's#/\./#/#g' -e 'tf')
+    scan_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$scan")
+    segments_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$segments")
+  fi
+  if printf '%s' "$scan_6b" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
+    || printf '%s' "$segments_6b" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
     block "$managed_rewrite_msg" managed-rewrite
   fi
 fi
@@ -6201,11 +6246,23 @@ fi
 # Paths are lexical against the tool cwd. Command-local directory changes,
 # dynamic operands and arbitrary filesystem aliases are outside this seatbelt.
 navori_copy_dest_safe() {
+  # NV_COPY_WINHOST=1 only on a Windows host (Git Bash, MSYS, Cygwin): only there is an MSYS root
+  # such as /c/proj a drive path; on Unix it is an ordinary directory.
+  nv_cd_winhost=0
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) nv_cd_winhost=1 ;; esac
   LC_ALL=C NV_COPY_ROOT=${nv_project_dir:-} NV_COPY_CWD="$(payload_field cwd)" \
-    NV_COPY_OWNED="$nv_owned_paths" awk '
+    NV_COPY_WINHOST=$nv_cd_winhost NV_COPY_OWNED="$nv_owned_paths" awk '
   function slashes(p) { if (windows) gsub(/\\/, "/", p); return p }
+  # Windows spellings of one path folded to the drive form: the //?/ verbatim prefix dropped, an
+  # MSYS /c/x turned into C:/x. Only in Windows mode.
+  function driveform(p) {
+    if (!windows) return p
+    if (substr(p,1,4) == "//?/") p = substr(p,5)
+    if (p ~ /^\/[A-Za-z](\/|$)/) p = toupper(substr(p,2,1)) ":" (length(p) > 2 ? substr(p,3) : "/")
+    return p
+  }
   function norm(p, context,    n,a,i,k,out) {
-    p = slashes(p)
+    p = driveform(slashes(p))
     if (index(p, "${CLAUDE_PROJECT_DIR}") == 1)
       p = root substr(p, 22)
     else if (index(p, "$CLAUDE_PROJECT_DIR") == 1)
@@ -6413,8 +6470,8 @@ navori_copy_dest_safe() {
     if (root == "") root = ENVIRON["PWD"]
     # Backslashes are separators only for Windows roots; on Unix they may
     # be literal filename characters inside shell quotes.
-    windows = (root ~ /^[A-Za-z]:/ || substr(root,1,2) == "\\\\")
-    root = slashes(root); cwd = slashes(ENVIRON["NV_COPY_CWD"])
+    windows = (root ~ /^[A-Za-z]:/ || substr(root,1,2) == "\\\\" || (ENVIRON["NV_COPY_WINHOST"] == "1" && root ~ /^\/[A-Za-z](\/|$)/))
+    root = driveform(slashes(root)); cwd = driveform(slashes(ENVIRON["NV_COPY_CWD"]))
     # Use the same conservative spelling when Claude supplies the lexical root.
     if (root ~ /^\/(var|tmp)(\/|$)/) root = "/private" root
     if (cwd == "") cwd = root

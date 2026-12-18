@@ -8,7 +8,6 @@
 //! ([`describe_entrypoint`]) is the native replacement of `process.argv[1]`.
 
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -18,6 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::content_identity::hex;
 use crate::diagnose::doctor_machine::Host;
+use crate::platform::{env, fsmeta, proc};
 use crate::posix;
 use crate::process::{Failure, Request};
 
@@ -132,23 +132,21 @@ fn version_failure(failure: &Failure, stderr: &str) -> String {
 /// `inspectPathCli(name)`: the first `PATH` entry holding an executable regular file `name` is run
 /// with `--version` and the walk stops there, whatever the answer.
 fn inspect_path_cli(host: &Host<'_>, name: &str) -> CliObservation {
-    let Some(path) = host
-        .env
-        .iter()
-        .rev()
-        .find(|(key, _)| key == "PATH")
-        .map(|(_, value)| value.to_string_lossy().into_owned())
-    else {
+    let Some(path) = env::get(host.env, "PATH") else {
         return CliObservation::missing();
     };
-    for dir in path.split(':').filter(|dir| !dir.is_empty()) {
-        let candidate = posix::join(&[dir, name]);
+    let extensions = proc::path_extensions(host.env);
+    for (dir, ext) in std::env::split_paths(path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .flat_map(|dir| extensions.iter().map(move |ext| (dir.clone(), ext)))
+    {
+        let candidate = posix::join(&[&dir.to_string_lossy(), &format!("{name}{ext}")]);
         let resolved = host.process_cwd.join(&candidate);
         let denied = || CliObservation::unverified(&candidate, None, "permission denied");
         match std::fs::metadata(&resolved) {
             Ok(meta) if meta.is_file() => {
                 // `accessSync(X_OK)` failing with `EACCES` ends the walk without a spawn.
-                if meta.permissions().mode() & 0o111 == 0 {
+                if fsmeta::is_executable(&meta) == Some(false) {
                     return denied();
                 }
             }
@@ -239,8 +237,18 @@ pub fn describe_entrypoint(invoked: Option<&Path>) -> Entrypoint {
 
 #[cfg(test)]
 mod tests {
+    #![cfg_attr(
+        not(unix),
+        allow(
+            unused_imports,
+            dead_code,
+            reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+        )
+    )]
     use std::ffi::OsString;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
+    #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt as _;
     use std::path::Path;
     use std::process::ExitStatus;
@@ -255,7 +263,9 @@ mod tests {
     /// Keeps `program args` of every call; every call succeeds.
     struct Calls(Mutex<Vec<String>>);
 
+    #[cfg(unix)]
     impl ProcessRunner for Calls {
+        #[cfg(unix)]
         fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
             if let Ok(mut calls) = self.0.lock() {
                 calls.push(format!("{} {}", request.program, request.args.join(" ")));
@@ -275,6 +285,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
     fn tool(dir: &Path, name: &str, mode: u32) {
         let path = dir.join(name);
         let _ = std::fs::write(&path, "#!/bin/sh\n");
@@ -282,6 +293,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn a_native_run_repeats_the_git_head_and_the_cli_probes_in_order() {
         let (first, second) = (dir("first"), dir("second"));
@@ -325,6 +337,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn a_cli_absent_from_path_is_missing() {
         let empty = dir("empty");
@@ -378,6 +391,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn the_entrypoint_is_hashed_from_the_file_it_resolved() {
         let root = dir("entry");

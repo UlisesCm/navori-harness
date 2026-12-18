@@ -2,7 +2,7 @@
 //! `gh` on `PATH` (a script that answers from files and logs `pr merge`), a local bare origin, a
 //! main checkout that consented, a lease, and a linked worktree whose review and receipt are
 //! produced by the real `navori receipt` commands.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

@@ -269,6 +269,19 @@ PII egress (#1445). The rule "never send the user's personal data to an external
 - **No model downgrade with an old catalog:** a catalog written by an older Codex client does not lower the model already rendered. A `previous` from the same family with a higher version than the catalog is preserved.
 - **Engram write guard for subagents:** `engram-write-guard` applies a role policy. `auditor` reads and saves (`mem_save`); `implementer`, `reviewer`, and `scout` only read; `architect` and `scribe` have no access; all others are read-only. Denied access exits with `exit 2`. Without `jq` or `node`, the hook also blocks; in repositories without engram it is inert.
 
+### 6.3 Windows (win32)
+
+- **Opt-in and floor.** `win32` must be listed in `project.platforms`. `render --apply`, `init` and `sync --apply` exit 69 before any write when a Windows host does not list it, or when it is listed and Claude Code is missing or older than 2.1.295.
+- **Shell lane.** Command hooks run through Git Bash (`"shell": "bash"`) with `"onFailure": "block"`, so a hook that fails to run blocks the call.
+- **Native hook defers (D6).** On Windows the facts probe is off, so the native hook defers and the shell guard `guard-destructive.sh` decides. The Rust twin is tested for parity with the shell.
+- **Drive-path spellings.** `C:\`, `C:/`, `/c/` and `\\?\C:\` fold to one form in the copy-destination check (on Windows hosts) and in rule 6b, redirect or `tee` onto managed paths (when the project root is a drive path), in both the shell and Rust. Rule 6b also matches quoted single-backslash spellings.
+- **PowerShell and cmd.** The PowerShell tool gets an `ask` rule. `cmd`, `pwsh` and `powershell` invoked through Bash are asked, and denied where an `allow` would run them unasked.
+- **`.gitattributes` block.** Rendered only under win32; user lines are kept. Removing the block when win32 is dropped is not implemented yet.
+- **Declared limits.**
+  - Rule `rm_drive` also blocks `rm` targets such as `a:` or `C:\Windows` on Unix, because the pattern is shared.
+  - Rules `rm_root` and `rm_home` do not cover drive roots such as `C:/`. Widening them needs the shell and Rust rules changed together.
+  - Rule 6b's Rust branch has no end-to-end test of its own. Its fold is tested against the hook's live `sed` line; the end-to-end test is Unix-only and needs `jq`.
+
 ## 7. Retiring plugins
 
 A retired plugin (`RETIRED_PLUGINS`, in [render/plugins.rs](../crates/navori-core/src/render/plugins.rs)) no longer has a manifest, so nothing can re-render its scripts to compare bytes. The verdict comes from the file itself and who can still call it. The policy lives in [render/retirements.rs](../crates/navori-core/src/render/retirements.rs) and is shared by three deletion sites: the Claude sweep, the `.codex/scripts` sweep, and `render --prune`. A path is deleted only when `retiredAssetKeepReason` returns `null`; otherwise it is preserved, render warns with the reason, and `doctor` reports it.

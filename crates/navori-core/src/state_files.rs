@@ -17,6 +17,7 @@ use regex::Regex;
 use crate::fs::{Fs, Syscall, node_message};
 use crate::js_json::JsValue;
 use crate::js_re::non_ws;
+use crate::platform::paths;
 use crate::posix::{js_trim, relative, resolve};
 
 /// `FEATURE_SLUG`.
@@ -60,6 +61,13 @@ pub struct StateRoot {
 
 fn utf8(path: &Path) -> Refused<String> {
     path.to_str().map(str::to_owned).ok_or(Refusal::Unmodeled)
+}
+
+/// The canonical comparison key of `path`: symlinks resolved, `/` separators, no `\\?\` prefix.
+fn canonical_of(path: &Path) -> Refused<String> {
+    let real = fs::canonicalize(path).map_err(|_| Refusal::Unmodeled)?;
+    utf8(&real)?;
+    paths::canonical_key(&real).map_err(|_| Refusal::Unmodeled)
 }
 
 fn exists(path: &str) -> bool {
@@ -108,8 +116,14 @@ fn lstat_message(error: &io::Error, path: &str) -> Refused<String> {
 /// The message the TS throws, or [`Refusal::Unmodeled`].
 pub fn checkout_root(cwd: &str, process_cwd: &str) -> Result<String, Refusal> {
     let requested = resolve(process_cwd, cwd);
+    // A Windows drive path starts at its drive (`C:`), not at `/C:`.
+    let drive = requested.as_bytes().get(1) == Some(&b':');
     let mut current = String::new();
-    for part in requested.split('/').filter(|p| !p.is_empty()) {
+    for (index, part) in requested.split('/').filter(|p| !p.is_empty()).enumerate() {
+        if drive && index == 0 {
+            current = part.to_owned();
+            continue;
+        }
         current = format!("{current}/{part}");
         match fs::symlink_metadata(&current) {
             Ok(meta) if meta.file_type().is_symlink() => {
@@ -130,8 +144,8 @@ pub fn checkout_root(cwd: &str, process_cwd: &str) -> Result<String, Refusal> {
         return message(format!("--cwd is not a Git checkout: {cwd}"));
     }
     let top = std::str::from_utf8(&output.stdout).map_err(|_| Refusal::Unmodeled)?;
-    let canonical = utf8(&fs::canonicalize(js_trim(top)).map_err(|_| Refusal::Unmodeled)?)?;
-    let physical = utf8(&fs::canonicalize(&requested).map_err(|_| Refusal::Unmodeled)?)?;
+    let canonical = canonical_of(Path::new(js_trim(top)))?;
+    let physical = canonical_of(Path::new(&requested))?;
     if escapes(&relative(&canonical, &physical)) {
         return message(format!("--cwd is outside its Git checkout: {cwd}"));
     }
@@ -140,7 +154,7 @@ pub fn checkout_root(cwd: &str, process_cwd: &str) -> Result<String, Refusal> {
 
 /// `containedDir(root, value)`: `(path, dir)`.
 fn contained_dir(root: &str, value: &str) -> Refused<(String, String)> {
-    let absolute = value.starts_with('/');
+    let absolute = crate::posix::is_absolute(value);
     if !absolute && value.split(['/', '\\']).any(|part| part == "..") {
         return message(format!("state directory contains traversal: {value}"));
     }

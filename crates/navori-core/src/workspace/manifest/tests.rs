@@ -1,8 +1,17 @@
 //! Round trips of every key, unknown ones included, validation issues, and the atomic write.
+#![cfg_attr(
+    not(unix),
+    allow(
+        unused_imports,
+        dead_code,
+        reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+    )
+)]
 #![allow(clippy::expect_used, reason = "test assertions")]
 
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -240,6 +249,7 @@ fn plugins_keep_javascript_key_order() {
     assert_eq!(keys, ["2", "b", "a"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn write_creates_the_tree_and_the_file_is_0644() {
     let temp = Temp::new("write");

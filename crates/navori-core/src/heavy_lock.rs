@@ -19,11 +19,11 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write as _};
-use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use crate::platform::{os_str, proc};
 use crate::process::Env;
 
 /// `NAVORI_HEAVY_LOCK=off` skips the lock.
@@ -90,7 +90,7 @@ impl Drop for Guard {
 fn var<'a>(env: &'a Env, key: &str) -> Option<&'a OsString> {
     env.iter()
         .rev()
-        .find(|(name, _)| name.as_bytes() == key.as_bytes())
+        .find(|(name, _)| os_str::to_bytes(name) == key.as_bytes())
         .map(|(_, value)| value)
 }
 
@@ -275,26 +275,13 @@ fn locate(cwd: &Path) -> Option<(String, PathBuf)> {
     let mut lines = text.lines();
     let top = fs::canonicalize(lines.next()?).ok()?;
     let common = fs::canonicalize(lines.next()?).ok()?;
-    Some((top.to_str()?.to_owned(), common))
+    Some((crate::platform::paths::to_key_strict(&top)?, common))
 }
 
-/// Whether `pid` is a live process. Asking `ps` rather than `kill(2)` keeps the crate free of
-/// `unsafe`; a failure to ask counts as alive, the conservative answer. `/bin/ps` is tried first so
-/// a `PATH` without `ps` does not make every dead holder immortal.
+/// Whether `pid` is a live process; see [`proc::pid_alive`] (a failure to ask counts as alive, the
+/// conservative answer).
 fn alive(pid: u32) -> bool {
-    let ask = |program: &str| {
-        Command::new(program)
-            .args(["-p", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-    };
-    match ask("/bin/ps") {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => ask("ps"),
-        other => other,
-    }
-    .map_or(true, |status| status.success())
+    proc::pid_alive(pid)
 }
 
 /// `toISOString()`: exactly three fractional digits and `Z`, as the TS twin writes `since`.

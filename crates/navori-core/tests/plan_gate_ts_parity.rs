@@ -13,6 +13,7 @@
 //! nothing is recomputed with the Rust formula. The root must be its own canonical path (the gate
 //! hashes the real path): that holds on Linux; where `/tmp` is a symlink (macOS) those cases are
 //! skipped and counted, and Linux CI is the host that replays them.
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     clippy::expect_used,

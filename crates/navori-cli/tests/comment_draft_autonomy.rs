@@ -54,7 +54,10 @@ struct World {
 impl World {
     /// A main checkout on `dev` with a pushed `origin` and the flight rules; no consent yet.
     fn new(name: &str) -> Result<Self, Box<dyn Error>> {
-        let root = fs::canonicalize(env!("CARGO_TARGET_TMPDIR"))?.join(format!(
+        let root = navori_core::platform::paths::canonical_path(std::path::Path::new(env!(
+            "CARGO_TARGET_TMPDIR"
+        )))?
+        .join(format!(
             "comment-draft-autonomy-{name}-{}",
             std::process::id()
         ));
@@ -252,7 +255,10 @@ fn no_consent_a_stale_one_or_a_lower_level_give_no_grant() -> TestResult {
 
 #[test]
 fn the_grant_never_applies_outside_a_repo() -> TestResult {
-    let dir = fs::canonicalize(env!("CARGO_TARGET_TMPDIR"))?.join(format!(
+    let dir = navori_core::platform::paths::canonical_path(std::path::Path::new(env!(
+        "CARGO_TARGET_TMPDIR"
+    )))?
+    .join(format!(
         "comment-draft-autonomy-norepo-{}",
         std::process::id()
     ));

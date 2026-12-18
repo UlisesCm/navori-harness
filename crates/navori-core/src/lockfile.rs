@@ -98,6 +98,11 @@ pub fn with_file_lock<T>(
                 break file;
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            // Windows answers "access denied" while the holder's lock file is being deleted: that
+            // is contention too, so wait and retry until the timeout.
+            Err(error)
+                if error.kind() == io::ErrorKind::PermissionDenied
+                    && crate::platform::host::is_windows() => {}
             Err(error) => return Err(LockError::Io(error)),
         }
         match is_stale(lock_path, options.stale) {
