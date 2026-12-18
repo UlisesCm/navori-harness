@@ -687,19 +687,26 @@ fn a_ci_receipt_reads_back_as_ci() {
             .unwrap_or_default()
             .contains(" gate=ci ")
     );
-    let (read, _) = same(
-        &t,
-        &Call {
-            json: true,
-            ..check()
-        },
-    );
+    let json = Call {
+        json: true,
+        ..check()
+    };
+    // The pinned TS reports a ci receipt as `STALE: gate`; Rust reads it as fresh.
+    let (read, plain) = if support::declared("ci-receipt-gate-fresh") {
+        (
+            rust(&t, &json).expect("Rust answers natively"),
+            rust(&t, &check()).expect("Rust answers natively"),
+        )
+    } else {
+        (same(&t, &json).0, same(&t, &check()).0)
+    };
     assert!(
         read.stdout.contains("\"gateKind\":\"ci\""),
         "{}",
         read.stdout
     );
-    same(&t, &check());
+    assert!(read.stdout.contains("\"fresh\":true"), "{}", read.stdout);
+    assert_eq!((plain.stdout.as_str(), plain.code), ("OK\n", 0));
     let undeclared = checkout(Origin::None, false, false);
     let (refused, _) = same(&undeclared, &gate_ran("ci"));
     assert!(

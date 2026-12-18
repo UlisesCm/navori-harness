@@ -828,6 +828,7 @@ mod tests {
         assert!(governing_full_gate(Some("a"), "a", || Err::<Option<String>, _>("boom")).is_ok());
     }
 
+    // Divergence: ci-receipt-gate-fresh
     #[test]
     fn a_ci_header_is_fresh_on_the_gate_axis() {
         assert!(gate_is_fresh(Some(CI_GATE), "abc"));

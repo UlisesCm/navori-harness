@@ -939,5 +939,18 @@
       "receipt:group-unknown-help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
       "surface:receipt_--help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1"
     }
+  },
+  {
+    "id": "ci-receipt-gate-fresh",
+    "ref": "#2145",
+    "introducedBy": "4a86b250a089b51f96ad1cf5700e663631a2b7e6",
+    "reason": "A receipt signed with --gate-ran ci is fresh on the gate axis (its freshness is the `receipt ci` evidence on the head; inputs are still compared), so receipt check prints OK and navori merge accepts it; the pinned TS compares gate=ci with the full-gate hash and reports STALE: gate.",
+    "kind": "module",
+    "tests": [
+      "receipt_sign_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/diagnose/receipt.rs::a_ci_header_is_fresh_on_the_gate_axis"
+    ]
   }
 ]
