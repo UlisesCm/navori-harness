@@ -1102,7 +1102,10 @@ mod tests {
         // A moved main checkout: the consent names another one.
         let original = std::fs::read_to_string(&path).expect("consent");
         let moved = original.replace(
-            &format!("\"directorCheckout\": \"{}\"", id.main_checkout.display()),
+            &format!(
+                "\"directorCheckout\": {}",
+                Value::String(id.main_checkout.display().to_string())
+            ),
             "\"directorCheckout\": \"/elsewhere\"",
         );
         assert_ne!(moved, original);

@@ -7,14 +7,12 @@
 //! carries no absolute path and no remote URL: the checkout is relative to `HOME` (`~/…`).
 //! Writing is best effort: a failure never fails the operation that was logged.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use super::consent::Component;
 use super::{RepoIdentity, identity, now_rfc3339, store_root};
-use crate::fs_write::OpenWrite as _;
 
 /// File name inside the repo's store directory.
 pub const LOG_FILE: &str = "consent-log.jsonl";
@@ -81,11 +79,19 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         crate::platform::fsmeta::dir_private(dir)?;
     }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open_write(path)?;
-    file.write_all(format!("{line}\n").as_bytes())
+    // Read + atomic rewrite: the log is small and a concurrent append is rare enough to accept.
+    let mut content = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    content.extend_from_slice(line.as_bytes());
+    content.push(b'\n');
+    crate::atomic::write_file_atomic(
+        &crate::contain::Scope::Unscoped("per-user autonomy consent log"),
+        path,
+        &content,
+    )
 }
 
 /// Appends one line for `event` done in `checkout`. Best effort: a failure is returned for a
