@@ -14,6 +14,7 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use navori_core::autonomy::consent::{self, DefaultBranchError, PrepareError, Prepared, State};
+use navori_core::autonomy::consent_log;
 use navori_core::autonomy::flight_rules::{self, Class, InitError};
 use navori_core::autonomy::{self, Mode};
 
@@ -27,6 +28,12 @@ const CWD: ArgDef = ArgDef {
     name: "cwd",
     kind: ArgKind::String,
     description: "Project directory (default: current)",
+};
+
+const LOG: ArgDef = ArgDef {
+    name: "log",
+    kind: ArgKind::Boolean,
+    description: "Print the consent state changes recorded for this repo",
 };
 
 const INIT: CommandDef = CommandDef {
@@ -53,7 +60,7 @@ const REVOKE: CommandDef = CommandDef {
 const STATUS: CommandDef = CommandDef {
     name: "status",
     description: "Show the effective autonomy level and the state of the consent",
-    args: &[CWD],
+    args: &[CWD, LOG],
     sub_commands: &[],
 };
 
@@ -200,7 +207,12 @@ fn run(args: &[OsString], row: Row, ask: &mut dyn Ask, env: &Env) -> Output {
     if help {
         return Output::usage(def, AUTONOMY_PARENT, None);
     }
-    let Some(options) = parse_leaf(&rest[at + 1..], &["cwd"], &[]) else {
+    let booleans: &[&'static str] = if leaf_row == Row::Status {
+        &["log"]
+    } else {
+        &[]
+    };
+    let Some(options) = parse_leaf(&rest[at + 1..], &["cwd"], booleans) else {
         return usage_error(def, AUTONOMY_PARENT, "Invalid arguments.".to_owned());
     };
     let cwd = match options.get("cwd") {
@@ -214,6 +226,7 @@ fn run(args: &[OsString], row: Row, ask: &mut dyn Ask, env: &Env) -> Output {
         Row::Init => init(&cwd),
         Row::Consent => consent_command(&cwd, ask, env),
         Row::Revoke => revoke_command(&cwd, env),
+        Row::Status if options.flag("log") => status_log(&cwd, env),
         Row::Status => status(&cwd, env),
         Row::Group => Output::usage(&AUTONOMY, ROOT, None),
     }
@@ -357,6 +370,24 @@ fn revoke_command(cwd: &Path, env: &Env) -> Output {
             ..Output::default()
         },
         Err(error) => fail(format!("navori autonomy revoke: {error}\n")),
+    }
+}
+
+/// `status --log`: the recorded consent state changes, one JSON line each.
+fn status_log(cwd: &Path, env: &Env) -> Output {
+    let Some(home) = &env.home else {
+        return fail("navori: HOME is not an absolute path\n".to_owned());
+    };
+    match consent_log::read(cwd, home) {
+        Ok(lines) if lines.is_empty() => Output {
+            stdout: "no consent state changes recorded\n".to_owned(),
+            ..Output::default()
+        },
+        Ok(lines) => Output {
+            stdout: lines.iter().map(|line| format!("{line}\n")).collect(),
+            ..Output::default()
+        },
+        Err(error) => fail(format!("navori autonomy status: {error}\n")),
     }
 }
 

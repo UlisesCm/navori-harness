@@ -29,7 +29,7 @@ use serde_json::{Map, Value, json};
 
 use super::flight_rules::{self, Class, FlightRules, FlightRulesError, OWNER_FLOOR};
 use super::{
-    Autonomy, AutonomyError, IdentityError, KnownRed, Mode, RepoIdentity, identity,
+    Autonomy, AutonomyError, IdentityError, KnownRed, Mode, RepoIdentity, consent_log, identity,
     known_reds_of_base, sha256_hex, store_root,
 };
 use crate::atomic;
@@ -81,9 +81,10 @@ impl Component {
         }
     }
 
-    /// Whether a stale consent for this component is deleted by [`reconcile`]. True only for facts
-    /// that are the same in every worktree and every binary; the rest only grant nothing for the
-    /// call that observed them.
+    /// Whether a stale consent for this component may be deleted by [`reconcile`]. True only for
+    /// facts that are the same in every worktree and every binary; the rest only grant nothing for
+    /// the call that observed them. `Checkout` and `File` also need the main checkout and an
+    /// undegraded identity (see `deletion_allowed`).
     #[must_use]
     pub const fn deletes(self) -> bool {
         matches!(
@@ -518,13 +519,29 @@ fn check_policy(
         .and_then(|why| stale(Component::KnownReds, why))
 }
 
+/// Whether a stale `component` may delete the shared file from the checkout `id` describes.
+/// The component must be one that [`Component::deletes`] marks, and `Checkout` and `File` add a
+/// condition: they delete only from the main checkout (never a linked worktree, whose view of the
+/// repo is partial) and only when the identity was resolved without degrading.
+fn deletion_allowed(id: &RepoIdentity, component: Component) -> bool {
+    match component {
+        Component::Checkout | Component::File => !id.linked && !id.degraded,
+        other => other.deletes(),
+    }
+}
+
 /// [`effective`] for an explicit navori `version`, with the detail of a stale state.
 fn evaluate(checkout: &Path, home: &Path, version: &str) -> Evaluation {
     let Ok(id) = identity(checkout) else {
         return Evaluation::missing();
     };
-    let Some(path) = locate(home, &id, CONSENT_FILE) else {
-        return if locate(home, &id, LEGACY_CONSENT_FILE).is_some() {
+    evaluate_for(checkout, &id, home, version)
+}
+
+/// [`evaluate`] for an identity already resolved.
+fn evaluate_for(checkout: &Path, id: &RepoIdentity, home: &Path, version: &str) -> Evaluation {
+    let Some(path) = locate(home, id, CONSENT_FILE) else {
+        return if locate(home, id, LEGACY_CONSENT_FILE).is_some() {
             Evaluation::stale(
                 Component::Version,
                 None,
@@ -535,15 +552,28 @@ fn evaluate(checkout: &Path, home: &Path, version: &str) -> Evaluation {
             Evaluation::missing()
         };
     };
-    let Some(consent) = std::fs::read(&path)
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        // A read error that is not a missing file says nothing about the file: grant nothing,
+        // delete nothing.
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Evaluation::stale(
+                Component::File,
+                Some(&path),
+                false,
+                format!("the consent file cannot be read: {error}"),
+            );
+        }
+        Err(_) => return Evaluation::missing(),
+    };
+    let Some(consent) = serde_json::from_slice::<Value>(&bytes)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|value| Consent::from_json(&value))
     else {
         return Evaluation::stale(
             Component::File,
             Some(&path),
-            true,
+            deletion_allowed(id, Component::File),
             "the consent file is unreadable".to_owned(),
         );
     };
@@ -566,9 +596,14 @@ fn evaluate(checkout: &Path, home: &Path, version: &str) -> Evaluation {
         None
     };
     if let Some((component, why)) = repo_level {
-        return Evaluation::stale(component, Some(&path), component.deletes(), why.to_owned());
+        return Evaluation::stale(
+            component,
+            Some(&path),
+            deletion_allowed(id, component),
+            why.to_owned(),
+        );
     }
-    check_policy(checkout, &id, &consent, &path, version).unwrap_or_else(|| Evaluation {
+    check_policy(checkout, id, &consent, &path, version).unwrap_or_else(|| Evaluation {
         effective: Effective {
             level: consent.level,
             state: State::Valid,
@@ -610,9 +645,27 @@ fn reconcile_as(checkout: &Path, home: &Path, version: &str) -> Reconciled {
     let mut deletion_error = None;
     if effective.delete
         && let Some(path) = &effective.consent_path
-        && let Err(error) = delete(path)
     {
-        deletion_error = Some(format!("cannot delete {}: {error}", path.display()));
+        match delete(path) {
+            Ok(true) => {
+                if let State::Stale(component) = effective.state
+                    && let Ok(id) = identity(checkout)
+                {
+                    // Best effort: a log failure never fails the reconcile.
+                    let _ = consent_log::record(
+                        home,
+                        &id,
+                        checkout,
+                        consent_log::Event::Deleted,
+                        Some(component),
+                    );
+                }
+            }
+            Ok(false) => {}
+            Err(error) => {
+                deletion_error = Some(format!("cannot delete {}: {error}", path.display()));
+            }
+        }
     }
     Reconciled {
         effective,
@@ -640,6 +693,10 @@ pub fn revoke(checkout: &Path, home: &Path) -> Result<Vec<PathBuf>, String> {
                 Err(error) => return Err(format!("cannot delete {}: {error}", path.display())),
             }
         }
+    }
+    if !removed.is_empty() {
+        // Best effort: a log failure never fails the revoke.
+        let _ = consent_log::record(home, &id, &id.toplevel, consent_log::Event::Revoked, None);
     }
     Ok(removed)
 }
@@ -828,6 +885,14 @@ impl Prepared {
                 ))
             })?;
         }
+        // Best effort: a log failure never fails the consent.
+        let _ = consent_log::record(
+            home,
+            &self.identity,
+            &self.checkout,
+            consent_log::Event::Granted,
+            None,
+        );
         Ok(target)
     }
 }
@@ -999,6 +1064,155 @@ mod tests {
         let done = reconcile(&linked, &w.home);
         assert_eq!(done.effective.state, State::Stale(Component::Level));
         assert!(path.exists());
+    }
+
+    #[test]
+    fn autonomy_consent_linked_worktree_without_flight_rules_stays_valid_and_keeps_the_file() {
+        let w = world("wt-norules");
+        w.consent();
+        let path = w.consent_file();
+        // A commit without the flight rules: a worktree created from it never has the file.
+        git(&w.repo, &["rm", "-q", ".navori/flight-rules.json"]);
+        git(&w.repo, &["commit", "-qm", "drop rules"]);
+        let linked = w.linked("norules");
+        assert!(!flight_rules::path(&linked).exists());
+        let done = reconcile(&linked, &w.home);
+        assert_eq!(done.effective.state, State::Valid);
+        assert_eq!(done.effective.level, Mode::Orchestrated);
+        assert!(done.deletion_error.is_none());
+        assert!(path.exists(), "a worktree never deletes the shared consent");
+        // The same worktree with the file removed after checkout.
+        let other = w.linked("removed");
+        let _ = std::fs::remove_file(flight_rules::path(&other));
+        assert_eq!(reconcile(&other, &w.home).effective.state, State::Valid);
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn autonomy_consent_checkout_and_file_delete_only_from_an_undegraded_main_checkout() {
+        let w = world("deletion-guard");
+        w.consent();
+        let path = w.consent_file();
+        let id = identity(&w.repo).expect("identity");
+        assert!(!id.degraded && !id.linked);
+        let mut degraded = id.clone();
+        degraded.degraded = true;
+        let mut linked = id.clone();
+        linked.linked = true;
+        // A moved main checkout: the consent names another one.
+        let original = std::fs::read_to_string(&path).expect("consent");
+        let moved = original.replace(
+            &format!(
+                "\"directorCheckout\": {}",
+                Value::String(id.main_checkout.display().to_string())
+            ),
+            "\"directorCheckout\": \"/elsewhere\"",
+        );
+        assert_ne!(moved, original);
+        std::fs::write(&path, &moved).expect("moved");
+        let at = |id: &RepoIdentity| evaluate_for(&w.repo, id, &w.home, crate::STAMP_VERSION);
+        let main = at(&id);
+        assert_eq!(main.effective.state, State::Stale(Component::Checkout));
+        assert!(main.effective.delete);
+        for id in [&degraded, &linked] {
+            let skipped = at(id);
+            assert_eq!(skipped.effective.state, State::Stale(Component::Checkout));
+            assert!(!skipped.effective.delete, "{id:?}");
+        }
+        // A malformed file: same rule.
+        std::fs::write(&path, "not json").expect("corrupt");
+        assert!(at(&id).effective.delete);
+        for id in [&degraded, &linked] {
+            let skipped = at(id);
+            assert_eq!(skipped.effective.state, State::Stale(Component::File));
+            assert!(!skipped.effective.delete, "{id:?}");
+        }
+        // Remote and common dir stay the same in every worktree: unchanged behavior.
+        assert!(deletion_allowed(&linked, Component::Remote));
+        assert!(deletion_allowed(&degraded, Component::CommonDir));
+        assert!(!deletion_allowed(&id, Component::Level));
+        // The real path: a linked worktree keeps a malformed file, the main checkout deletes it.
+        let wt = w.linked("corrupt");
+        assert!(reconcile(&wt, &w.home).deletion_error.is_none());
+        assert!(path.exists(), "a linked worktree never deletes");
+        let done = reconcile(&w.repo, &w.home);
+        assert_eq!(done.effective.state, State::Stale(Component::File));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn autonomy_consent_a_read_error_other_than_not_found_grants_nothing_and_deletes_nothing() {
+        let w = world("read-error");
+        w.consent();
+        let path = w.consent_file();
+        std::fs::remove_file(&path).expect("rm");
+        // Reading a directory fails with an error that is not NotFound.
+        std::fs::create_dir(&path).expect("dir in place of the file");
+        let stale = w.effective();
+        assert_eq!(stale.state, State::Stale(Component::File));
+        assert_eq!(stale.level, Mode::Off);
+        assert!(!stale.delete);
+        let done = reconcile(&w.repo, &w.home);
+        assert!(done.deletion_error.is_none());
+        assert!(path.is_dir(), "nothing was deleted");
+        assert!(done.detail.expect("detail").contains("cannot be read"));
+    }
+
+    fn log_lines(w: &World) -> Vec<Value> {
+        let id = identity(&w.repo).expect("identity");
+        std::fs::read_to_string(consent_log::log_path(&w.home, &id))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("json line"))
+            .collect()
+    }
+
+    #[test]
+    fn autonomy_consent_log_records_each_state_change_and_effective_stays_pure() {
+        let w = world("log");
+        w.consent();
+        assert_eq!(w.effective().state, State::Valid);
+        let lines = log_lines(&w);
+        assert_eq!(lines.len(), 1, "effective() does not log");
+        assert_eq!(lines[0]["event"], "granted");
+        // A deletion by reconcile logs the component.
+        w.set_config(LOWER);
+        assert_eq!(w.effective().state, State::Stale(Component::Level));
+        assert_eq!(log_lines(&w).len(), 1);
+        let _ = reconcile(&w.repo, &w.home);
+        let lines = log_lines(&w);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            (lines[1]["event"].clone(), lines[1]["component"].clone()),
+            (json!("deleted"), json!("level"))
+        );
+        // A reconcile that deletes nothing logs nothing.
+        let _ = reconcile(&w.repo, &w.home);
+        assert_eq!(log_lines(&w).len(), 2);
+        w.set_config(CONFIG);
+        w.consent();
+        revoke(&w.repo, &w.home).expect("revokes");
+        let lines = log_lines(&w);
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[3]["event"], "revoked");
+        assert!(revoke(&w.repo, &w.home).expect("again").is_empty());
+        assert_eq!(log_lines(&w).len(), 4, "nothing revoked, nothing logged");
+        for line in &lines {
+            let checkout = line["checkout"].as_str().expect("checkout");
+            assert!(!checkout.starts_with('/'), "{checkout}");
+            assert!(line.get("remote").is_none());
+        }
+    }
+
+    #[test]
+    fn autonomy_consent_log_failure_never_fails_the_operation() {
+        let w = world("log-fail");
+        let id = identity(&w.repo).expect("identity");
+        // A directory in place of the log: every append fails.
+        std::fs::create_dir_all(consent_log::log_path(&w.home, &id)).expect("dir");
+        w.consent();
+        assert_eq!(w.effective().state, State::Valid);
+        assert_eq!(revoke(&w.repo, &w.home).expect("revokes").len(), 1);
     }
 
     #[test]
