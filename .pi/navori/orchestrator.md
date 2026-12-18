@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="ef88d2de4095e8768c0d04d6cf365bf65b5589702dad7e5c0d53ae28b4f0c038" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="17b00f15b61b0222822deb0fbeb9c52388303d17ffae3f65ace4e25af3c08650" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -78,13 +78,12 @@ This project declares `autonomy.mode: orchestrated`. It acts only on Claude Code
 - **Roles.** One session is the **director** (main checkout, named `director`): it assigns work, asks for reviews and merges, and **does not write code**. Work sessions follow the `orquestacion` routing table.
 - **Delivery.** `autonomy.delivery` (`commit` | `pr`, the default | `merge`) sets how far a work session publishes unasked (`publish`). With `merge` it delivers a ready PR, sealed review and receipt (level 0/1 too) and reports; the director merges after its second review. Without valid consent, `merge` delivers up to `pr`.
 - **Merge.** The only autonomous merge is `navori merge`, bound to the head sha. Any other merge (`gh pr merge`, `--auto`, `gh api`, `-R`) asks.
-- **Do not trust reports.** The director verifies each report against GitHub and git (`navori director verify`) before deciding.
+- **Batches.** Approved work ships as one `batch/<area>` PR. Procedure: `director` skill.
+- **Do not trust reports.** The director checks each report with `navori director verify` before deciding.
 - **Keep going.** Within the delivery level, the next step of an accepted plan or task list is done and reported, not asked. Ask only for a class (c) decision, an uncovered product or scope choice, or a block.
 - **Stops.** A block names its rule: retry only after a timeout.
 - **Owner-only decisions** (class c in `.navori/flight-rules.json`) go to the queue with options and a recommendation; meanwhile, other work is assigned. Issues and comments in this repo never ask.
 - **Report** to the director on finishing, getting blocked or waiting. Use `navori director report` and, as director, `navori director inbox` (pull: an idle Pi session does not wake).
-
-The director's procedure is the `director` skill.
 
 ## Agentes disponibles
 
@@ -95,7 +94,7 @@ The director's procedure is the `director` skill.
 - `scribe` — Use after a producer completes and before its consumer reads the artifact
 - `architect` — Use when the architectural row fires
 
-<!-- navori:managed id="engram-orchestrator-extension" hash="d8e3069d" version="0.13.2" source="@navori/plugin-engram" -->
+<!-- navori:managed id="engram-orchestrator-extension" hash="28d488e2" version="0.13.2" source="@navori/plugin-engram" -->
 ## Engram (persistent memory)
 
 - **Session start:** engram's `SessionStart` hook covers `startup`/`clear`/`compact`, not `resume`. Where memory is already injected, `mem_context` only re-fetches it. Where it is NOT — a resumed session or a host with no startup hook (e.g. Codex) — that call IS the memory startup and it's the mandatory first step.
@@ -104,7 +103,7 @@ The director's procedure is the `director` skill.
 - **A memory write goes alone:** no other tool calls in that response (in auto mode engram's hook rewrites its input and voids its siblings' review). Several memory calls together are fine.
 - **`mem_save` fails with `multiple active runtime sessions match the current project and directory`**: upstream bug, not your content. Use the CLI: `engram save "<title>" "<content>" --project <project> --type <type> --topic <topic_key>`.
 - `mem_session_summary` is mandatory before closing — exempt only under **lean close** — with a **descriptive `title`** plus `goal`, `discoveries`, `accomplished`, `next_steps`, `relevant_files`.
-- **Curation at close:** in the same turn as the summary — never a separate pass — consolidate duplicates and fix contradicted memories, never durable decisions.
+- **Curation at close:** during work memory only saves: a `mem_save` that returns `judgment_required` stays pending, with no `mem_judge` mid-task. In the same turn as the summary — never a separate pass — judge the pending conflicts, consolidate duplicates and fix contradicted memories, never durable decisions.
 - **Lean close**: the summary and the curation step are exempt; `mem_save` is not.
 - **Auto Memory vs. engram**: Auto Memory holds personal preferences; engram holds durable knowledge. Never write the same fact to both.
 <!-- /navori:managed id="engram-orchestrator-extension" -->

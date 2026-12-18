@@ -135,7 +135,7 @@ impl World {
         git(&world.repo, &["push", "-q", "origin", "dev"])?;
         consent::prepare(&world.repo)
             .map_err(|e| e.to_string())?
-            .commit(&world.home, Path::new(BIN), "2026-12-05T00:00:00Z")?;
+            .commit(&world.home, "2026-12-05T00:00:00Z")?;
         git(
             &world.repo,
             &[
@@ -261,6 +261,29 @@ impl World {
             &self.bin.join("gh"),
             &format!(
                 "#!/bin/sh\ncase \"$1 $2\" in\n  \"pr view\") cat '{stub}/pr.json' ;;\n  \"pr list\") cat '{stub}/list.json' ;;\n  *) exit 1 ;;\nesac\n"
+            ),
+        )
+    }
+
+    /// Adds `body` to the recorded PR and answers `issue view <n>` as open or closed.
+    fn gh_issues(&self, body: &str, open: &[u32], closed: &[u32]) -> TestResult {
+        let mut pr: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(self.stub.join("pr.json"))?)?;
+        pr["body"] = serde_json::Value::String(body.to_owned());
+        fs::write(self.stub.join("pr.json"), pr.to_string())?;
+        for (list, state) in [(open, "OPEN"), (closed, "CLOSED")] {
+            for number in list {
+                fs::write(
+                    self.stub.join(format!("issue-{number}.json")),
+                    format!(r#"{{"state":"{state}"}}"#),
+                )?;
+            }
+        }
+        let stub = self.stub.display();
+        executable(
+            &self.bin.join("gh"),
+            &format!(
+                "#!/bin/sh\ncase \"$1 $2\" in\n  \"pr view\") cat '{stub}/pr.json' ;;\n  \"pr list\") cat '{stub}/list.json' ;;\n  \"issue view\") cat '{stub}/issue-'\"$3\"'.json' ;;\n  *) exit 1 ;;\nesac\n"
             ),
         )
     }
@@ -616,6 +639,55 @@ fn verify_ready_checks_the_worktree_and_its_evidence() -> TestResult {
         "{}",
         text(&moved.stdout)
     );
+    Ok(())
+}
+
+#[test]
+fn director_verify_issue_needs_the_body_to_close_it_and_a_ready_claim_an_open_one() -> TestResult {
+    let w = World::new("verify-issue")?;
+    w.gh_issues("Batch.\n\nCloses #4\nFixes #5", &[4, 6], &[5])?;
+    let run = |args: &[&str]| {
+        let mut argv = vec!["director", "verify", "--pr", "9"];
+        argv.extend_from_slice(args);
+        w.run(&w.repo, &argv, Some(DIRECTOR))
+    };
+    // The body closes #4 and the issue is open: verified, and the line says what it closes.
+    let ok = run(&["--issue", "4"]);
+    assert_eq!(
+        text(&ok.stdout),
+        "closes: #4, #5\nverificado\n",
+        "{}",
+        text(&ok.stderr)
+    );
+    // #5 is named by the body but already closed; #6 is open but the body never closes it.
+    let bad = run(&["--issue", "5", "--issue", "6"]);
+    assert_eq!(bad.status.code(), Some(1));
+    assert_eq!(
+        text(&bad.stdout),
+        "closes: #4, #5\nno verificado: issue #5 is already closed; the PR body does not close #6 (Closes/Fixes/Resolves #6)\n"
+    );
+    // No --issue: the closes line is information and the verdict is unchanged.
+    assert_eq!(text(&run(&[]).stdout), "closes: #4, #5\nverificado\n");
+    // A merged claim reads the body only.
+    let on_origin = git_out(&w.repo, &["rev-parse", "dev"])?;
+    w.gh_pr("MERGED", "2026-12-05T10:00:00Z", &on_origin)?;
+    w.gh_issues("Closes #5", &[], &[5])?;
+    let merged = w.run(
+        &w.repo,
+        &[
+            "director", "verify", "--pr", "9", "--merged", "--issue", "5",
+        ],
+        Some(DIRECTOR),
+    );
+    assert_eq!(
+        text(&merged.stdout),
+        "closes: #5\nverificado\n",
+        "{}",
+        text(&merged.stderr)
+    );
+    let bad_number = run(&["--issue", "x"]);
+    assert_eq!(bad_number.status.code(), Some(1));
+    assert!(text(&bad_number.stderr).contains("--issue must be a number"));
     Ok(())
 }
 

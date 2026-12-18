@@ -61,7 +61,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     (
         "navori-core/src/autonomy/consent.rs",
         2,
-        "~/.navori/autonomy/<repo id>/consent.json (stale deletion) and its store directories",
+        "~/.navori/autonomy/<repo id>/consent.v2.json (the one deletion helper) and its store directories",
     ),
     (
         "navori-core/src/autonomy/decisions.rs",

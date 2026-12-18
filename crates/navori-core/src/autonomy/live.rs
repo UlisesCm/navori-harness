@@ -39,7 +39,7 @@ pub struct Live<'a> {
     pub checkout: &'a Path,
     /// An absolute `HOME`, or `None` (then nothing is granted).
     pub home: Option<&'a Path>,
-    /// The running binary, for the `binary` consent hash.
+    /// The running binary. Consent binds the navori version, not the binary, so nothing reads it.
     pub exe: Option<&'a Path>,
     /// The whole environment children run under.
     pub env: &'a Env,
@@ -270,7 +270,7 @@ fn pr_changed_paths(
 
 impl Live<'_> {
     /// The role facts. With `fetch`, the integration branches are fetched once the consent looks
-    /// valid, so the `knownReds` hash is checked against a fresh base (`navori merge`); without
+    /// valid, so the `knownReds` are checked against a fresh base (`navori merge`); without
     /// it nothing touches the network (`director log`).
     ///
     /// # Errors
@@ -285,7 +285,7 @@ impl Live<'_> {
             director_checkout: self.checkout.to_string_lossy().into_owned(),
             lease: LeaseOutcome::None,
         };
-        let (Some(home), Some(exe)) = (self.home, self.exe) else {
+        let Some(home) = self.home else {
             return Ok(missing("HOME is not an absolute path: nothing is granted"));
         };
         let Ok(id) = identity(self.checkout) else {
@@ -293,9 +293,8 @@ impl Live<'_> {
                 "this is not a git repository with an origin remote: without it there is no autonomy",
             ));
         };
-        let mut done = consent::reconcile(self.checkout, home, exe);
+        let mut done = consent::reconcile(self.checkout, home);
         if fetch && done.effective.state == State::Valid {
-            // The knownReds hash must be checked against a fresh base.
             if let Ok(Some(autonomy)) = super::read(self.checkout) {
                 for branch in &autonomy.integration_branches {
                     if !git_ok(self.checkout, &["fetch", "--quiet", "origin", branch]) {
@@ -305,7 +304,8 @@ impl Live<'_> {
                     }
                 }
             }
-            done = consent::reconcile(self.checkout, home, exe);
+            // The knownReds of the base must be checked against a fresh base.
+            done = consent::reconcile(self.checkout, home);
         }
         let at_checkout = !id.linked && id.toplevel == id.main_checkout;
         let checkout = id.main_checkout.to_string_lossy().into_owned();

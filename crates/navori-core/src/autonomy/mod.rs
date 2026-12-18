@@ -5,13 +5,12 @@
 //! inherited layer. Everything here is a seatbelt against skipping a step by accident, not a
 //! boundary: the agent runs as the same user. Rulesets and credentials are the boundary.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::str::FromStr as _;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 
 pub mod consent;
@@ -38,7 +37,7 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// The value as written in the config and in `consent.json`.
+    /// The value as written in the config and in the consent file.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -142,7 +141,7 @@ pub struct Autonomy {
     pub mode: Mode,
     /// How far the session delivers; `pr` when not declared.
     pub delivery: Delivery,
-    /// Whether `delivery` was written in the config (it only enters the consent hash then).
+    /// Whether `delivery` was written in the config.
     pub delivery_declared: bool,
     /// Exact branch names `navori merge` may target; never `main`.
     pub integration_branches: Vec<String>,
@@ -392,24 +391,6 @@ pub fn read(checkout: &Path) -> Result<Option<Autonomy>, AutonomyError> {
     }
 }
 
-fn reds_value(reds: &[KnownRed]) -> Value {
-    Value::Array(
-        reds.iter()
-            .map(|red| {
-                let mut entry = json!({
-                    "job": red.job,
-                    "issue": red.issue,
-                    "expires": red.expires,
-                });
-                if let (Some(workflow), Some(map)) = (&red.workflow, entry.as_object_mut()) {
-                    map.insert("workflow".to_owned(), Value::String(workflow.clone()));
-                }
-                entry
-            })
-            .collect(),
-    )
-}
-
 /// Hex sha256 of `bytes`.
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -417,38 +398,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-
-/// Hash of the subtree without `knownReds`, over canonical JSON (sorted keys, defaults applied).
-#[must_use]
-pub fn hash_autonomy(autonomy: &Autonomy) -> String {
-    let mut value = json!({
-        "mode": autonomy.mode.as_str(),
-        "integrationBranches": autonomy.integration_branches,
-        "mergeMethod": autonomy.merge_method.as_str(),
-    });
-    // Only when declared: consents given before `delivery` existed keep their hash.
-    if autonomy.delivery_declared
-        && let Value::Object(map) = &mut value
-    {
-        map.insert("delivery".to_owned(), json!(autonomy.delivery.as_str()));
-    }
-    sha256_hex(value.to_string().as_bytes())
-}
-
-/// Hash of the `knownReds` of each integration branch as read from `origin/<branch>`: the same
-/// copy `navori merge` reads, so the checkout's own list never counts. A branch whose copy cannot
-/// be read hashes as `null`.
-#[must_use]
-pub fn hash_known_reds(by_branch: &BTreeMap<String, Option<Vec<KnownRed>>>) -> String {
-    let mut map = Map::new();
-    for (branch, reds) in by_branch {
-        map.insert(
-            branch.clone(),
-            reds.as_deref().map_or(Value::Null, reds_value),
-        );
-    }
-    sha256_hex(Value::Object(map).to_string().as_bytes())
 }
 
 /// The `knownReds` of `origin/<branch>:navori.config.json`; `None` when that cannot be read or is
@@ -670,29 +619,6 @@ mod tests {
     }
 
     #[test]
-    fn autonomy_delivery_enters_the_hash_only_when_declared() {
-        let plain = read_value(r#"{"autonomy":{"mode":"orchestrated"}}"#)
-            .ok()
-            .flatten()
-            .expect("valid");
-        // The hash of a key without `delivery` is the pre-0076 one: its three fields, nothing else.
-        let legacy = json!({
-            "mode": "orchestrated",
-            "integrationBranches": Vec::<String>::new(),
-            "mergeMethod": "merge",
-        });
-        assert_eq!(
-            hash_autonomy(&plain),
-            sha256_hex(legacy.to_string().as_bytes())
-        );
-        let declared = read_value(r#"{"autonomy":{"mode":"orchestrated","delivery":"pr"}}"#)
-            .ok()
-            .flatten()
-            .expect("valid");
-        assert_ne!(hash_autonomy(&plain), hash_autonomy(&declared));
-    }
-
-    #[test]
     fn autonomy_valid_key_round_trips() {
         let text = r#"{"autonomy":{"mode":"orchestrated","integrationBranches":["dev"],
             "mergeMethod":"squash","knownReds":[{"workflow":"CI","job":"e2e","issue":12,
@@ -768,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn known_red_workflow_is_optional_and_hash_is_stable() {
+    fn known_red_workflow_is_optional() {
         let parse = |body: &str| {
             read_value(&format!(r#"{{"autonomy":{{"knownReds":[{body}]}}}}"#))
                 .ok()
@@ -780,48 +706,6 @@ mod tests {
         assert_eq!(reds[0].workflow, None);
         let reds = parse(r#"{"workflow":"CI","job":"e2e","issue":12,"expires":"2026-01-01"}"#);
         assert_eq!(reds[0].workflow.as_deref(), Some("CI"));
-        let by_branch = BTreeMap::from([("dev".to_owned(), Some(reds))]);
-        // Computed with the code before `workflow` became optional. It holds because serde_json
-        // sorts object keys (no `preserve_order` feature): enabling it would change every consent.
-        assert_eq!(
-            hash_known_reds(&by_branch),
-            "66f5bc8496da598a2feb4d78b5c41267bc44dabc531b6b556d073a0e0422a01e"
-        );
-        let bare = vec![KnownRed {
-            workflow: None,
-            job: "j".into(),
-            issue: 1,
-            expires: "2026-01-01".into(),
-        }];
-        assert_eq!(
-            reds_value(&bare).to_string(),
-            r#"[{"expires":"2026-01-01","issue":1,"job":"j"}]"#
-        );
-    }
-
-    #[test]
-    fn autonomy_hashes_ignore_known_reds_and_follow_the_base_copy() {
-        let base =
-            read_value(r#"{"autonomy":{"mode":"orchestrated","integrationBranches":["dev"]}}"#)
-                .ok()
-                .flatten()
-                .expect("valid");
-        let mut with_reds = base.clone();
-        with_reds.known_reds.push(KnownRed {
-            workflow: Some("CI".into()),
-            job: "j".into(),
-            issue: 1,
-            expires: "2026-01-01".into(),
-        });
-        assert_eq!(hash_autonomy(&base), hash_autonomy(&with_reds));
-        let mut other = base.clone();
-        other.mode = Mode::Routine;
-        assert_ne!(hash_autonomy(&base), hash_autonomy(&other));
-        let none = BTreeMap::from([("dev".to_owned(), Some(Vec::new()))]);
-        let some = BTreeMap::from([("dev".to_owned(), Some(with_reds.known_reds.clone()))]);
-        let unreadable = BTreeMap::from([("dev".to_owned(), None)]);
-        assert_ne!(hash_known_reds(&none), hash_known_reds(&some));
-        assert_ne!(hash_known_reds(&none), hash_known_reds(&unreadable));
     }
 
     #[test]

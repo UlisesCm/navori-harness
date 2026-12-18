@@ -17,7 +17,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr as _;
 
-use super::consent::{Component, State};
+use super::consent::State;
 use super::github::{CheckState, Pr};
 use super::{Autonomy, KnownRed, MergeMethod, Mode};
 
@@ -28,8 +28,6 @@ pub enum Condition {
     Offline,
     /// No consent, a stale one, or a level below `orchestrated`.
     Consent,
-    /// The `knownReds` of the base are not the consented ones.
-    KnownRedsHash,
     /// Not run from the director checkout.
     Checkout,
     /// No live lease of this session, or another session holds it.
@@ -81,7 +79,6 @@ impl Condition {
         match self {
             Self::Offline => "offline",
             Self::Consent => "consent",
-            Self::KnownRedsHash => "known-reds-hash",
             Self::Checkout => "director-checkout",
             Self::Lease => "director-lease",
             Self::Config => "config",
@@ -382,17 +379,18 @@ pub fn check_role(role: &Role) -> Result<(), Refusal> {
             );
             return Err(Refusal::new(Condition::Consent, why));
         }
-        State::Stale(Component::KnownReds) => {
-            return Err(Refusal::new(
-                Condition::KnownRedsHash,
-                "the knownReds of the base are not the consented ones: consent again after reviewing them",
-            ));
-        }
         State::Stale(component) => {
-            let mut message = format!(
-                "the consent is stale ({}) and grants nothing: consent again",
-                component.as_str()
-            );
+            let mut message = if component.deletes() {
+                format!(
+                    "the consent is stale ({}) and was deleted: run `navori autonomy consent` in the main checkout from an interactive terminal",
+                    component.as_str()
+                )
+            } else {
+                format!(
+                    "the consent does not apply here ({}): this checkout or this navori is wider than what was consented, and the stored consent is kept; run `navori autonomy status` to see why, and `navori autonomy consent` in the main checkout from an interactive terminal if you want to grant it",
+                    component.as_str()
+                )
+            };
             if let Some(error) = &role.deletion_error {
                 message.push_str(&format!(" ({error})"));
             }
@@ -749,6 +747,7 @@ pub fn run(facts: &dyn Facts, request: &Request<'_>) -> Result<Merged, Refusal> 
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
+    use super::super::consent::Component;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
 
@@ -986,9 +985,9 @@ mod tests {
             f.role.state = State::Missing
         });
         refuses(eligible(), Condition::Consent, |f| {
-            f.role.state = State::Stale(Component::Binary);
+            f.role.state = State::Stale(Component::Version);
         });
-        refuses(eligible(), Condition::KnownRedsHash, |f| {
+        refuses(eligible(), Condition::Consent, |f| {
             f.role.state = State::Stale(Component::KnownReds);
         });
         refuses(eligible(), Condition::Consent, |f| {
