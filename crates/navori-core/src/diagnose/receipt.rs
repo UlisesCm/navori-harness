@@ -714,7 +714,9 @@ fn check(options: &CheckOptions<'_>, write: bool) -> Step<ReceiptResult> {
     let mut stale = Vec::new();
     if header.version == 2.0 {
         let identity = evidence_identity(Path::new(cwd), options.gate)?;
-        if header.gate.as_deref() != Some(identity.gate.as_str()) {
+        // A `ci` receipt ran no local gate: CI decides its gate on the head (#2145).
+        let ci = header.gate.as_deref() == Some(CI_GATE);
+        if !ci && header.gate.as_deref() != Some(identity.gate.as_str()) {
             stale.push("gate");
         }
         if header.inputs.as_deref() != Some(identity.inputs.as_str()) {
@@ -857,6 +859,53 @@ mod tests {
             env: &repo.env,
         })
         .expect("modeled")
+    }
+
+    /// `check_receipt` with a v2 receipt whose header carries `gate` and the fixture's inputs.
+    fn receipt_check_v2(repo: &Repo, gate: &str) -> ReceiptResult {
+        let blob = repo.git(&["hash-object", "a.txt"]);
+        let inputs = evidence_identity(Path::new(&repo.cwd), "true")
+            .expect("identity")
+            .inputs;
+        let state = format!("{}/{DIR}", repo.cwd);
+        std::fs::write(
+            format!("{state}/receipt.txt"),
+            format!(
+                "# navori-receipt v2 feature=f base=main gate={gate} inputs={inputs}\n{blob}  a.txt\n"
+            ),
+        )
+        .expect("receipt");
+        check_receipt(&CheckOptions {
+            cwd: &repo.cwd,
+            process_cwd: &repo.cwd,
+            feature: "f",
+            target: "main",
+            dir: DIR,
+            gate: "true",
+            include_consumed: false,
+            deadline: None,
+            current_content: None,
+            runner: &RealRunner,
+            env: &repo.env,
+        })
+        .expect("modeled")
+    }
+
+    /// #2145: a `gate=ci` receipt proves no local gate, so it is not compared with the hash of
+    /// `qualityGate.full`; CI decides its gate on the head. A `scoped` one still is.
+    #[test]
+    fn receipt_check_a_ci_receipt_is_fresh_and_a_scoped_one_is_stale() {
+        let repo = Repo::new("receipt-ci");
+        let ci = receipt_check_v2(&repo, CI_GATE);
+        assert_eq!(
+            (ci.status, ci.fresh, ci.gate_kind),
+            ("ok", true, Some("ci"))
+        );
+        let scoped = receipt_check_v2(&repo, SCOPED_GATE);
+        assert!(!scoped.fresh);
+        assert_eq!(scoped.stale, vec!["gate"]);
+        let full = receipt_check_v2(&repo, &sha256(b"true"));
+        assert_eq!((full.fresh, full.gate_kind), (true, Some("full")));
     }
 
     #[test]
