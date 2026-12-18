@@ -591,3 +591,79 @@ fn root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have() -> TestResult
     }
     Ok(())
 }
+
+/// The log lines of the repo, parsed; empty when nothing was recorded.
+fn log_lines(w: &World) -> Result<Vec<serde_json::Value>, Box<dyn Error>> {
+    let root = w.home.join(".navori/autonomy");
+    let mut lines = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let path = entry?.path().join("consent-log.jsonl");
+        if let Ok(body) = fs::read_to_string(path) {
+            for line in body.lines() {
+                lines.push(serde_json::from_str(line)?);
+            }
+        }
+    }
+    Ok(lines)
+}
+
+/// Spec 0082 R8: consent, revoke and a deletion each append one line, with no absolute path, and
+/// `status --log` lists them.
+#[test]
+fn consent_revoke_and_a_deletion_each_append_one_log_line_that_status_log_lists() -> TestResult {
+    let w = World::new("log", "main")?;
+    w.with_rules()?;
+    let empty = w.run(&["autonomy", "status", "--log"]);
+    assert!(empty.status.success(), "{}", text(&empty.stderr));
+    assert!(text(&empty.stdout).contains("no consent state changes recorded"));
+    let (ok, screen) = w.pty(
+        &w.repo,
+        &["autonomy", "consent"],
+        "Consent to autonomy level",
+        "y",
+    )?;
+    assert!(ok, "{screen}");
+    assert_eq!(log_lines(&w)?.len(), 1);
+    let (ok, screen) = w.pty(&w.repo, &["autonomy", "revoke"], "", "")?;
+    assert!(ok, "{screen}");
+    assert_eq!(log_lines(&w)?.len(), 2);
+    store_consent(&w)?;
+    // Lowering the level in the main checkout deletes the consent: a third state change.
+    let lowered = CONFIG.replace("\"mode\":\"orchestrated\"", "\"mode\":\"routine\"");
+    fs::write(w.repo.join("navori.config.json"), lowered)?;
+    let out = w.run(&["autonomy", "status"]);
+    assert!(
+        text(&out.stdout).contains("consent: stale (level)"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(w.consent_file().is_none());
+    let lines = log_lines(&w)?;
+    let events: Vec<&str> = lines.iter().filter_map(|l| l["event"].as_str()).collect();
+    assert_eq!(
+        events,
+        ["granted", "revoked", "granted", "deleted"],
+        "{lines:?}"
+    );
+    assert_eq!(lines[3]["component"], "level");
+    let home = w.home.to_string_lossy();
+    for line in &lines {
+        let body = line.to_string();
+        assert!(
+            !body.contains(home.as_ref()) && !body.contains("origin.git"),
+            "{body}"
+        );
+        assert!(
+            line["checkout"]
+                .as_str()
+                .is_some_and(|c| !c.starts_with('/'))
+        );
+    }
+    let listed = w.run(&["autonomy", "status", "--log"]);
+    assert!(listed.status.success(), "{}", text(&listed.stderr));
+    let stdout = text(&listed.stdout);
+    assert_eq!(stdout.lines().count(), 4, "{stdout}");
+    assert!(stdout.contains("\"event\":\"deleted\""), "{stdout}");
+    assert!(!stdout.contains(home.as_ref()), "{stdout}");
+    Ok(())
+}

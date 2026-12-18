@@ -111,8 +111,9 @@ A checkout is granted only what fits inside the consent. Each component is check
 
 | Component | Checked against | Stale deletes the file |
 |---|---|---|
-| `file` | the file reads as schema 2 | yes |
-| `remote`, `commonDir`, `checkout` | the origin remote, the git common dir and the main checkout are the stored ones | yes |
+| `file` | the file reads as schema 2 | only when malformed, from the main checkout with an identity resolved without degrading; a read error other than not-found (permissions, I/O) never deletes |
+| `remote`, `commonDir` | the origin remote and the git common dir are the stored ones | yes |
+| `checkout` | the main checkout is the stored one | only from the main checkout with an identity resolved without degrading; a linked worktree, or a `git worktree list` that failed, never deletes |
 | `version` | the running navori version is `navoriVersion` | no |
 | `level` | the config level is not below the consented one | only when lowered in the director checkout (the key is declared and the checkout is the main one) |
 | `autonomy` | every `integrationBranches` entry was consented | no |
@@ -165,6 +166,18 @@ changed:
 
 - `consent: stale (<component>): <why>`, then `the stale consent was deleted` when it deleted the file.
 - `consent: not applied here (<component>): <why>`, then `the stored consent is kept` otherwise.
+
+A linked worktree never loses the consent for what it lacks: `.navori/` is gitignored, so a worktree has
+no flight rules file, which is narrower; a branch without the `autonomy` key only pauses it there.
+
+State-change log: `~/.navori/autonomy/<repoId>/consent-log.jsonl`, append-only JSON lines. One line per
+change, written only by the paths that already write: `granted` (`consent`), `revoked` (`revoke`) and
+`deleted` (a `reconcile` that deleted the file, with its `component`). Fields: `at`, `event`,
+`component`, `navoriVersion` and `checkout`, relative to `HOME` as `~/...` (a path outside `HOME` keeps
+only its last component); no absolute path and no remote URL. `effective()` never logs, and a failed
+write never fails `consent`, `revoke` or `status`. The log is informative, not tamper-evident: the
+agent cannot edit the store with a file tool, but a shell can. Read it with
+`navori autonomy status --log`; with no line it prints `no consent state changes recorded`.
 
 ## Flight rules
 
