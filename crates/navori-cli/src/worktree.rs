@@ -100,9 +100,14 @@ fn execute(args: &[OsString]) -> Output {
     };
     let env = process_env();
     match reclaim(&RealRunner, &env, &cwd, &cwd, options.flag("dry-run")) {
-        Ok(report) => Output {
-            stdout: report,
-            ..Output::default()
+        Ok(done) => Output {
+            stdout: done.report,
+            stderr: done
+                .prune_error
+                .as_ref()
+                .map(|why| format!("navori worktree reclaim: git worktree prune failed: {why}\n"))
+                .unwrap_or_default(),
+            code: u8::from(done.prune_error.is_some()),
         },
         Err(reason) => fail(format!("navori worktree reclaim: {reason}\n")),
     }
@@ -225,6 +230,24 @@ fn keep_reason(
         Ok(_) => return Some("uncommitted or untracked changes".to_owned()),
         Err(_) => return Some("cannot read its git status".to_owned()),
     }
+    // `git worktree remove` deletes ignored files without `--force`; mirror worktree-reclaim.sh.
+    for (pathspec, reason) in [
+        (".navori/state", "ignored state under .navori/state"),
+        (":(glob).env*", "ignored env file"),
+    ] {
+        match git(
+            runner,
+            env,
+            &entry.path,
+            &["status", "--porcelain", "--ignored", "--", pathspec],
+        ) {
+            Ok(status) if status.lines().any(|l| l.starts_with("!!")) => {
+                return Some(reason.to_owned());
+            }
+            Ok(_) => {}
+            Err(_) => return Some("cannot read its ignored files".to_owned()),
+        }
+    }
     if git(
         runner,
         env,
@@ -259,6 +282,14 @@ fn keep_reason(
     None
 }
 
+/// What one reclaim run did, plus the failure of its final `git worktree prune`, if any.
+pub struct Reclaimed {
+    /// One line per worktree and the totals.
+    pub report: String,
+    /// Set when pruning failed after worktrees were already removed.
+    pub prune_error: Option<String>,
+}
+
 /// The report of one reclaim run over the worktrees of the repo at `repo`, which must be its
 /// main checkout; `cwd` is the process's directory, whose worktree is never removed.
 ///
@@ -270,7 +301,7 @@ pub fn reclaim(
     repo: &Path,
     cwd: &Path,
     dry_run: bool,
-) -> Result<String, String> {
+) -> Result<Reclaimed, String> {
     let abs = ["rev-parse", "--path-format=absolute"];
     let git_dir = git(runner, env, repo, &[abs[0], abs[1], "--git-dir"])
         .map_err(|_| "not inside a git repository".to_owned())?;
@@ -296,7 +327,10 @@ pub fn reclaim(
         .filter(|entry| entry.path.starts_with(&root))
         .collect();
     if targets.is_empty() {
-        return Ok("No worktrees under .claude/worktrees.\n".to_owned());
+        return Ok(Reclaimed {
+            report: "No worktrees under .claude/worktrees.\n".to_owned(),
+            prune_error: None,
+        });
     }
     let merged = merged_prs(runner, env, &main)?;
     let (mut removed, mut kept) = (0_usize, 0_usize);
@@ -330,10 +364,15 @@ pub fn reclaim(
             )),
         }
     }
-    if !dry_run && removed > 0 {
-        git(runner, env, &main, &["worktree", "prune"])?;
-    }
+    let prune_error = if !dry_run && removed > 0 {
+        git(runner, env, &main, &["worktree", "prune"]).err()
+    } else {
+        None
+    };
     let verb = if dry_run { "would remove" } else { "removed" };
     out.push_str(&format!("{verb} {removed}, kept {kept}\n"));
-    Ok(out)
+    Ok(Reclaimed {
+        report: out,
+        prune_error,
+    })
 }

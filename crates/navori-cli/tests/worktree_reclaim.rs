@@ -280,6 +280,62 @@ fn every_unsafe_shape_is_kept_and_named_while_the_safe_one_goes() -> TestResult 
 }
 
 #[test]
+fn ignored_state_and_ignored_env_files_keep_the_worktree_but_build_caches_do_not() -> TestResult {
+    let mut world = World::new("ign")?;
+    for name in ["ok", "state", "env", "cache"] {
+        let head = world.worktree(name)?;
+        world.merged_at(name, &head)?;
+    }
+    fs::write(
+        world.repo.join(".gitignore"),
+        ".navori/state/\n.env*\ntarget/\n",
+    )?;
+    git(&world.repo, &["add", ".gitignore"])?;
+    git(&world.repo, &["commit", "-q", "-m", "ignore"])?;
+    for name in ["state", "env", "cache"] {
+        fs::write(
+            world.wt(name).join(".gitignore"),
+            ".navori/state/\n.env*\ntarget/\n",
+        )?;
+        git(&world.wt(name), &["add", ".gitignore"])?;
+        git(&world.wt(name), &["commit", "-q", "-m", "ignore"])?;
+        git(&world.wt(name), &["push", "-q"])?;
+    }
+    // Heads moved: refresh the recorded PRs to the new heads.
+    world.merged.clear();
+    for name in ["state", "env", "cache"] {
+        let head = git_out(&world.wt(name), &["rev-parse", "HEAD"])?;
+        world.merged_at(name, &head)?;
+    }
+    let ok_head = git_out(&world.wt("ok"), &["rev-parse", "HEAD"])?;
+    world.merged_at("ok", &ok_head)?;
+    fs::create_dir_all(world.wt("state").join(".navori/state/handoffs"))?;
+    fs::write(
+        world.wt("state").join(".navori/state/handoffs/x.json"),
+        "{}",
+    )?;
+    fs::write(world.wt("env").join(".env.local"), "K=v\n")?;
+    fs::create_dir_all(world.wt("cache").join("target"))?;
+    fs::write(world.wt("cache").join("target/obj"), "o")?;
+
+    let (ok, out, err) = world.run(&world.repo, &[]);
+    assert!(ok, "{err}");
+    assert!(line(&out, "state").contains("ignored state"), "{out}");
+    assert!(line(&out, "env").contains("ignored env file"), "{out}");
+    assert!(line(&out, "cache").starts_with("removed "), "{out}");
+    assert!(line(&out, "ok").starts_with("removed "), "{out}");
+    assert!(
+        world
+            .wt("state")
+            .join(".navori/state/handoffs/x.json")
+            .exists()
+    );
+    assert!(world.wt("env").join(".env.local").exists());
+    assert!(!world.wt("cache").exists());
+    Ok(())
+}
+
+#[test]
 fn the_current_directory_worktree_is_kept_and_named() -> TestResult {
     let mut world = World::new("cwd")?;
     let head = world.worktree("here")?;
@@ -297,7 +353,8 @@ fn the_current_directory_worktree_is_kept_and_named() -> TestResult {
         &world.repo,
         &world.wt("here").join("sub"),
         false,
-    )?;
+    )?
+    .report;
     assert!(
         line(&report, "here").contains("current directory"),
         "{report}"
