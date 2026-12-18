@@ -30,7 +30,7 @@ Entorno: Mac, Claude Code en modo `auto` y navori del paquete construido desde l
 
 ## Reglas aplicables
 
-- R1 — Lo que falta en un worktree enlazado no amplía nada ni borra el consentimiento; solo el remoto y el directorio común, iguales en todos los worktrees, borran desde ahí. El checkout y el archivo ilegible solo borran desde el checkout principal, con la identidad resuelta sin degradar; un error de lectura distinto de «no existe» no concede nada y no borra.
+- R1 — Lo que falta en un worktree enlazado no amplía nada ni borra el consentimiento; desde ahí solo borran el remoto y el directorio común. El checkout y el archivo ilegible solo borran desde el checkout principal, con la identidad resuelta sin degradar; un error de lectura distinto de «no existe» no concede nada y no borra.
 - R2 — Un consentimiento de otra versión no concede nada y se conserva; `status` dice cuál es y cómo renovarlo.
 - R3 — Un recibo `gate=ci` es vigente para `navori merge` solo si pasa la misma evaluación que `navori receipt ci`: sin rutas no confiables en el diff, `qualityGate` sin cambios y el run del workflow declarado verde en el head del PR. `merge` reutiliza esa evaluación. Los recibos con gate local conservan su regla.
 - R4 — En Claude Code, `director log`, `report` y `queue add` no preguntan; el hook de autonomía sigue rechazándolos desde un subagente. Es una protección contra errores de un subagente, no contra uno que evada el hook a propósito, y la documentación lo dice. Pi y Codex conservan `ask`; `release` y `queue resolve` siguen preguntando. Si el host deja de distinguir subagentes, vuelve a preguntar.
