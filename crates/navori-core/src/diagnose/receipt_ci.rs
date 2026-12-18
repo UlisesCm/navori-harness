@@ -998,6 +998,56 @@ pub fn verify_receipt_ci(
     Some((result.exit_code(), result))
 }
 
+/// Whether a `--gate-ran ci` receipt is backed by CI evidence for one PR head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CiBacking {
+    /// Every `receipt ci` check holds: no untrusted path, `qualityGate` unchanged, hooks green,
+    /// the declared workflow run green on the PR head.
+    Backed,
+    /// A check failed or could not run; the text is its cause, as `receipt ci` words it.
+    Refused(String),
+}
+
+/// The evaluation `navori receipt ci` prints, for a caller that needs only the verdict (`navori
+/// merge`, #2145). It runs [`verify_receipt_ci`] one-shot (`wait_ms` 0: a pending run is a
+/// refusal, not a wait) with `qualityGate.ci` read from `receipt.cwd`.
+#[must_use]
+pub fn evaluate_ci_receipt(
+    receipt: CheckOptions<'_>,
+    pr: u64,
+    exec: &dyn Exec,
+    clock: &dyn Clock,
+) -> CiBacking {
+    let Some(facts) = read_facts(receipt.cwd, Some(receipt.target)) else {
+        return CiBacking::Refused("navori.config.json cannot be read natively".to_owned());
+    };
+    let Some(ci) = facts.ci.as_ref().and_then(CiGateConfig::from_config) else {
+        return CiBacking::Refused(
+            "qualityGate.ci is not declared in navori.config.json".to_owned(),
+        );
+    };
+    let Ok(pr) = u32::try_from(pr) else {
+        return CiBacking::Refused(format!("PR number {pr} is out of range"));
+    };
+    let request = CiRequest {
+        receipt,
+        ci: &ci,
+        pr: f64::from(pr),
+        wait_ms: 0.0,
+        poll_ms: DEFAULT_POLL_MS,
+    };
+    match verify_receipt_ci(&request, exec, clock) {
+        Some((_, result)) if result.status == "ok" => CiBacking::Backed,
+        Some((_, result)) if result.untrusted.is_empty() => CiBacking::Refused(result.reason),
+        Some((_, result)) => CiBacking::Refused(format!(
+            "{}: {}",
+            result.reason,
+            result.untrusted.join(", ")
+        )),
+        None => CiBacking::Refused("the CI evidence cannot be evaluated natively".to_owned()),
+    }
+}
+
 /// `Number(text)` for the strings a flag carries: the decimal grammar, `Infinity`, the `0x`, `0o`
 /// and `0b` integers, and `""` as 0; anything else is `NaN`.
 #[must_use]
