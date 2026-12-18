@@ -52,7 +52,6 @@ Entorno: Mac, Claude Code en modo `auto` y navori del paquete construido desde l
 
 - `gh` con escritura sobre el repo fabricado; un PR con CI verde, otro rojo y otro que cambia el workflow.
 - Binario 0.13.2 publicado, para el consentimiento previo.
-- Corpus de la auditoría: fuera del repo.
 
 ## Fuera de alcance
 
