@@ -192,6 +192,54 @@ fn a_valid_recorded_run_closes_the_criterion_with_recorded_evidence() -> TestRes
 }
 
 #[test]
+fn a_run_in_another_checkout_is_named_with_the_command_to_go_on() -> TestResult {
+    let world = World::new("other-checkout", r#"["pi"]"#)?;
+    let linked = world.root.join("linked");
+    git(
+        &world.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().ok_or("utf8")?,
+        ],
+    )?;
+    let linked = fs::canonicalize(&linked)?;
+    // #1625: the linked worktree has no acceptance index, so a run there records nothing.
+    let out = world.update(PI)?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("no run recorded"), "{stderr}");
+    assert!(
+        stderr.contains("no acceptance index for demo")
+            && stderr.contains(&linked.display().to_string())
+            && stderr.contains("navori plan render demo --cwd"),
+        "{stderr}"
+    );
+    // A run recorded in the linked worktree is named, with the update to run there.
+    let line = json!({"ts": "2026-10-09T10:00:00Z", "feature": "demo", "id": "A1",
+        "command": COMMAND, "tree": linked, "cwd": linked, "head": "x", "worktreeTree": "x",
+        "dirty": true, "sessionId": "pi-session-1"});
+    fs::write(
+        linked.join(DIR).join("workplan_demo.evidence.jsonl"),
+        format!("{line}\n"),
+    )?;
+    let out = world.update(PI)?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "navori plan update demo --progress A1=cumplido --cwd {}",
+            linked.display()
+        )),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_missing_foreign_or_stale_run_is_rejected_with_the_reason_and_writes_nothing() -> TestResult {
     let world = World::new("rejected", r#"["pi"]"#)?;
     let other = World::new("rejected-other", r#"["pi"]"#)?;
