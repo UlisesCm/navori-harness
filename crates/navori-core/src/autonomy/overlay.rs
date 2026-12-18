@@ -33,19 +33,28 @@ const ALLOW: [&str; 1] = ["Bash(navori autonomy status*)"];
 /// conditions of R4 itself, so running it needs no question. The raw `gh pr merge` stays in `ask`.
 const MERGE: &str = "Bash(navori merge:*)";
 
-/// Under `mode: orchestrated` only the director's read-only commands run without a question. The
-/// writers (`log`, `queue add`, `report`) ask: a subagent inherits the director's session id, so an
-/// auto-allowed writer could forge the second review. `queue resolve` and `release` also check for
-/// a terminal themselves, and `ask` wins over `allow`.
-const DIRECTOR_ALLOW: [&str; 3] = [
+/// Under `mode: orchestrated` the director's read-only commands, its writers (`log`, `report`,
+/// `queue add`) and `navori worktree reclaim` run without a question (Claude Code only: Pi takes
+/// file rules alone and Codex never calls the overlay). Accepted limit (spec 0082 R4): a subagent
+/// shares the director's session id, so the only barrier against it is the autonomy guard, which
+/// refuses these commands by `agent_id`; a subagent that evades the hook on purpose is outside the
+/// guarantee. `queue resolve` and `release` keep asking (they also check for a terminal
+/// themselves), and `ask` wins over `allow`.
+const DIRECTOR_ALLOW: [&str; 7] = [
     "Bash(navori director status*)",
     "Bash(navori director inbox*)",
     "Bash(navori director verify*)",
+    "Bash(navori director log*)",
+    "Bash(navori director report*)",
+    "Bash(navori director queue add*)",
+    "Bash(navori worktree reclaim*)",
 ];
-const DIRECTOR_ASK: [&str; 5] = [
+const PI_KEPT_ASK: [&str; 3] = [
     "Bash(navori director log*)",
     "Bash(navori director queue add*)",
     "Bash(navori director report*)",
+];
+const DIRECTOR_ASK: [&str; 2] = [
     "Bash(navori director queue resolve*)",
     "Bash(navori director release*)",
 ];
@@ -123,6 +132,31 @@ fn add(list: &mut Vec<JsValue>, rules: &[&str]) {
         );
         if !present {
             list.push(JsValue::string(rule));
+        }
+    }
+}
+
+/// Pi has no host permission engine: its `guard-destructive` hook asks for what the rendered `ask`
+/// list names and ignores `allow`. The writers the overlay moves to `allow` for Claude Code (spec
+/// 0082 R4) must keep asking there, so Pi's list gets them back, just before `queue resolve` where
+/// they stood. Nothing changes without `mode: orchestrated`.
+pub(crate) fn keep_pi_writers_asking(config: &JsValue, ask: &mut Vec<JsValue>) {
+    if permission_overlay(config).is_none() || !is_orchestrated(config) {
+        return;
+    }
+    let at = ask
+        .iter()
+        .position(|item| {
+            matches!(item, JsValue::String(text)
+                if text.to_rust().as_deref() == Some("Bash(navori director queue resolve*)"))
+        })
+        .unwrap_or(ask.len());
+    for (offset, rule) in PI_KEPT_ASK.iter().enumerate() {
+        let present = ask.iter().any(
+            |item| matches!(item, JsValue::String(text) if text.to_rust().as_deref() == Some(*rule)),
+        );
+        if !present {
+            ask.insert(at + offset, JsValue::string(rule));
         }
     }
 }
@@ -227,6 +261,67 @@ mod tests {
             assert_eq!(overlay.ask_remove.contains(&ISSUE_CREATE), orchestrated);
             assert!(overlay.allow.contains(&"Bash(navori autonomy status*)"));
         }
+    }
+
+    #[test]
+    fn autonomy_overlay_orchestrated_allows_writers_and_reclaim_but_asks_resolve_and_release() {
+        let allowed = [
+            "Bash(navori director log*)",
+            "Bash(navori director report*)",
+            "Bash(navori director queue add*)",
+            "Bash(navori worktree reclaim*)",
+        ];
+        let asked = [
+            "Bash(navori director queue resolve*)",
+            "Bash(navori director release*)",
+        ];
+        let orch = permission_overlay(&config(r#"{"autonomy":{"mode":"orchestrated"}}"#))
+            .map(|o| (o.allow, o.ask));
+        let (allow, ask) = orch.unwrap_or_default();
+        for rule in allowed {
+            assert!(allow.contains(&rule) && !ask.contains(&rule), "{rule}");
+            assert!(!doctrine_ask().any(|r| r == rule), "{rule}");
+        }
+        for rule in asked {
+            assert!(ask.contains(&rule) && !allow.contains(&rule), "{rule}");
+            assert!(doctrine_ask().any(|r| r == rule), "{rule}");
+        }
+        let routine = permission_overlay(&config(r#"{"autonomy":{"mode":"routine"}}"#))
+            .map(|o| o.allow)
+            .unwrap_or_default();
+        assert!(allowed.iter().all(|rule| !routine.contains(rule)));
+    }
+
+    #[test]
+    fn pi_keeps_asking_for_the_writers_only_when_orchestrated() {
+        let ask_of = |text: &str| {
+            let cfg = config(text);
+            let (mut allow, mut ask, mut deny) = (Vec::new(), Vec::new(), Vec::new());
+            apply(&cfg, &mut allow, &mut ask, &mut deny);
+            keep_pi_writers_asking(&cfg, &mut ask);
+            ask.iter()
+                .filter_map(|i| match i {
+                    JsValue::String(t) => t.to_rust(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let orch = ask_of(r#"{"autonomy":{"mode":"orchestrated"}}"#);
+        let at = |rule: &str| orch.iter().position(|r| r == rule);
+        for rule in PI_KEPT_ASK {
+            assert!(
+                at(rule) < at("Bash(navori director queue resolve*)"),
+                "{rule}"
+            );
+            assert!(at(rule).is_some(), "{rule}");
+        }
+        assert!(!orch.iter().any(|r| r == "Bash(navori worktree reclaim*)"));
+        let routine = ask_of(r#"{"autonomy":{"mode":"routine"}}"#);
+        assert!(
+            PI_KEPT_ASK
+                .iter()
+                .all(|rule| !routine.iter().any(|r| r == rule))
+        );
     }
 
     #[test]

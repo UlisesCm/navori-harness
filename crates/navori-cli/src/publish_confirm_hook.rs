@@ -10,7 +10,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use navori_hooks::hooks::{comment_draft_confirm, pr_publisher_confirm};
 use navori_hooks::runner::{self, Evaluation, Failure};
@@ -63,6 +63,24 @@ impl SystemHost<'_> {
     }
 }
 
+impl SystemHost<'_> {
+    /// Where a gate probe runs and with which environment: the hook's directory, or `dir` (a
+    /// worktree reached by `cd`), where a relative `GIT_INDEX_FILE` of the hook's directory means
+    /// nothing and is dropped.
+    fn probe_scope(&self, dir: Option<&str>) -> (PathBuf, Vec<(OsString, OsString)>) {
+        use navori_core::gate::cache;
+        let mut env = cache::probe_env(self.env.iter().cloned());
+        let cwd = match dir {
+            Some(path) => {
+                env.retain(|(key, _)| key != "GIT_INDEX_FILE");
+                PathBuf::from(path)
+            }
+            None => self.cwd.to_path_buf(),
+        };
+        (cwd, env)
+    }
+}
+
 impl DraftHost for SystemHost<'_> {
     fn read_head(&self, path: &str) -> Option<Vec<u8>> {
         let target = self.cwd.join(path);
@@ -91,19 +109,36 @@ impl pr_publisher_confirm::Host for SystemHost<'_> {
         on_path(self.env, name, self.pwd)
     }
 
-    fn full_green(&self) -> bool {
-        use navori_core::gate::cache;
-        let env = cache::probe_env(self.env.iter().cloned());
-        cache::probe_full_clean(self.cwd, self.cwd, &env).is_some()
+    fn worktree_dir(&self, path: &str) -> Option<String> {
+        let wanted = fs::canonicalize(path).ok()?;
+        if !wanted.is_dir() {
+            return None;
+        }
+        let (_, listing) = self
+            .run("git", &["worktree", "list", "--porcelain"], &[])
+            .ok()??;
+        let listing = String::from_utf8(listing).ok()?;
+        listing
+            .lines()
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .any(|entry| fs::canonicalize(entry).is_ok_and(|real| real == wanted))
+            .then(|| wanted.to_str().map(str::to_owned))
+            .flatten()
     }
 
-    fn fast_green(&self) -> bool {
-        use navori_core::gate::cache::{self, ProbeMode};
-        let env = cache::probe_env(self.env.iter().cloned());
+    fn full_green(&self, dir: Option<&str>) -> bool {
+        use navori_core::gate::cache;
+        let (cwd, env) = self.probe_scope(dir);
+        cache::probe_full_clean(&cwd, &cwd, &env).is_some()
+    }
+
+    fn fast_green(&self, dir: Option<&str>) -> bool {
+        use navori_core::gate::cache::ProbeMode;
+        let (cwd, env) = self.probe_scope(dir);
         // `navori gate probe --clean`, then an index equal to HEAD: a PR publishes HEAD.
-        crate::gate_probe::answer(self.cwd, self.cwd, &env, ProbeMode::Clean, false)
+        crate::gate_probe::answer(&cwd, &cwd, &env, ProbeMode::Clean, false)
             .is_some_and(|answer| answer.code == 0)
-            && navori_core::content_identity::index_equals_head(self.cwd, &env)
+            && navori_core::content_identity::index_equals_head(&cwd, &env)
     }
 
     fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {

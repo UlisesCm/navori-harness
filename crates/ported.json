@@ -266,17 +266,17 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "pr-publisher-confirm-base": "sha256:cb5fa33d59d31f7b220cab17c7d307613393e02b56cc1022b63ce6250afa782c"
+        "pr-publisher-confirm-base": "sha256:e2e99b51eb7258ae5e029ccabd1afa237de483633790a91a1765f134196aedbf"
       },
-      "impl": "sha256:6ef899614fc49e0685b260261445f18b70a9bbf462132769de571f5cb1e61126"
+      "impl": "sha256:35477b177ba77c89991d9b847f3dc467f255487c1474eed45955636095b43b5d"
     },
     "autonomy-guard": {
       "mode": "shadow",
       "gating": true,
       "blocks": {
-        "autonomy-guard-base": "sha256:8e424d59c6d81a42d2bc4a8d4a0bae6285d1bdec1ef98933072e993705fe4ef4"
+        "autonomy-guard-base": "sha256:60fe1e662102b33f869585a5041cdd6763e1383f1bc527eef10e345de47da339"
       },
-      "impl": "sha256:d53c4eaa56f42e2b0a8dbeebd106df0c6f2876edf06943657fff2190352c2205"
+      "impl": "sha256:370db81ca0189c6ca08a0a64512359fa3d1201414eda97e92bbfbb98bfedb83d"
     },
     "pii-egress-guard": {
       "mode": "active",
