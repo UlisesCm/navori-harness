@@ -677,6 +677,12 @@ pub(super) fn receipt_delta(
     Ok((uncovered, drift))
 }
 
+/// Whether a header's gate matches the live one. A `ci` header carries no gate hash: its
+/// freshness is the `receipt ci` evidence on the head, so only `inputs` is compared for it.
+fn gate_is_fresh(header_gate: Option<&str>, live_gate: &str) -> bool {
+    header_gate == Some(CI_GATE) || header_gate == Some(live_gate)
+}
+
 fn check(options: &CheckOptions<'_>, write: bool) -> Step<ReceiptResult> {
     let root = resolve_state_root(
         options.cwd,
@@ -714,7 +720,7 @@ fn check(options: &CheckOptions<'_>, write: bool) -> Step<ReceiptResult> {
     let mut stale = Vec::new();
     if header.version == 2.0 {
         let identity = evidence_identity(Path::new(cwd), options.gate)?;
-        if header.gate.as_deref() != Some(identity.gate.as_str()) {
+        if !gate_is_fresh(header.gate.as_deref(), &identity.gate) {
             stale.push("gate");
         }
         if header.inputs.as_deref() != Some(identity.inputs.as_str()) {
@@ -820,6 +826,15 @@ mod tests {
         let fails = governing_full_gate(Some("a"), "b", || Err::<Option<String>, _>("boom"));
         assert_eq!(fails, Err("boom"));
         assert!(governing_full_gate(Some("a"), "a", || Err::<Option<String>, _>("boom")).is_ok());
+    }
+
+    #[test]
+    fn a_ci_header_is_fresh_on_the_gate_axis() {
+        assert!(gate_is_fresh(Some(CI_GATE), "abc"));
+        assert!(gate_is_fresh(Some("abc"), "abc"));
+        assert!(!gate_is_fresh(Some(SCOPED_GATE), "abc"));
+        assert!(!gate_is_fresh(Some("old"), "abc"));
+        assert!(!gate_is_fresh(None, "abc"));
     }
 
     #[test]
