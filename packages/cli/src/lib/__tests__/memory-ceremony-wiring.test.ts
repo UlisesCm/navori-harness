@@ -134,6 +134,13 @@ describe("session close — one redaction serves every destination (#401)", () =
     expect(curation).toMatch(/never a separate pass/i);
     expect(curation).not.toMatch(/after the summary/i);
   });
+
+  it("#1991: conflict judgment waits for the close instead of following each save", () => {
+    const curation = lineWith(protocol, "**Curation at close:**", "engram-orchestrator.md");
+    expect(curation).toMatch(/during work memory only saves/i);
+    expect(curation).toContain("no `mem_judge` mid-task");
+    expect(curation).toMatch(/judge the pending conflicts/i);
+  });
 });
 
 describe("#401 leaves #378's lean close lane intact", () => {
