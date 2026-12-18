@@ -20,10 +20,12 @@ const BIN: &str = env!("CARGO_BIN_EXE_navori-rust");
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// A scratch repo with a config and a few files, under cargo's per-target tmp dir.
+/// A scratch repo with a config and a few files, under the system temp dir: outside the checkout
+/// that holds `target/`, which git would otherwise find and whose gate cache the binary would
+/// read (#2153). Canonical, so no symlinked component (`/var` on macOS) refuses the path.
 fn repo(name: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("unmodeled-{name}-{}", std::process::id()));
+    let dir = fs::canonicalize(std::env::temp_dir())?
+        .join(format!("navori-unmodeled-{name}-{}", std::process::id()));
     if dir.exists() {
         fs::remove_dir_all(&dir)?;
     }
