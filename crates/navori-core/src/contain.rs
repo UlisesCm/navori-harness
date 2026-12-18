@@ -378,6 +378,10 @@ pub fn preflight(
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::mixed_attributes_style,
+    reason = "unix-only: the tests link directories"
+)]
 mod tests {
     #![cfg(unix)]
     #![allow(clippy::unwrap_used, reason = "test assertions")]
