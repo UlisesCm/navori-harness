@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:582127bff6f1c9ffa14c0ee39f78b470459509aeb688bc9ece26feac2cbba9e8 impl=sha256:6ef899614fc49e0685b260261445f18b70a9bbf462132769de571f5cb1e61126
-# navori:managed start id="pr-publisher-confirm-base" hash="fc86ccaa" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:6fc971bc52aeb8e7be136f7b0dd0245ffc7111765db760502d3672bdf659402b impl=sha256:35477b177ba77c89991d9b847f3dc467f255487c1474eed45955636095b43b5d
+# navori:managed start id="pr-publisher-confirm-base" hash="c8b9dd89" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -882,6 +882,8 @@ navori_pr_agent=$(payload_field agent_id)
 navori_pr_scrubbed() {
   navori_pr_index=${GIT_INDEX_FILE:-}
   case "$navori_pr_index" in ''|/*) ;; *) navori_pr_index="$PWD/$navori_pr_index" ;; esac
+  # In a worktree reached by `cd` (spec 0082 R5) an index file of the hook's directory means nothing.
+  [ -z "$navori_pr_dir" ] || navori_pr_index=''
   env \
     -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS \
     -u GIT_CONFIG_COUNT -u GIT_OBJECT_DIRECTORY -u GIT_DIR -u GIT_WORK_TREE \
@@ -891,16 +893,58 @@ navori_pr_scrubbed() {
     ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
     "$@"
 }
+navori_pr_dir=''
+navori_pr_body=$cmd
+# Spec 0082 R5: a FIRST segment `cd <path> &&` is accepted only when <path> is absolute and literal
+# (only A-Za-z0-9._/@+=,-, no `..`) and its canonical form is a worktree of the repository the hook
+# runs in (an entry of `git worktree list --porcelain`, canonicalized too). It then sets
+# `navori_pr_dir` (canonical) and `navori_pr_body` (the rest); the gate probes run in that directory.
+# Every other `cd` stays in the body, where `navori_pr_companion_ok` refuses it. Same as the native
+# `lead_cd` and `worktree_dir`.
+navori_pr_canon() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
+navori_pr_split_cd() {
+  nv_cd_re='^[[:space:]]*cd[[:space:]]+(/[A-Za-z0-9._/@+=,-]+)[[:space:]]*&&'
+  [[ "$cmd" =~ $nv_cd_re ]] || return 0
+  nv_cd_path=${BASH_REMATCH[1]}
+  case "$nv_cd_path" in *..*) return 0 ;; esac
+  nv_cd_rest=${cmd#"${BASH_REMATCH[0]}"}
+  nv_cd_real=$(navori_pr_canon "$nv_cd_path") || return 0
+  [ -n "$nv_cd_real" ] || return 0
+  nv_cd_list=$(navori_pr_scrubbed git worktree list --porcelain 2>/dev/null) || return 0
+  while IFS= read -r nv_cd_line; do
+    case "$nv_cd_line" in
+      'worktree '*)
+        nv_cd_wt=$(navori_pr_canon "${nv_cd_line#worktree }") || continue
+        if [ "$nv_cd_wt" = "$nv_cd_real" ]; then
+          navori_pr_dir=$nv_cd_real
+          navori_pr_body=$nv_cd_rest
+          return 0
+        fi
+        ;;
+    esac
+  done <<EOF
+$nv_cd_list
+EOF
+  return 0
+}
+# Runs the command in the worktree reached by the leading `cd`, or here.
+navori_pr_in_dir() {
+  if [ -n "$navori_pr_dir" ]; then
+    (cd -- "$navori_pr_dir" && "$@")
+  else
+    "$@"
+  fi
+}
 navori_pr_full_green() {
   command -v navori >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
+  navori_pr_in_dir navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
 }
 # Spec 0076 R3: a green `fast` for the clean tree (working tree, index and record agree) whose index
 # is also HEAD's tree: a PR publishes HEAD. Same reading as the native `fast_green`.
 navori_pr_fast_green() {
   command -v navori >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
+  navori_pr_in_dir navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
+  navori_pr_in_dir navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
 }
 # Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
 # (always resolved: an absent key renders its default `pr`) and the PR target. Unrendered, they stay
@@ -920,7 +964,7 @@ navori_pr_draft_form() {
     *) return 1 ;;
   esac
   case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
-  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E \
     -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
     -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
@@ -994,6 +1038,29 @@ EOF
   esac
   return 1
 }
+# Succeeds only when the body is ONE `gh pr create` segment at a segment start plus allowed companions,
+# with no quote, `$`, backtick, backslash or parenthesis left once quoted spans are blanked: the chain
+# cannot change the repo or cwd. Gates the full-green pass after a `cd` into a worktree. Same reading
+# as the native `lone_create_chain`.
+navori_pr_create_chain() {
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
+  nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
+  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//'2>&1'/ }
+  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
+  nv_count=0
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+create ]]; then
+      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
+      nv_count=$((nv_count + 1))
+    elif ! navori_pr_companion_ok "$nv_seg"; then
+      return 1
+    fi
+  done <<EOF
+$nv_s
+EOF
+  [ "$nv_count" = 1 ]
+}
 # `gh pr ready`/`gh pr edit` (spec 0076 R9): succeeds only at delivery `pr`/`merge` (or unset) for ONE
 # such segment with no repo flag or URL (`:` in any token), no segment that changes the repo or cwd,
 # and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same reading as the native `edit_form`.
@@ -1002,7 +1069,7 @@ navori_pr_edit_form() {
     pr | merge) ;;
     *) return 1 ;;
   esac
-  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
   case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
   nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
@@ -1057,6 +1124,12 @@ EOF
 navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
 navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
+# Main session only: a subagent never passes, so the split (a `git` call) is skipped for it.
+[ -n "$navori_pr_agent" ] || navori_pr_split_cd
+# A leading `cd` that is not a worktree of this repo is not covered by the green of this directory.
+navori_pr_stray_cd=0
+nv_cd_first='^[[:space:]]*cd[[:space:]]'
+[ -n "$navori_pr_dir" ] || ! [[ "$cmd" =~ $nv_cd_first ]] || navori_pr_stray_cd=1
 # Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
 navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
 if [ "$navori_pr_creates" = 0 ]; then
@@ -1065,7 +1138,7 @@ if [ "$navori_pr_creates" = 0 ]; then
   fi
   navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
 fi
-if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
+if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && [ "$navori_pr_stray_cd" = 0 ] && { [ -z "$navori_pr_dir" ] || navori_pr_create_chain; } && navori_pr_full_green; then
   exit 0
 fi
 # Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast

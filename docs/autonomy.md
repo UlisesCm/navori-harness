@@ -64,6 +64,11 @@ command passes an explicit `--base` equal to `prTarget`, targets the own repo (n
 no `--head`) and has no segment that changes the cwd or the repo. A PR opened ready still needs
 the full gate green. Anything else asks, and a subagent always asks.
 
+A first segment `cd <path> &&` is accepted only when the path is absolute and literal (no quotes,
+`$`, backtick, backslash, `~` or `..`) and its canonical form is the canonical form of an entry of
+`git worktree list --porcelain` run from the hook's cwd. The gates are then probed in that directory.
+A relative path, another repo, a `cd` later in the chain or `cd -` asks.
+
 In every engine, `guard-destructive` blocks a push to `main`, and a push with no refspec or with
 `HEAD` while the current branch is `main` or the base branch (reason `push-base`).
 
@@ -213,6 +218,8 @@ allow. Without the key nothing is added.
 | ask `Edit(/.navori/flight-rules.json)`, `Write(/.navori/flight-rules.json)` | editing flight rules asks |
 | ask `Edit(/navori.config.json)`, `Write(/navori.config.json)` | editing the project config asks |
 | allow `Bash(navori autonomy status*)` | status is read-only |
+| allow `Bash(navori director log*)`, `report*`, `queue add*` and `Bash(navori worktree reclaim*)`, only with `mode: orchestrated` | Claude Code only: the director logs, reports, queues and cleans worktrees without a dialog; `autonomy-guard` refuses them from a subagent. Pi keeps asking for the three writers |
+| ask `Bash(navori director queue resolve*)`, `release*`, only with `mode: orchestrated` | owner-only commands keep asking and also check for a terminal |
 | allow `Bash(gh issue create:*)`, and removed from ask, only with `mode: orchestrated` | creating an issue does not ask at the permission level; the `comment-draft-confirm` hook still runs per call (see below) |
 
 The rules are copied as rendered (`overlay.rs:20-26`), with the leading `/`. Editing
@@ -447,14 +454,19 @@ the director checkout and a live lease of this session.
 - `navori director release`: owner only, needs a terminal. It releases the lease after a y/n answer.
   It prints `Released the director lease.` or `There was no director lease.`
 
-The permission overlay, under `mode: orchestrated`, allows only the commands that read:
-`Bash(navori director status*)`, `Bash(navori director inbox*)` and `Bash(navori director verify*)`.
-The ones that write stay in `ask`: `log`, `queue add`, `report`, `queue resolve` and `release`.
-`queue resolve` and `release` also check for a terminal themselves.
+The permission overlay, under `mode: orchestrated`, allows on Claude Code the commands that read
+(`status`, `inbox`, `verify`) and the director's writers `log`, `report` and `queue add` (spec 0082
+R4). `queue resolve` and `release` stay in `ask` and also check for a terminal themselves. Pi keeps
+asking for the three writers.
 
 `autonomy-guard` denies every `navori director` call from a subagent (a hook input with `agent_id`)
-except `inbox`, with the rule `merge-from-agent`. A subagent inherits the director's session id, so
-without this it could write the director's second review and `navori merge` would accept it. The
+except `inbox`, and `navori worktree reclaim`, with the rule `merge-from-agent`. A subagent inherits
+the director's session id, so without this it could write the director's second review and
+`navori merge` would accept it.
+
+Accepted limit (spec 0082 R4, chosen by the owner): the guard is the only barrier between a subagent
+and the director's writers. It protects against a subagent's mistake, not against one that evades the
+hook on purpose (`sh -c`, a script file) or an engine without the hook (Codex). The
 program may be named with a path (`/abs/navori`, `./target/debug/navori-rust`); a program word that
 starts with `$` before `merge` or `director` asks, because the hook cannot read it.
 
