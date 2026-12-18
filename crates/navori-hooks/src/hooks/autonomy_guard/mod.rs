@@ -37,7 +37,7 @@ const COMMAND_PATH: &str = "tool_input.command";
 const FIELDS: [&str; 1] = [COMMAND_PATH];
 
 /// The cheap gate: a payload mentioning none of these has nothing to classify.
-const GATE: [&str; 15] = [
+const GATE: [&str; 16] = [
     "push",
     "tag",
     "publish",
@@ -50,6 +50,7 @@ const GATE: [&str; 15] = [
     "hooks",
     "autonomy",
     "director",
+    "reclaim",
     "--repo",
     "-R",
     "repos/",
@@ -58,7 +59,7 @@ const GATE: [&str; 15] = [
 const GIT: &str = r"(^|[[:space:]])git([[:space:]]+(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+";
 const GH: &str = r"(^|[[:space:]])gh([[:space:]]+(-R|--repo)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+";
 const OPAQUE: &str = r"\$\(|`|(^|[;&|(]|[[:space:]])(sh|bash|zsh|dash|ksh)[[:space:]]+-[a-z]*c|(^|[;&|(]|[[:space:]])eval([[:space:]]|$)";
-const RAW_TRIGGER: &str = r"git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+(merge|director)|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy";
+const RAW_TRIGGER: &str = r"git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+(merge|director|worktree[[:space:]]+reclaim)|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy";
 const GRAPHQL_MERGE: &str = r"mergePullRequest|enablePullRequestAutoMerge";
 const PROTECTED: &str = r"(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)";
 const WRITE: &str = r"(>|(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i)";
@@ -107,6 +108,7 @@ struct Rules {
     navori_merge: Regex,
     navori_director: Regex,
     navori_director_inbox: Regex,
+    navori_reclaim: Regex,
     home_merge: Regex,
     var_program: Regex,
     gh_api: Regex,
@@ -144,6 +146,9 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         navori_director: r(r"(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director([[:space:]]|$)")?,
         navori_director_inbox: r(
             r"(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director[[:space:]]+inbox([[:space:]]|$)",
+        )?,
+        navori_reclaim: r(
+            r"(^|[[:space:]]|/)navori(-rust)?[[:space:]]+worktree[[:space:]]+reclaim([[:space:]]|$)",
         )?,
         home_merge: r(
             r"(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?navori(-rust)?[[:space:]]+merge([[:space:]]|$)",
@@ -404,6 +409,15 @@ fn segment_decision(
             deny(
                 "merge-from-agent",
                 "navori director is for the director only (only inbox is read-only); ask the director",
+            ),
+            asks,
+        );
+    }
+    if agent && m(&rules.navori_reclaim) {
+        return (
+            deny(
+                "merge-from-agent",
+                "navori worktree reclaim is for the director only; ask the director",
             ),
             asks,
         );
