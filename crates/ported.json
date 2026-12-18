@@ -268,7 +268,7 @@
       "blocks": {
         "pr-publisher-confirm-base": "sha256:e2e99b51eb7258ae5e029ccabd1afa237de483633790a91a1765f134196aedbf"
       },
-      "impl": "sha256:6ef899614fc49e0685b260261445f18b70a9bbf462132769de571f5cb1e61126"
+      "impl": "sha256:35477b177ba77c89991d9b847f3dc467f255487c1474eed45955636095b43b5d"
     },
     "autonomy-guard": {
       "mode": "shadow",
@@ -276,7 +276,7 @@
       "blocks": {
         "autonomy-guard-base": "sha256:60fe1e662102b33f869585a5041cdd6763e1383f1bc527eef10e345de47da339"
       },
-      "impl": "sha256:d53c4eaa56f42e2b0a8dbeebd106df0c6f2876edf06943657fff2190352c2205"
+      "impl": "sha256:370db81ca0189c6ca08a0a64512359fa3d1201414eda97e92bbfbb98bfedb83d"
     },
     "pii-egress-guard": {
       "mode": "active",
