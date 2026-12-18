@@ -16,7 +16,7 @@ import { renderedPiExtension } from "./helpers/pi-extension.ts";
 import { serializePiAgent, serializePiManifest } from "./helpers/pi-owned.ts";
 import { load as loadWithScripts } from "./fixtures/load-extension.ts";
 
-type Role = "scout" | "implementer" | "reviewer";
+type Role = "scout" | "implementer" | "reviewer" | "scribe";
 type Tool = {
   execute: (
     id: string,
