@@ -92,8 +92,14 @@ export function committedRepo(
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, content);
     }
+    // `git commit` spawns a detached `git maintenance run --auto` that can touch `.git/objects`
+    // while `copy()` is reading it (ENOENT under load), so it is switched off for the commit.
     git(dir, ["add", "-A"]);
     git(dir, [
+      "-c",
+      "maintenance.auto=false",
+      "-c",
+      "gc.auto=0",
       "-c",
       "user.name=navori-test",
       "-c",
