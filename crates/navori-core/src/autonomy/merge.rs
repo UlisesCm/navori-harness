@@ -302,6 +302,21 @@ pub trait Facts {
         feature: &str,
         base: &str,
     ) -> Result<ReceiptState, Refusal>;
+    /// [`Facts::receipt`] for the receipt of PR `pr`: a `--gate-ran ci` receipt is judged by the
+    /// same evaluation as `navori receipt ci`, not by the PR checks (#2145). The
+    /// default knows no CI evidence.
+    ///
+    /// # Errors
+    /// As [`Facts::receipt`].
+    fn receipt_for_pr(
+        &self,
+        worktree: &Worktree,
+        feature: &str,
+        base: &str,
+        _pr: u64,
+    ) -> Result<ReceiptState, Refusal> {
+        self.receipt(worktree, feature, base)
+    }
     /// Whether the log holds the director's second review of this PR at this sha.
     ///
     /// # Errors
@@ -659,7 +674,8 @@ pub fn run(facts: &dyn Facts, request: &Request<'_>) -> Result<Merged, Refusal> 
         &facts.review(worktree, request.feature, &pr.base)?,
         &pr.base,
     )?;
-    let receipt_hash = check_receipt(&facts.receipt(worktree, request.feature, &pr.base)?)?;
+    let receipt_hash =
+        check_receipt(&facts.receipt_for_pr(worktree, request.feature, &pr.base, pr.number)?)?;
     if !facts.has_second_review(pr.number, &pr.head_oid)? {
         return Err(Refusal::new(
             Condition::SecondReview,
@@ -764,6 +780,8 @@ mod tests {
         worktrees: Vec<Worktree>,
         review: ReviewState,
         receipt: ReceiptState,
+        /// What the PR-scoped read answers instead of `receipt` (a ci receipt judged by CI).
+        ci_receipt: Option<ReceiptState>,
         second_review: bool,
         policy: Policy,
         reds: Vec<KnownRed>,
@@ -847,6 +865,7 @@ mod tests {
             receipt: ReceiptState::Ok {
                 hash: "rec-hash".to_owned(),
             },
+            ci_receipt: None,
             second_review: true,
             policy: Policy {
                 flight_rules_touched: false,
@@ -893,6 +912,19 @@ mod tests {
         }
         fn receipt(&self, _: &Worktree, _: &str, _: &str) -> Result<ReceiptState, Refusal> {
             Ok(self.receipt.clone())
+        }
+        fn receipt_for_pr(
+            &self,
+            _: &Worktree,
+            _: &str,
+            _: &str,
+            pr: u64,
+        ) -> Result<ReceiptState, Refusal> {
+            self.calls.borrow_mut().push(format!("receipt-pr:{pr}"));
+            Ok(self
+                .ci_receipt
+                .clone()
+                .unwrap_or_else(|| self.receipt.clone()))
         }
         fn has_second_review(&self, _: u64, _: &str) -> Result<bool, Refusal> {
             Ok(self.second_review)
@@ -1119,6 +1151,42 @@ mod tests {
         refuses(eligible(), Condition::Receipt, |f| {
             f.receipt = ReceiptState::Stale(vec!["gate".to_owned()]);
         });
+    }
+
+    #[test]
+    fn autonomy_merge_asks_for_the_receipt_of_the_pr_and_takes_a_ci_receipt_backed_by_ci() {
+        let mut fake = eligible();
+        fake.receipt = ReceiptState::Stale(vec!["gate".to_owned()]);
+        fake.ci_receipt = Some(ReceiptState::Ok {
+            hash: "ci-hash".to_owned(),
+        });
+        run(
+            &fake,
+            &Request {
+                pr: 9,
+                feature: "x",
+            },
+        )
+        .expect("a ci receipt backed by a green run merges");
+        assert!(fake.calls.borrow().iter().any(|c| c == "receipt-pr:9"));
+        assert!(merged(&fake));
+    }
+
+    #[test]
+    fn autonomy_merge_refuses_a_ci_receipt_not_backed_by_ci_naming_the_cause() {
+        for cause in [
+            "the diff touches paths CI evidence cannot vouch for: run the local full gate: .github/ci.yml",
+            "the diff touches paths CI evidence cannot vouch for: run the local full gate: navori.config.json (qualityGate changed or unreadable)",
+            "required jobs not green: checks=failure",
+            "no CI run found for this SHA",
+        ] {
+            let why = format!("the ci receipt is not backed by a green CI run: {cause}");
+            let refusal = refuses(eligible(), Condition::Receipt, |f| {
+                f.ci_receipt = Some(ReceiptState::Unavailable(why.clone()));
+            });
+            assert!(refusal.message.contains(cause), "{refusal}");
+            assert!(!refusal.message.contains("stale"), "{refusal}");
+        }
     }
 
     #[test]
