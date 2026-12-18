@@ -88,6 +88,7 @@ pub const ROOT_COMMANDS: &[(&str, &str)] = &[
         "director",
         "The director session of an orchestrated project",
     ),
+    ("worktree", "Housekeeping of the agent worktrees"),
     (
         "gate",
         "Run qualityGate.<fast|full>, or `foreign` for a registered destination repo (hooks only); full output goes to a log, stdout gets a verdict",

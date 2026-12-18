@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:cbe7cead717a8cda892aaa79decc8f825d2b65830fc8ccabf8d0cee69d267d5f impl=sha256:d53c4eaa56f42e2b0a8dbeebd106df0c6f2876edf06943657fff2190352c2205
-# navori:managed start id="autonomy-guard-base" hash="e8eba217" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:118c47cd6659ebfaaf42bc9bf56c4235a68dd480d72e15e226b2a9e258807605 impl=sha256:370db81ca0189c6ca08a0a64512359fa3d1201414eda97e92bbfbb98bfedb83d
+# navori:managed start id="autonomy-guard-base" hash="40c37e84" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -298,7 +298,7 @@ payload_load() {
 
 # THE CHEAP GATE: a payload mentioning none of these words has nothing to classify.
 case "$payload" in
-  *push* | *tag* | *publish* | *merge* | *release* | *api* | *flight-rules* | *navori.config* | *settings* | *hooks* | *autonomy* | *director* | *--repo* | *-R* | *repos/*) ;;
+  *push* | *tag* | *publish* | *merge* | *release* | *api* | *flight-rules* | *navori.config* | *settings* | *hooks* | *autonomy* | *director* | *reclaim* | *--repo* | *-R* | *repos/*) ;;
   *) exit 0 ;;
 esac
 
@@ -328,7 +328,7 @@ case "$payload" in *'"agent_id"'*) nv_agent=1 ;; esac
 GIT='(^|[[:space:]])git([[:space:]]+(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+'
 GH='(^|[[:space:]])gh([[:space:]]+(-R|--repo)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+'
 OPAQUE='\$\(|`|(^|[;&|(]|[[:space:]])(sh|bash|zsh|dash|ksh)[[:space:]]+-[a-z]*c|(^|[;&|(]|[[:space:]])eval([[:space:]]|$)'
-RAW_TRIGGER='git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+(merge|director)|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy'
+RAW_TRIGGER='git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+(merge|director|worktree[[:space:]]+reclaim)|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy'
 GRAPHQL_MERGE='mergePullRequest|enablePullRequestAutoMerge'
 PROTECTED='(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)'
 WRITE='(>|(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i)'
@@ -594,6 +594,9 @@ while IFS= read -r seg; do
   if [ "$nv_agent" = 1 ] && M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director([[:space:]]|$)' \
     && ! M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director[[:space:]]+inbox([[:space:]]|$)'; then
     nv_deny merge-from-agent "navori director is for the director only (only inbox is read-only); ask the director"
+  fi
+  if [ "$nv_agent" = 1 ] && M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+worktree[[:space:]]+reclaim([[:space:]]|$)'; then
+    nv_deny merge-from-agent "navori worktree reclaim is for the director only; ask the director"
   fi
 
   if [ "$nv_merge" = 1 ]; then

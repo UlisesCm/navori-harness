@@ -24,6 +24,8 @@ struct Stub {
     files: BTreeMap<String, Vec<u8>>,
     symlinks: BTreeSet<String>,
     git: Option<(&'static str, &'static str)>,
+    /// `git rev-parse --git-dir --git-common-dir --show-toplevel`; empty fails like outside a repo.
+    worktree: &'static str,
     version: &'static str,
     resume: &'static str,
     session: Option<Called>,
@@ -80,6 +82,8 @@ impl Host for Run {
         Some(match args {
             ["rev-parse", "--is-inside-work-tree"] => (0, b"true\n".to_vec()),
             ["rev-parse", "--abbrev-ref", "HEAD"] => (0, format!("{branch}\n").into_bytes()),
+            ["rev-parse", "--git-dir", ..] if self.stub.worktree.is_empty() => (128, Vec::new()),
+            ["rev-parse", "--git-dir", ..] => (0, self.stub.worktree.as_bytes().to_vec()),
             _ => (0, log.as_bytes().to_vec()),
         })
     }
@@ -456,4 +460,92 @@ fn veredictos_del_corpus_en_claude_y_codex() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+const WITH_KEY: &str = r#"{"autonomy":{"mode":"orchestrated","integrationBranches":["next"]}}"#;
+const WITHOUT_KEY: &str = r#"{"project":{}}"#;
+const LINKED: &str = "/m/.git/worktrees/w\n/m/.git\n/w\n";
+const WARNING: &str = "[navori] la autonomía NO se aplica en este worktree: su navori.config.json no tiene la clave autonomy y el checkout principal sí la declara. Haz merge de origin/next en esta rama.\n";
+const QUIET: &str = "Branch: feat  (base: dev)\n";
+
+/// The context of a git work tree on `feat` with the given `rev-parse` facts and configs.
+fn worktree_context(facts: &'static str, current: Option<&str>, main: Option<&str>) -> String {
+    let mut stub = with(|s| {
+        s.git = Some(("feat", ""));
+        s.worktree = facts;
+    });
+    if let Some(body) = current {
+        file(&mut stub, "/w/navori.config.json", body);
+    }
+    if let Some(body) = main {
+        file(&mut stub, "/m/navori.config.json", body);
+    }
+    let run = Run {
+        stub,
+        effects: RefCell::new(Vec::new()),
+    };
+    // A failure comes back as text so the assertions that compare it fail visibly.
+    let decoded = evaluate(b"{}", &context(false, 8000), &run)
+        .map_err(|e| format!("{e:?}"))
+        .and_then(|out| String::from_utf8(out.stdout).map_err(|e| e.to_string()))
+        .and_then(|stdout| {
+            serde_json::from_str::<serde_json::Value>(&stdout).map_err(|e| e.to_string())
+        })
+        .and_then(|value| {
+            value["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "no additionalContext".to_owned())
+        });
+    decoded.unwrap_or_else(|e| format!("ERROR: {e}"))
+}
+
+// Covers: R7
+#[test]
+fn session_start_context_a_linked_worktree_without_the_key_is_told_to_merge_the_integration_branch()
+{
+    let out = worktree_context(LINKED, Some(WITHOUT_KEY), Some(WITH_KEY));
+    assert_eq!(out, format!("{QUIET}{WARNING}"));
+    let fallback = r#"{"autonomy":{"integrationBranches":["bad branch"]}}"#;
+    let out = worktree_context(LINKED, Some(WITHOUT_KEY), Some(fallback));
+    assert!(out.contains("origin/dev en esta rama"), "{out}");
+}
+
+// Covers: R7
+#[test]
+fn session_start_context_no_warning_in_the_main_checkout_with_the_key_or_when_main_has_none() {
+    // The main checkout: git dir equals the common dir.
+    let main = "/m/.git\n/m/.git\n/m\n";
+    assert_eq!(
+        worktree_context(main, Some(WITH_KEY), Some(WITH_KEY)),
+        QUIET
+    );
+    assert_eq!(
+        worktree_context(LINKED, Some(WITH_KEY), Some(WITH_KEY)),
+        QUIET
+    );
+    assert_eq!(
+        worktree_context(LINKED, Some(WITHOUT_KEY), Some(WITHOUT_KEY)),
+        QUIET
+    );
+}
+
+// Covers: R7
+#[test]
+fn session_start_context_an_unreadable_fact_prints_nothing() {
+    assert_eq!(worktree_context(LINKED, Some(WITHOUT_KEY), None), QUIET);
+    assert_eq!(worktree_context(LINKED, None, Some(WITH_KEY)), QUIET);
+    assert_eq!(
+        worktree_context(LINKED, Some("{not json"), Some(WITH_KEY)),
+        QUIET
+    );
+    assert_eq!(worktree_context(LINKED, Some("[]"), Some(WITH_KEY)), QUIET);
+    assert_eq!(
+        worktree_context("", Some(WITHOUT_KEY), Some(WITH_KEY)),
+        QUIET
+    );
+    assert_eq!(
+        worktree_context("/a\n/b\n", Some(WITHOUT_KEY), Some(WITH_KEY)),
+        QUIET
+    );
 }
