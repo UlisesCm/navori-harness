@@ -2,6 +2,7 @@
 //! (a script that answers `pr list --state merged` from a file), a local bare origin and real
 //! linked worktrees under `<main>/.claude/worktrees`.
 
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"
