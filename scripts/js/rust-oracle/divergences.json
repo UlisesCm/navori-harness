@@ -939,5 +939,22 @@
       "receipt:group-unknown-help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
       "surface:receipt_--help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1"
     }
+  },
+  {
+    "id": "receipt-ci-gate-fresh",
+    "ref": "#2145",
+    "introducedBy": "9f84873a0457e453bb49b96c2cab8cb2c893ac16",
+    "reason": "A receipt signed with --gate-ran ci (header gate=ci) ran no local gate, so check no longer compares it with the hash of qualityGate.full: CI decides its gate on the head, which navori merge already requires. The pinned TS marks every ci receipt stale (gate), so navori merge refused it even with CI green. A scoped receipt stays stale against the full gate.",
+    "kind": "module",
+    "tests": [
+      "receipt_ci_parity",
+      "receipt_sign_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/diagnose/receipt.rs::receipt_check_a_ci_receipt_is_fresh_and_a_scoped_one_is_stale",
+      "crates/navori-oracle-tests/tests/receipt_ci_parity.rs::the_receipt_must_be_a_current_ci_receipt",
+      "crates/navori-oracle-tests/tests/receipt_sign_parity.rs::a_ci_receipt_reads_back_as_ci"
+    ],
+    "rustOnly": true
   }
 ]
