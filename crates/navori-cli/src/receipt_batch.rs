@@ -9,6 +9,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use navori_core::autonomy::github::Gh;
 use navori_core::autonomy::live::Live;
 use navori_core::autonomy::merge::{Facts as _, Worktree};
 use navori_core::diagnose::receipt_batch::{
@@ -193,6 +194,16 @@ fn batch(args: &[OsString]) -> Output {
             head: worktree.head.clone(),
         });
     }
+    // A ci receipt is read against its PR's CI run, as `navori merge` does (#2168): the open PR
+    // whose head is the member's. Without `gh`, or without such a PR, a ci receipt vouches for
+    // nothing.
+    let open_prs = Gh {
+        runner: &RealRunner,
+        env: &env,
+        cwd: &cwd,
+    }
+    .pr_list_open()
+    .unwrap_or_default();
     // What `navori merge` reads of one PR worktree, read for each member: an APPROVED sealed
     // review (`Live::review`, not the optional one `check_receipt` tolerates) and a receipt.
     let validate = |member: &MemberInput| -> Result<String, String> {
@@ -203,9 +214,15 @@ fn batch(args: &[OsString]) -> Output {
         let review = live
             .review(worktree, &member.feature, &target)
             .map_err(|r| format!("the review cannot be read ({r})"))?;
-        let receipt = live
-            .receipt(worktree, &member.feature, &target)
-            .map_err(|r| format!("the receipt cannot be read ({r})"))?;
+        let pr = open_prs
+            .iter()
+            .find(|pr| pr.head_ref == member.branch && pr.head_oid == member.head)
+            .map(|pr| pr.number);
+        let receipt = match pr {
+            Some(pr) => live.receipt_for_pr(worktree, &member.feature, &target, pr),
+            None => live.receipt(worktree, &member.feature, &target),
+        }
+        .map_err(|r| format!("the receipt cannot be read ({r})"))?;
         member_evidence(&review, &receipt)
     };
     let report = batch_delta(
