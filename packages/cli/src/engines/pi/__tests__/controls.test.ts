@@ -720,6 +720,43 @@ describe("Pi dispatch checks the checkout that holds the feature", () => {
     await expect(pending).rejects.toThrow();
   });
 
+  // #2159: the child would seal its review in the registered worktree while the post-check read the session checkout.
+  it("refuses before dispatch when the session checkout's handoff registers a linked worktree", async () => {
+    for (const role of ["reviewer", "scribe"] as const) {
+      const scribeOwnsMarkdown = role === "scribe";
+      const cwd = fixture({ scribeOwnsMarkdown });
+      const worktree = linkWorktree(cwd, "wt");
+      mkdirSync(join(cwd, ".navori/state/handoffs"), { recursive: true });
+      writeFileSync(
+        join(cwd, ".navori/state/handoffs", scribeOwnsMarkdown ? "impl_demo.json" : "impl_demo.md"),
+        scribeOwnsMarkdown
+          ? JSON.stringify({ worktree, branch: "wt" })
+          : `# Impl\n\n- Worktree: ${worktree}\n- Branch: wt\n`,
+      );
+      const runtime = loadRuntime();
+      await expect(invoke(runtime.tool!, cwd, role, "demo")).rejects.toThrow(
+        `feature demo has its state in the session checkout (${join(cwd, ".navori/state/handoffs")}) but its handoff registers linked worktree ${worktree}; move the feature's files to ${join(worktree, ".navori/state/handoffs")}`,
+      );
+      expect(runtime.launches).toHaveLength(0);
+    }
+  });
+
+  it("keeps dispatching when the session checkout's handoff registers the session checkout", async () => {
+    const cwd = fixture();
+    linkWorktree(cwd, "wt");
+    holdState(cwd, "impl_demo.json");
+    writeFileSync(
+      join(cwd, ".navori/state/handoffs/impl_demo.json"),
+      JSON.stringify({ worktree: cwd, branch: "main" }),
+    );
+    const runtime = loadRuntime();
+    const pending = invoke(runtime.tool!, cwd, "reviewer", "demo");
+    const args = runtime.launches[0]!.args;
+    expect(args[args.indexOf("--cwd") + 1]).toBe(cwd);
+    runtime.launches[0]!.child.emit("close", 2);
+    await expect(pending).rejects.toThrow();
+  });
+
   it("fails closed when two linked worktrees hold the feature", async () => {
     const cwd = fixture({ planTiers: true });
     holdState(linkWorktree(cwd, "one"), "workplan_demo.json");

@@ -1,4 +1,4 @@
-// navori:managed-file id="pi-extension" hash="70ebf2a200465210ad08d66653f12ec95f3a4a28a671ddb18c9cb2bd3aad78bc"
+// navori:managed-file id="pi-extension" hash="7962b0b02d8a1207a78bb87ce2bfea7060446f52f5ff5773156fddc6ce8cd070"
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -248,6 +248,20 @@ function holdsFeature(checkout: string, feature: string): boolean {
   return ["workplan_" + feature + ".json", "impl_" + feature + ".json", "impl_" + feature + ".md",
     "review_" + feature + ".json", "review_" + feature + ".md"].some((name) => existsSync(join(checkout, HANDOFF_DIR, name)));
 }
+/** Physical path of the worktree the checkout's impl handoff registers (json `worktree`, md `- Worktree:`); undefined when none is readable. */
+function registeredWorktree(checkout: string, feature: string): string | undefined {
+  try {
+    const json = join(checkout, HANDOFF_DIR, "impl_" + feature + ".json");
+    if (existsSync(json)) {
+      const parsed: unknown = JSON.parse(readFileSync(json, "utf8"));
+      return isRecord(parsed) && typeof parsed.worktree === "string" ? realPath(parsed.worktree) : undefined;
+    }
+    const md = join(checkout, HANDOFF_DIR, "impl_" + feature + ".md");
+    if (!existsSync(md)) return undefined;
+    const path = /^- Worktree: (\/[^\n]+)$/m.exec(readFileSync(md, "utf8"))?.[1]?.trim();
+    return path ? realPath(path) : undefined;
+  } catch { return undefined; }
+}
 /**
  * Linked worktrees under .claude/worktrees that git itself ties to this checkout's repository, proven by the two-way
  * link it keeps: the worktree's .git file names <root>/.git/worktrees/<id>, whose gitdir names that .git file back.
@@ -312,6 +326,13 @@ function featureCheckout(cwd: string, feature: string): string {
     if (owners.length) {
       throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree "
         + owners.join(", ") + "; the session checkout's copy is extra: archive it, or start the session in the worktree");
+    }
+    // #2159: a child working in the registered worktree seals its review there, so state read here could never validate.
+    const registered = registeredWorktree(cwd, feature);
+    if (registered && linkedWorktrees(cwd).includes(registered)) {
+      throw new Error("Navori: feature " + feature + " has its state in the session checkout (" + join(cwd, HANDOFF_DIR)
+        + ") but its handoff registers linked worktree " + registered + "; move the feature's files to "
+        + join(registered, HANDOFF_DIR) + ", or start the session in the worktree");
     }
     return cwd;
   }
