@@ -3,6 +3,7 @@ a_commit_outside_any_work_tree_skips_the_gate # (a) fixture: expects the native 
 a_commit_that_lands_in_another_repository_is_foreign # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 a_detached_head_names_head # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 a_gitignored_session_file_is_skipped # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+a_linked_worktree_without_the_autonomy_key_is_warned_in_both_lanes # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 a_log_that_overflows_the_budget_becomes_the_pointer # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 a_missing_config_is_a_compact_body_with_exit_1 # (a) fixture: expected JSON holds a backslash path, the body prints the / key
 a_missing_quality_gate_is_a_refusal_with_exit_2 # (a) fixture/port gap from dev after the port: gate fast exits 69 on Windows (gate-run not modeled), #2095

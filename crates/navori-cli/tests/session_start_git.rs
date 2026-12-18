@@ -352,3 +352,61 @@ fn a_log_that_overflows_the_budget_becomes_the_pointer() -> TestResult {
     }
     Ok(())
 }
+
+/// A main checkout on `main` whose config declares `autonomy` (uncommitted, so the linked
+/// worktree's committed copy is `committed`), and a linked worktree on `feat/w`; returns the
+/// worktree.
+fn linked_worktree(s: &Scratch, committed: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let main = s.work("main");
+    fs::create_dir_all(&main)?;
+    repo(&main, "main", 0)?;
+    fs::write(main.join("navori.config.json"), committed)?;
+    git(&main, &["add", "navori.config.json"])?;
+    git(&main, &["commit", "-q", "-m", "config"])?;
+    fs::write(
+        main.join("navori.config.json"),
+        r#"{"autonomy":{"integrationBranches":["next"]}}"#,
+    )?;
+    let wt = s.work("wt");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/w",
+            &wt.to_string_lossy(),
+        ],
+    )?;
+    Ok(wt)
+}
+
+// Covers: R7
+#[test]
+fn a_linked_worktree_without_the_autonomy_key_is_warned_in_both_lanes() -> TestResult {
+    for out in both("autonomy-gap", |s| linked_worktree(s, r#"{"project":{}}"#))? {
+        assert!(
+            out.contains("Haz merge de origin/next en esta rama."),
+            "{out}"
+        );
+    }
+    // Quiet: the worktree carries the key, or its config is unreadable.
+    for out in both("autonomy-has", |s| linked_worktree(s, r#"{"autonomy":{}}"#))? {
+        assert!(!out.contains("origin/next"), "{out}");
+    }
+    for out in both("autonomy-bad", |s| linked_worktree(s, "{not json"))? {
+        assert!(!out.contains("origin/next"), "{out}");
+    }
+    // The main checkout itself is never warned.
+    for out in both("autonomy-main", |s| {
+        let main = s.work("main");
+        fs::create_dir_all(&main)?;
+        fs::write(main.join("navori.config.json"), r#"{"autonomy":{}}"#)?;
+        repo(&main, "feat/m", 1)?;
+        Ok(main)
+    })? {
+        assert!(!out.contains("origin/"), "{out}");
+    }
+    Ok(())
+}

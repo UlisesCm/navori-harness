@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:04344721f8b800efea013e78dff4f4ef918330276eb4e995c0752f3454a31123 impl=sha256:fa4b508620394011395faf4c374918a91e84bf4db2d12f3a893aabdcb773c8ba
-# navori:managed start id="session-start-context-base" hash="d7a8015f" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:f02c562cf71c156e39b2f7ea9e28cdcc53901de97c56e907c8cc354c8ff6fbf6 impl=sha256:829867caffff936d49c268ef0a1da4e818c40dd4e8ec516239ae5a30dfca2c40
+# navori:managed start id="session-start-context-base" hash="910bce64" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -793,6 +793,43 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     add "Branch: ${branch}  ⚠️ on the base branch — create a working branch before committing."
   else
     add "Branch: ${branch}  (base: ${base})"
+  fi
+  # Spec 0082 R7: a linked worktree cut before `autonomy` landed carries a navori.config.json
+  # without the key the main checkout declares, so autonomy silently does not apply here.
+  # Local files and one git call only; any missing fact prints nothing (fail-open). The three
+  # rev-parse lines must be exactly git-dir, git-common-dir and toplevel; a linked worktree
+  # is the one whose git-dir differs from the common dir, and the main checkout is the common
+  # dir's parent. node decides on both configs at once: a top-level key, the first
+  # integration branch (charset-checked, else `dev`), and the empty string for everything else.
+  if command -v node >/dev/null 2>&1; then
+    wt_facts=$(git rev-parse --git-dir --git-common-dir --show-toplevel 2>/dev/null) || wt_facts=""
+    wt_gitdir=${wt_facts%%$'\n'*}
+    wt_rest=${wt_facts#*$'\n'}
+    wt_common=${wt_rest%%$'\n'*}
+    wt_top=${wt_rest#*$'\n'}
+    if [ "$wt_rest" != "$wt_facts" ] && [ "$wt_top" != "$wt_rest" ] \
+      && [ "${wt_top#*$'\n'}" = "$wt_top" ] && [ "$wt_gitdir" != "$wt_common" ]; then
+      case "$wt_common" in
+        /*/.git)
+          wt_branch=$(node -e '
+const fs = require("fs");
+const read = (p) => { try { const o = JSON.parse(fs.readFileSync(p, "utf8")); return o !== null && typeof o === "object" && !Array.isArray(o) ? o : null; } catch { return null; } };
+const has = (o) => Object.prototype.hasOwnProperty.call(o, "autonomy");
+const cur = read(process.argv[1]);
+const main = read(process.argv[2]);
+if (cur && main && !has(cur) && has(main)) {
+  const a = main.autonomy;
+  const b = a !== null && typeof a === "object" && Array.isArray(a.integrationBranches) ? a.integrationBranches[0] : undefined;
+  process.stdout.write(typeof b === "string" && /^[A-Za-z0-9._\/-]+$/.test(b) ? b : "dev");
+}
+' "${wt_top}/navori.config.json" "${wt_common%/.git}/navori.config.json" 2>/dev/null) || wt_branch=""
+          if [ -n "$wt_branch" ]; then
+            add_bounded "[navori] la autonomía NO se aplica en este worktree: su navori.config.json no tiene la clave autonomy y el checkout principal sí la declara. Haz merge de origin/${wt_branch} en esta rama." \
+              "[navori] worktree sin la clave autonomy del checkout principal: haz merge de origin/${wt_branch} en esta rama."
+          fi
+          ;;
+      esac
+    fi
   fi
   log=$(git log --oneline -15 2>/dev/null || true)
   if [ -n "$log" ]; then
