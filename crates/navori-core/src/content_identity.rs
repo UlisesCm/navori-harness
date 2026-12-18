@@ -11,12 +11,12 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
+use crate::platform::fsmeta;
 use crate::posix::js_trim;
 use crate::process::{self, Env};
 
@@ -284,7 +284,7 @@ pub fn working_for(
             if bytes > max_bytes {
                 return Err(Failure::TooLarge);
             }
-            let executable = meta.permissions().mode() & 0o111 != 0;
+            let executable = fsmeta::is_executable(&meta).unwrap_or(false);
             files.push((path, if executable { "100755" } else { "100644" }));
         }
     }

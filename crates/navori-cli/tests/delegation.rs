@@ -1,7 +1,7 @@
 //! No delegation (legacy cut): a native command never hands an invocation to another CLI. What it
 //! does not model stops unmodeled (69 before any write, 72 after), and a configured `NAVORI_TS_CLI`
 //! is ignored with a warning.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

@@ -16,7 +16,7 @@ fn only_a_real_change_raises_the_wrote_flag() {
     let base = std::env::temp_dir().join(format!("navori-wrote-idem-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("base");
-    let base = std::fs::canonicalize(&base).expect("canonical base");
+    let base = navori_core::platform::paths::canonical_path(&base).expect("canonical base");
 
     // An existing directory is not a mutation, whichever creator is used.
     create_dir_all(&base).expect("existing, all");
@@ -28,7 +28,7 @@ fn only_a_real_change_raises_the_wrote_flag() {
     let repo = base.join("repo");
     std::fs::create_dir_all(&repo).expect("repo");
     std::fs::write(repo.join("navori.config.json"), "{}").expect("config");
-    let repo_path = std::fs::canonicalize(&repo).expect("repo path");
+    let repo_path = navori_core::platform::paths::canonical_path(&repo).expect("repo path");
     let repo_text = repo_path.to_str().expect("utf8");
     std::fs::create_dir_all(base.join(".navori")).expect("navori dir");
     std::fs::write(

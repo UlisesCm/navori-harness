@@ -1,5 +1,5 @@
 //! Native hook CLI entry and preflight contract (spec 0057 R12-R13).
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

@@ -23,6 +23,7 @@ use regex::Regex;
 use crate::config::Config;
 use crate::diagnose::health::{Unmodeled, configured_engines};
 use crate::js_json::JsValue;
+use crate::platform::fsmeta;
 use crate::posix::{self, js_trim};
 use crate::process::{Env, ProcessRunner, Request};
 use crate::render::codex_engine::MIN_CODEX_VERSION;
@@ -122,7 +123,7 @@ pub(crate) fn codex_home(env: &Env) -> Result<Result<String, String>, Unmodeled>
         .map(|(_, value)| value.to_str().ok_or(Unmodeled))
         .transpose()?;
     if let Some(dir) = value.filter(|dir| !dir.is_empty()) {
-        return Ok(if dir.starts_with('/') {
+        return Ok(if crate::posix::is_absolute(dir) {
             Ok(dir.to_owned())
         } else {
             Err(format!(
@@ -190,11 +191,10 @@ pub fn scan_codex_health(
     let mut hooks_not_executable = Vec::new();
     for name in &hook_scripts {
         // `statSync` failing skips the file rather than guess.
-        if let Ok(meta) = std::fs::metadata(hooks_dir.join(name)) {
-            use std::os::unix::fs::PermissionsExt as _;
-            if meta.permissions().mode() & 0o111 == 0 {
-                hooks_not_executable.push(format!(".codex/hooks/{name}"));
-            }
+        if let Ok(meta) = std::fs::metadata(hooks_dir.join(name))
+            && fsmeta::is_executable(&meta) == Some(false)
+        {
+            hooks_not_executable.push(format!(".codex/hooks/{name}"));
         }
     }
 
@@ -474,8 +474,18 @@ fn scan_stale_codex_models(
 
 #[cfg(test)]
 mod tests {
+    #![cfg_attr(
+        not(unix),
+        allow(
+            unused_imports,
+            dead_code,
+            reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+        )
+    )]
     use std::ffi::OsString;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
+    #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt as _;
     use std::path::PathBuf;
     use std::process::ExitStatus;
@@ -529,7 +539,9 @@ mod tests {
         calls: Mutex<Vec<String>>,
     }
 
+    #[cfg(unix)]
     impl ProcessRunner for Scripted {
+        #[cfg(unix)]
         fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
             if let Ok(mut calls) = self.calls.lock() {
                 calls.push(format!("{} {}", request.program, request.args.join(" ")));
@@ -555,6 +567,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn scan(
         project: &Temp,
         home: &Temp,
@@ -593,6 +606,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn a_failed_worktree_listing_is_modeled_as_a_scan_error() -> Result<(), Unmodeled> {
         let (project, home) = (Temp::new(), Temp::new());
@@ -610,6 +624,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn only_a_codex_repo_with_a_codex_directory_is_scanned() {
         let (project, home) = (Temp::new(), Temp::new());
@@ -637,6 +652,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn marker_balance_exec_bit_and_trust_flip_their_findings() -> Result<(), Unmodeled> {
         let (project, home) = (Temp::new(), Temp::new());
@@ -668,6 +684,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn the_codex_version_is_checked_against_the_minimum_and_the_last_verified()
     -> Result<(), Unmodeled> {
@@ -697,6 +714,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn a_relative_codex_home_degrades_without_flipping_the_trust() -> Result<(), Unmodeled> {
         let (project, home) = (Temp::new(), Temp::new());
@@ -723,6 +741,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn untracked_hooks_are_reported_only_inside_a_work_tree() -> Result<(), Unmodeled> {
         let (project, home) = (Temp::new(), Temp::new());

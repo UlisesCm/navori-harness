@@ -44,6 +44,33 @@ impl Config {
         Lang::resolve(string_at(&self.data, "language").as_deref())
     }
 
+    /// `project.platforms`: the OSes the harness is rendered for, empty when the key is absent.
+    #[must_use]
+    pub fn platforms(&self) -> Vec<String> {
+        let JsValue::Object(root) = &self.data else {
+            return Vec::new();
+        };
+        let Some(JsValue::Object(project)) = root.get("project") else {
+            return Vec::new();
+        };
+        match project.get("platforms") {
+            Some(JsValue::Array(items)) => items
+                .iter()
+                .filter_map(|item| match item {
+                    JsValue::String(text) => text.to_rust(),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether `project.platforms` lists `win32`, the opt-in of the Windows harness.
+    #[must_use]
+    pub fn win32(&self) -> bool {
+        self.platforms().iter().any(|os| os == "win32")
+    }
+
     /// `config.harnessVersion`, the anti-rollback floor.
     #[must_use]
     pub fn harness_version(&self) -> Option<String> {
@@ -805,6 +832,7 @@ mod unknown_keys {
                         "extraLibraries",
                         "libraryMigrations",
                         "codeLanguage",
+                        "platforms",
                     ])
                 },
             ),
@@ -1340,6 +1368,9 @@ mod schema {
             .optional("extraLibraries", non_empty_strings)?
             .defaulted("libraryMigrations", empty_array(), library_migrations)?
             .optional("codeLanguage", string)?
+            .optional("platforms", |v| {
+                array_of(v, |item| one_of(item, &["darwin", "linux", "win32"]))
+            })?
             .passthrough())
     }
 

@@ -38,6 +38,9 @@ pub struct Inputs<'a> {
     pub pwd: &'a str,
     /// `NV_COPY_OWNED` — `nv_owned_paths`, newline-separated.
     pub owned: &'a str,
+    /// The hook runs on a Windows host (`uname` says MINGW, MSYS or Cygwin): only there is an MSYS
+    /// root such as `/c/proj` a drive path.
+    pub windows_host: bool,
 }
 
 /// The partial's exit status: `exit (bad ? 2 : qbad ? 3 : 0)`.
@@ -143,8 +146,24 @@ impl Program {
         }
     }
 
+    /// The Windows spellings of one path folded into the drive form (`C:/x`): the `//?/` verbatim
+    /// prefix is dropped and an MSYS `/c/x` becomes `C:/x`. Other hosts' paths pass unchanged.
+    fn drive_form(&self, p: Vec<u8>) -> Vec<u8> {
+        if !self.windows {
+            return p;
+        }
+        let p = match p.strip_prefix(b"//?/") {
+            Some(rest) => rest.to_vec(),
+            None => p,
+        };
+        std::str::from_utf8(&p)
+            .ok()
+            .and_then(navori_core::platform::paths::from_msys)
+            .map_or(p, String::into_bytes)
+    }
+
     fn norm(&self, p: &[u8], context: &[u8]) -> Vec<u8> {
-        let mut p = self.slashes(p);
+        let mut p = self.drive_form(self.slashes(p));
         for (prefix, skip) in [
             (PROJECT_BRACED, PROJECT_BRACED.len()),
             (PROJECT_PLAIN, PROJECT_PLAIN.len()),
@@ -984,8 +1003,15 @@ fn execute(live: &str, inputs: &Inputs<'_>) -> Program {
     }
     .as_bytes()
     .to_vec();
+    // A drive root, a UNC or verbatim root, or (on a Windows host only) an MSYS root (`/c/proj`): paths in the other
+    // spellings are folded to the drive form so every spelling decides alike (A10).
     let windows = (root.len() >= 2 && root[0].is_ascii_alphabetic() && root[1] == b':')
-        || root.starts_with(b"\\\\");
+        || root.starts_with(b"\\\\")
+        || (inputs.windows_host
+            && std::str::from_utf8(&root)
+                .ok()
+                .and_then(navori_core::platform::paths::from_msys)
+                .is_some());
     let mut program = Program {
         root: Vec::new(),
         cwd: Vec::new(),
@@ -1017,8 +1043,8 @@ fn execute(live: &str, inputs: &Inputs<'_>) -> Program {
         #[cfg(test)]
         leaves: 0,
     };
-    root = program.slashes(&root);
-    let cwd = program.slashes(inputs.cwd.as_bytes());
+    root = program.drive_form(program.slashes(&root));
+    let cwd = program.drive_form(program.slashes(inputs.cwd.as_bytes()));
     let aliased = [&b"/var"[..], b"/tmp"]
         .iter()
         .any(|d| root.starts_with(d) && (root.len() == d.len() || root[d.len()] == b'/'));
@@ -1075,6 +1101,7 @@ mod tests {
                 cwd: "/tmp/proj",
                 pwd: "/tmp",
                 owned: "owned.txt",
+                windows_host: false,
             },
         )
     }
@@ -1176,6 +1203,7 @@ mod tests {
             cwd: "/tmp/proj",
             pwd: "/tmp",
             owned: "owned.txt",
+            windows_host: false,
         };
         let mut rng = Lcg(0x5EED);
         let mut leaves = 0;

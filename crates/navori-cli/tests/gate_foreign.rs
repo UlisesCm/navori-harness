@@ -1,7 +1,7 @@
 //! `navori gate foreign` end to end through the real binary: results (exit code, streams, the
 //! private log on disk), not recorded process calls. The destination repos are real `git init`
 //! checkouts registered in an isolated `HOME`; steps are stub scripts found through `PATH`.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

@@ -108,6 +108,14 @@ For **doc-only** changes (.md), `bun run format:check` and `bun run check:links`
 - **History:** `crates/ported-history.jsonl` is append-only (`rust-manifest-check.mjs`): a wrong line
   is not edited; a later line or the spec records the correction.
 
+## Windows (win32)
+
+- **Blocking CI job `windows`** (`.github/workflows/rust.yml`, `windows-latest`): `cargo check`, `cargo clippy -D warnings` and `cargo nextest` over the workspace without `navori-oracle-tests`, with `core.autocrlf=false`. `scripts/js/check-eol.mjs` checks the EOL state of the index and the working tree.
+- **Known-failing list.** `.config/windows-known-failing.txt` (54 entries) names tests whose fixtures assume Unix. `scripts/js/windows-skip-filter.mjs` leaves them out of the blocking run; an informational step runs only them. The list only shrinks: remove an entry when its test passes on Windows.
+- **Test floor.** `.config/windows-test-floor` holds the minimum test count (1247). `scripts/js/check-windows-test-floor.mjs` fails when the count is below it or a must-run test is missing (`platform::`, `deny_parity`, `pid_alive`, the key and CR checks). Raise the floor in the commit that un-gates tests; never lower it.
+- **Platform ratchet.** ast-grep rule `os-cfg-only-in-platform` forbids OS-specific `cfg` outside `crates/*/src/platform/`; its `ignores` list holds only `platform/**` and the test files, and must stay that way. Rule `no-lossy-path-key` forbids `to_string_lossy()` on `strip_prefix` or `join` results that become keys; use `platform::paths::to_key`.
+- Hooks run through Git Bash on Windows.
+
 ## Testing a locally built package
 
 Pack with `node scripts/js/dist-assemble.mjs ... --pack`, then install the packs into an empty directory:

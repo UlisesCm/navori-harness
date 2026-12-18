@@ -16,7 +16,7 @@
 //! not UTF-8), the scan returns [`Unmodeled`] and the CLI delegates to the TS.
 
 use std::cmp::Ordering;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -29,6 +29,9 @@ use crate::diagnose::health::configured_engines;
 use crate::integrity::is_js_whitespace;
 use crate::js_json::JsValue;
 use crate::js_re;
+use crate::platform::fsmeta;
+use crate::platform::host;
+use crate::platform::proc::{self, EmptyEntry};
 use crate::process::{Env, ProcessRunner, Request, has_binary};
 use crate::semver;
 use crate::tools::cache::machine_eligible;
@@ -189,15 +192,7 @@ fn first_version(text: &str) -> Option<String> {
 
 /// `currentPlatform()`: the OS as a key of an `externalTool.install` matrix.
 const fn current_platform() -> Option<&'static str> {
-    if cfg!(target_os = "macos") {
-        Some("darwin")
-    } else if cfg!(target_os = "linux") {
-        Some("linux")
-    } else if cfg!(windows) {
-        Some("win32")
-    } else {
-        None
-    }
+    host::os_key()
 }
 
 /// `(platform ? tool.install?.[platform] : undefined) ?? null`.
@@ -744,7 +739,6 @@ pub fn scan_audit_root_permissions(
     host: &Host<'_>,
     uid: u32,
 ) -> Result<Option<AuditRootOpen>, Unmodeled> {
-    use std::os::unix::fs::MetadataExt as _;
     let Some(base) = audits_root(host)? else {
         return Ok(None);
     };
@@ -753,7 +747,10 @@ pub fn scan_audit_root_permissions(
         let Ok(meta) = std::fs::symlink_metadata(path) else {
             return false;
         };
-        if meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 != 0 {
+        if meta.is_dir()
+            && fsmeta::owner_uid(&meta) == Some(uid)
+            && fsmeta::mode_bits(&meta).is_some_and(|bits| bits & 0o077 != 0)
+        {
             open.push(path.to_path_buf());
         }
         meta.is_dir()
@@ -1431,21 +1428,15 @@ pub fn scan_probe_extension(host: &Host<'_>) -> Result<Option<String>, Unmodeled
 #[must_use]
 pub fn scan_js_launcher_on_path(host: &Host<'_>) -> Vec<&'static str> {
     use std::io::Read as _;
-    use std::os::unix::fs::PermissionsExt as _;
     let Some(path) = host.var("PATH").ok().flatten() else {
         return Vec::new();
     };
+    let path_env = [(OsString::from("PATH"), OsString::from(path))];
     LAUNCHER_BINS
         .into_iter()
         .filter(|name| {
-            let Some(file) = path
-                .split(':')
-                .filter(|dir| !dir.is_empty())
-                .map(|dir| host.process_cwd.join(dir).join(name))
-                .find(|file| {
-                    std::fs::metadata(file)
-                        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-                })
+            let Some(file) =
+                proc::find_on_path(&path_env, host.process_cwd, name, EmptyEntry::Skip)
             else {
                 return false;
             };
@@ -1460,9 +1451,19 @@ pub fn scan_js_launcher_on_path(host: &Host<'_>) -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #![cfg_attr(
+        not(unix),
+        allow(
+            unused_imports,
+            dead_code,
+            reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+        )
+    )]
     use super::*;
     use std::ffi::OsString;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
+    #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt as _;
     use std::process::ExitStatus;
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
@@ -1497,6 +1498,7 @@ mod tests {
             path
         }
 
+        #[cfg(unix)]
         /// An executable stub `bin/<name>`.
         fn binary(&self, name: &str) {
             let path = self.write(&format!("bin/{name}"), "#!/bin/sh\n");
@@ -1535,7 +1537,9 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl ProcessRunner for Fake {
+        #[cfg(unix)]
         fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
             self.0
                 .iter()
@@ -1599,6 +1603,7 @@ mod tests {
         assert_eq!(platform_package("linux", "riscv64"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn js_launcher_on_path_only_flags_the_package_launcher() {
         let launcher = "#!/usr/bin/env node\n\"use strict\";\n// Replaced by the platform binary when the postinstall runs.\nrequire(\"../lib/launcher.js\").launch(\"navori\", \"/p\");\n";
@@ -1645,6 +1650,7 @@ mod tests {
     }
 
     // Covers: R76
+    #[cfg(unix)]
     #[test]
     fn has_binary_wants_an_executable_regular_file() {
         let t = Temp::new("which");
@@ -1661,6 +1667,7 @@ mod tests {
     }
 
     // Covers: R73, R76
+    #[cfg(unix)]
     #[test]
     fn missing_external_tools_report_enabled_plugins_off_path() -> Result<(), Unmodeled> {
         let t = Temp::new("missing");
@@ -1693,6 +1700,7 @@ mod tests {
     }
 
     // Covers: R73, R76
+    #[cfg(unix)]
     #[test]
     fn pinned_versions_and_advisories_read_the_installed_version() -> Result<(), Unmodeled> {
         let t = Temp::new("versions");
@@ -1748,6 +1756,7 @@ mod tests {
     }
 
     // Covers: R73, R76
+    #[cfg(unix)]
     #[test]
     fn capability_probe_reports_absent_needles() -> Result<(), Unmodeled> {
         let t = Temp::new("capability");
@@ -1775,6 +1784,7 @@ mod tests {
     }
 
     // Covers: R73, R76
+    #[cfg(unix)]
     #[test]
     fn tool_updates_compare_the_cached_release() -> Result<(), Unmodeled> {
         let t = Temp::new("updates");
@@ -1828,6 +1838,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn optional_tools_never_trust_the_sg_alias() {
         let t = Temp::new("optional");
@@ -1840,6 +1851,7 @@ mod tests {
     }
 
     // Covers: R73, R76
+    #[cfg(unix)]
     #[test]
     fn disk_usage_measures_existing_directories_with_du() -> Result<(), Unmodeled> {
         let t = Temp::new("disk");
@@ -1865,6 +1877,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn audit_root_lists_own_directories_open_to_others() -> Result<(), Unmodeled> {
         use std::os::unix::fs::MetadataExt as _;
@@ -1896,6 +1909,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn global_claude_md_reports_oversized_files_under_home_as_tilde() -> Result<(), Unmodeled> {
         let t = Temp::new("claude-md");
@@ -1922,6 +1936,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn probe_extension_is_reported_only_when_the_variable_is_set() -> Result<(), Unmodeled> {
         let t = Temp::new("probe-extension");
@@ -1945,6 +1960,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn workspace_link_and_dead_repos_read_the_registry() -> Result<(), Unmodeled> {
         let t = Temp::new("ws-link");
@@ -2011,6 +2027,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn workspace_drift_compares_defaults_and_the_sibling_mode() -> Result<(), Unmodeled> {
         let t = Temp::new("ws-drift");
@@ -2089,6 +2106,7 @@ mod tests {
     }
 
     // Covers: R73, R76
+    #[cfg(unix)]
     #[test]
     fn stale_global_cli_needs_a_hook_that_calls_navori() -> Result<(), Unmodeled> {
         let t = Temp::new("stale");

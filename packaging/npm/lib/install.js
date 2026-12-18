@@ -93,7 +93,7 @@ function postinstall(root) {
   if (platformPackage() === undefined) {
     process.stderr.write(
       `navori postinstall: warning: no native binary for ${process.platform}-${process.arch} ` +
-        "(supported: darwin/linux arm64/x64). On Windows use WSL2, or pin navori@0.13.1 exactly (last release with the TypeScript CLI).\n",
+        "(supported: darwin, linux and win32 on arm64/x64). Otherwise pin navori@0.13.1 exactly (last release with the TypeScript CLI).\n",
     );
   }
 }

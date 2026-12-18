@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, closeSync, realpathSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, closeSync, realpathSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -156,8 +156,16 @@ export function blockingCase(corpus = readCorpus()) {
  * package delivers a native verdict; which host tools the binary accredits (a Homebrew `jq` on
  * GitHub's macOS images is not, so the hook defers to its shell body) is the hooks flow's matrix.
  */
-export function hookPath(node = process.execPath) {
-  return [dirname(node), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter);
+export function hookPath(node = process.execPath, platform = process.platform) {
+  // Windows: Git for Windows' `bash` and its coreutils, never System32 (the WSL launcher).
+  const system =
+    platform === "win32"
+      ? ["C:\\Program Files\\Git\\bin", "C:\\Program Files\\Git\\usr\\bin"]
+      : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+  // Windows has no fixed system directories: the host tools the hooks need (jq, say) live wherever
+  // the runner put them, so the rest of PATH follows Git's directories.
+  const rest = platform === "win32" ? [process.env.PATH ?? ""] : [];
+  return [dirname(node), ...system, ...rest].join(delimiter);
 }
 
 /**
@@ -198,15 +206,15 @@ export function hookPrologue({ bins, script, input }) {
         cwd,
         input,
         encoding: "utf8",
-        env: { PATH: [bins, hookPath()].join(delimiter), NAVORI_HOOK_IMPL: "rust", NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
+        env: { PATH: [bins, hookPath()].join(delimiter), ...(process.platform === "win32" ? {} : { NAVORI_HOOK_IMPL: "rust" }), NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
         timeout: 60_000,
       });
       return { result, ms: performance.now() - started };
     };
     const { result, ms } = afterWarmUp(run);
     const failures = [];
-    if (result.stderr.includes("native runtime unavailable or deferred") || result.status !== 2) {
-      failures.push(`the rendered hook prologue did not reach the native runtime (exit ${result.status}): ${result.stderr.trim().slice(0, 300)}`);
+    if ((result.stderr ?? "").includes("native runtime unavailable or deferred") || result.status !== 2) {
+      failures.push(`the rendered hook prologue did not reach the native runtime (exit ${result.status}): ${(result.stderr ?? "").trim().slice(0, 300)}`);
     }
     return { failures, ms };
   } finally {
@@ -248,10 +256,26 @@ export function resolvedBinary(project, platformPackage) {
 }
 
 /**
+ * How to start an npm bin shim: on Windows npm writes `<name>.cmd` beside the sh shim, and only a
+ * shell starts a `.cmd`; elsewhere the file itself runs.
+ * @param {string} file the `node_modules/.bin/<name>` path
+ * @returns {{ file: string, shell: boolean }}
+ */
+export function shim(file) {
+  if (process.platform !== "win32") return { file, shell: false };
+  // npm and pnpm write `<name>.cmd`; bun writes a `<name>.exe` launcher.
+  if (existsSync(`${file}.cmd`)) return { file: `${file}.cmd`, shell: true };
+  if (existsSync(`${file}.exe`)) return { file: `${file}.exe`, shell: false };
+  return { file, shell: false };
+}
+
+/**
  * Checks one installed project. Returns the failures (empty when it answers as expected).
  * @param {{ project: string, version: string, native: boolean, linked: boolean, hooks: string, binary?: string, platformPackage?: string }} s
  */
 export function checkInstall({ project, version, native, linked, hooks, binary, platformPackage, timings = [] }) {
+  // Windows keeps the JS bins (the launcher spawns navori.exe), so nothing is ever linked there.
+  if (process.platform === "win32") linked = false;
   const failures = [];
   if (native && binary !== undefined && platformPackage !== undefined) {
     const found = resolvedBinary(project, platformPackage);
@@ -261,14 +285,15 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
   }
   const bins = join(project, "node_modules", ".bin");
   const env = { ...process.env };
-  const own = spawnSync(join(bins, "navori"), ["--version"], { cwd: project, encoding: "utf8", env, timeout: 60_000 });
+  const ownShim = shim(join(bins, "navori"));
+  const own = spawnSync(ownShim.file, ["--version"], { cwd: project, encoding: "utf8", env, timeout: 60_000, shell: ownShim.shell });
   if (native) {
-    if (own.status !== 0 || own.stdout.trim().split(/\s+/).at(-1) !== version) {
-      failures.push(`navori --version answered ${JSON.stringify(own.stdout.trim())} (exit ${own.status}), expected ${version}`);
+    if (own.status !== 0 || (own.stdout ?? "").trim().split(/\s+/).at(-1) !== version) {
+      failures.push(`navori --version answered ${JSON.stringify((own.stdout ?? "").trim())} (exit ${own.status}), expected ${version}; ${own.error?.message ?? ""}`);
     }
   } else if (own.status !== 1 || !own.stderr.includes("has no native binary") || !own.stderr.includes("navori@0.13.1")) {
     // No platform package: the launcher explains and exits 1, it never runs anything else.
-    failures.push(`navori without a binary answered exit ${own.status}, stderr ${JSON.stringify(own.stderr.trim().slice(0, 200))}; expected the no-native-binary message (exit 1)`);
+    failures.push(`navori without a binary answered exit ${own.status}, stderr ${JSON.stringify((own.stderr ?? "").trim().slice(0, 200))}; expected the no-native-binary message (exit 1)`);
   }
   // Linked (npm/bun with scripts): every bin, `navori-rust` included, IS the binary, not a script.
   for (const name of ["navori", "navori-native-hook", "navori-rust"]) {
@@ -278,7 +303,8 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
     }
   }
 
-  const hook = join(project, "node_modules", ".bin", "navori-native-hook");
+  // Windows: the bin is a JS shim, so the hook runs the platform package's navori.exe directly.
+  const hook = (process.platform === "win32" && platformPackage !== undefined ? resolvedBinary(project, platformPackage) : undefined) ?? join(project, "node_modules", ".bin", "navori-native-hook");
   if (native) {
     const c = blockingCase();
     const cwd = mkdtempSync(join(tmpdir(), "navori-probe-cwd-"));
@@ -292,7 +318,24 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
           env: { PATH: hookPath(), NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
         }),
       );
-      if (!result.available || result.status !== 2) {
+      // Windows (divergence D6): the facts probe is off, so the native hook defers and the SHELL lane
+      // (the guard .sh through Git Bash) is what blocks. The native process must defer cleanly (no
+      // spawn error, no verdict of its own), and the shell lane must then block the same command.
+      const deferredOnWindows =
+        process.platform === "win32" && result.available === false && /deferred/.test(result.reason ?? "");
+      if (deferredOnWindows) {
+        const shell = spawnSync("bash", [join(hooks, ".claude", "hooks", c.hook)], {
+          cwd,
+          input: c.input,
+          encoding: "utf8",
+          env: { PATH: [bins, hookPath()].join(delimiter), NAVORI_HOOK_IMPL: "shell", NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
+          timeout: 60_000,
+        });
+        if (shell.status !== 2) {
+          failures.push(`the shell lane did not block a destructive command on Windows (exit ${shell.status}): ${(shell.stderr ?? "").trim().slice(0, 300)}`);
+        }
+      }
+      if (!deferredOnWindows && (!result.available || result.status !== 2)) {
         // The adapter keeps a deferral's stderr to itself; one direct run says why.
         const again = spawnSync(hook, ["hook", "--via-script", join(hooks, ".claude", "hooks", c.hook)], {
           cwd,
@@ -301,7 +344,7 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
           env: { ...process.env, PATH: hookPath(), NAVORI_HOOK_IMPL: "rust", NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
         });
         failures.push(
-          `navori-native-hook did not block a destructive command: ${JSON.stringify(result.available ? { status: result.status } : result)}; stderr: ${again.stderr.trim().slice(0, 300)}`,
+          `navori-native-hook did not block a destructive command: ${JSON.stringify(result.available ? { status: result.status } : result)}; stderr: ${(again.stderr ?? "").trim().slice(0, 300)}`,
         );
       }
     } finally {
@@ -312,7 +355,8 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
     timings.push(`${prologue.ms.toFixed(1)} ms per rendered hook`);
   } else {
     for (const name of ["navori-native-hook", "navori-rust"]) {
-      const result = spawnSync(join(bins, name), ["hook"], { cwd: project, input: "", encoding: "utf8" });
+      const bin = shim(join(bins, name));
+      const result = spawnSync(bin.file, ["hook"], { cwd: project, input: "", encoding: "utf8", shell: bin.shell });
       if (result.status !== 127) failures.push(`${name} without a binary exited ${result.status}, expected 127`);
     }
   }
@@ -367,7 +411,7 @@ export function checkBlocked({ prefix, platform, installOutput, readOnly, npm })
     try {
       const link = run(["navori", "self-link"]);
       if (readOnly) {
-        if (link.status === 0 || !/read-only/.test(link.stderr)) failures.push(`self-link on a read-only bin/ answered exit ${link.status}: ${link.stderr.trim().slice(0, 200)}`);
+        if (link.status === 0 || !/read-only/.test(link.stderr)) failures.push(`self-link on a read-only bin/ answered exit ${link.status}: ${(link.stderr ?? "").trim().slice(0, 200)}`);
         if (!scripts().every(Boolean)) failures.push("self-link changed a bin of a read-only bin/");
         if (!noteOf(doctor()).includes("allow-scripts=navori")) failures.push("doctor, after the refusal: the note is gone");
         return failures;
@@ -382,7 +426,7 @@ export function checkBlocked({ prefix, platform, installOutput, readOnly, npm })
       const stamped = stamp();
       const again = run(["navori", "self-link"]);
       if (again.status !== 0 || !/ya es el binario|already the native binary/.test(again.stdout) || stamp() !== stamped) {
-        failures.push(`self-link again did not report and leave the bins alone (exit ${again.status}): ${again.stdout.trim()}`);
+        failures.push(`self-link again did not report and leave the bins alone (exit ${again.status}): ${(again.stdout ?? "").trim()}`);
       }
       if (noteOf(doctor()) !== "") failures.push("doctor, after: still warns about the Node launcher");
       return failures;
@@ -438,7 +482,7 @@ function main(argv) {
       writeFileSync(join(project, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
       for (const [file, text] of Object.entries(files)) writeFileSync(join(project, file), text);
       const [cmd, ...args] = managerCommand(argv);
-      const install = spawnSync(cmd, args, { cwd: project, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...extraEnv } });
+      const install = spawnSync(cmd, args, { cwd: project, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...extraEnv }, shell: process.platform === "win32" });
       const failures = install.status === 0 ? check(project, `${install.stdout}${install.stderr}`) : [`${argv.slice(0, 2).join(" ")} failed (exit ${install.status}): ${(install.stderr || install.stdout || String(install.error ?? "")).trim().slice(-400)}`];
       results.push({ name, failures });
     };
@@ -456,7 +500,9 @@ function main(argv) {
         );
       }
     }
-    for (const name of blockedScenarios(options.managers)) {
+    // The global-prefix layout these scenarios read (`lib/node_modules`, `bin/`) is Unix-only: npm on
+    // Windows keeps both at the prefix root, so the scenario is skipped there, not faked.
+    for (const name of process.platform === "win32" ? [] : blockedScenarios(options.managers)) {
       const prefix = join(root, `${name}-prefix`);
       // The user's own npm config (an `allow-scripts` for navori, say) would defeat the scenario: install under npm's defaults.
       const noConfig = join(root, `${name}.npmrc`);

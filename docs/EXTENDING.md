@@ -100,6 +100,12 @@ If the idea really is universal, the path is open: reread the invariants and non
 
 ---
 
+## Platforms
+
+- `navori.config.json` lists the platforms the harness renders for in `project.platforms`. `win32` is an opt-in: a Windows host without it refuses to render, with exit 69 and no write.
+- Native Windows needs Claude Code 2.1.295 or newer, because command hooks run through Git Bash. Older or missing versions refuse the same way.
+- A plugin's `externalTool` install command is keyed by `darwin`, `linux` or `win32`. The hook fields and Windows rules are described in [architecture.md](architecture.md), section 6.3.
+
 ## Four questions that make a proposal stronger
 
 Answer these before writing. Doing so makes the change easier to review. They are the same four questions reviewers ask.

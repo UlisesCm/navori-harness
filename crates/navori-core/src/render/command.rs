@@ -47,7 +47,8 @@ use crate::render::harness_plan::{
     CORE_SKILLS, PlannedUnit, WORKFLOW_SKILLS, resolve_harness_plan,
 };
 use crate::render::ignore_files::{
-    IgnoreFile, plan_gitignore, plan_prettierignore, scan_orphaned_engine_outputs,
+    IgnoreFile, plan_gitattributes, plan_gitignore, plan_prettierignore,
+    scan_orphaned_engine_outputs,
 };
 use crate::render::local_skill_pointer::{config_local_skill_ids, local_skill_source_rel};
 use crate::render::monorepo::{
@@ -318,6 +319,8 @@ pub struct RenderPlan {
     pub navori_gitignore: Option<IgnoreResult>,
     /// `.prettierignore`; `None` without prettier.
     pub prettierignore: Option<IgnoreResult>,
+    /// The managed `.gitattributes` block of `win32`; `None` without it (and nothing to remove).
+    pub gitattributes: Option<IgnoreResult>,
     /// `scanOrphanedEngineOutputs`: `(engine, paths)`.
     pub orphaned_engine_outputs: Vec<(String, Vec<String>)>,
     /// `--prune` ran and the orphan scan found something: the file-by-file verdict.
@@ -448,13 +451,14 @@ impl RenderPlan {
     }
 
     /// The ignore files in the order the TS reports and counts them.
-    fn ignore_files(&self) -> [Option<&IgnoreResult>; 5] {
+    fn ignore_files(&self) -> [Option<&IgnoreResult>; 6] {
         [
             self.gitignore.as_ref(),
             self.claude_gitignore.as_ref(),
             self.codex_gitignore.as_ref(),
             self.navori_gitignore.as_ref(),
             self.prettierignore.as_ref(),
+            self.gitattributes.as_ref(),
         ]
     }
 
@@ -2079,6 +2083,14 @@ pub fn run_render(
             .map(IgnoreResult::from_ignore_file)
     };
     let prettierignore = ignore(prettierignore, &mut applied)?;
+    let gitattributes = if only.is_some() {
+        None
+    } else {
+        plan_gitattributes(view, &config.data, force, lang, floor)
+            .map_err(|_| RenderError::Delegate)?
+            .map(IgnoreResult::from_ignore_file)
+    };
+    let gitattributes = ignore(gitattributes, &mut applied)?;
     let orphaned_engine_outputs = if only.is_some() {
         Vec::new()
     } else {
@@ -2139,6 +2151,7 @@ pub fn run_render(
         codex_gitignore,
         navori_gitignore,
         prettierignore,
+        gitattributes,
         orphaned_engine_outputs,
         pruned,
         applied,
@@ -2483,6 +2496,9 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
             lang,
         ));
     }
+    if let Some(file) = &plan.gitattributes {
+        out.push_str(&ignore_section(clack, ".gitattributes", file, false, lang));
+    }
     if let Some(pruned) = &plan.pruned {
         out.push_str(&prune_section(clack, pruned, plan.applied.is_none(), lang));
     } else if !plan.orphaned_engine_outputs.is_empty() {
@@ -2748,7 +2764,7 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
             .map(|(status, n)| (status, number(n)))
             .collect(),
     );
-    object(vec![
+    let mut json = object(vec![
         ("command", JsValue::string("render")),
         ("ok", JsValue::Bool(true)),
         (
@@ -2822,7 +2838,12 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
         ("downgrades", downgrades),
         ("summary", summary),
         ("pending", JsValue::Bool(plan.has_pending_writes())),
-    ])
+    ]);
+    // Only under `win32`: without it the report is exactly what it was.
+    if let (JsValue::Object(object), Some(file)) = (&mut json, plan.gitattributes.as_ref()) {
+        object.insert("gitattributes", ignore_json(Some(file), false));
+    }
+    json
 }
 
 #[cfg(test)]

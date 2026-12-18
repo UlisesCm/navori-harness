@@ -8,10 +8,10 @@
 //! [`Probe::Delegate`]: the caller hands the invocation to the TS before writing anything.
 
 use crate::fs_write::OpenWrite as _;
+use crate::platform::fsmeta::OpenOptionsModeExt as _;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 

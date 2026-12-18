@@ -1,5 +1,6 @@
 //! Spec 0076 R7: `critical-paths-guard.sh` denies the main session's edit of a critical path.
 //! Runs the real asset with its include partials expanded, against a scratch repo root.
+#![cfg(unix)]
 // Covers: R7
 
 use std::error::Error;

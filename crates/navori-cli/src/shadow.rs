@@ -6,8 +6,9 @@
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+
+use navori_core::platform::proc;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -247,7 +248,12 @@ fn run_shell(
     if deadline.is_some_and(|at| Instant::now() >= at) {
         return Err(Failure("shadow shell deadline already expired".to_owned()));
     }
-    let mut command = Command::new("bash");
+    let Some(bash) = proc::git_bash(invocation.env, invocation.cwd) else {
+        return Err(Failure(
+            "shadow shell needs bash from Git for Windows on PATH".to_owned(),
+        ));
+    };
+    let mut command = Command::new(bash);
     command
         .arg(invocation.script)
         .args(invocation.args)
@@ -260,7 +266,7 @@ fn run_shell(
         .stderr(Stdio::piped());
     // Its own group only when a deadline may kill it: without one, nothing changes.
     if deadline.is_some() {
-        command.process_group(0);
+        proc::own_group(&mut command);
     }
     let mut child = command
         .spawn()
