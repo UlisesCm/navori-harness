@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use super::{BatchOptions, MemberInput, Reason, batch_delta, member_evidence};
+use super::{BatchOptions, MemberInput, Reason, batch_delta, dirty_path, member_evidence};
 use crate::autonomy::merge::{ReceiptState, ReviewState};
 use crate::autonomy::sha256_hex;
 use crate::process::RealRunner;
@@ -573,4 +573,13 @@ fn receipt_batch_member_evidence_needs_a_sealed_review_and_a_current_receipt() {
     ] {
         assert!(member_evidence(&checked, &receipt).is_err(), "{receipt:?}");
     }
+}
+
+#[test]
+fn dirty_path_assumes_porcelain_v1_entries() {
+    // `git status --porcelain=v1 --no-renames -z`: `XY<space>path`, NUL-terminated.
+    let out = " M src/a.rs\0?? new file.txt\0A  b.rs\0";
+    let paths: Vec<&str> = out.split('\0').filter_map(dirty_path).collect();
+    assert_eq!(paths, ["src/a.rs", "new file.txt", "b.rs"]);
+    assert_eq!(dirty_path(""), None);
 }

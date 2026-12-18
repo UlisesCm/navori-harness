@@ -678,6 +678,7 @@ fn the_pr_must_match_head_base_and_repository() {
     assert!(none.text.contains("spawnSync gh ENOENT"), "{}", none.text);
 }
 
+// Divergence: receipt-ci-gate-fresh
 #[test]
 fn the_receipt_must_be_a_current_ci_receipt() {
     let t = signed_branch(&plain_ci(), &[]);
@@ -685,12 +686,23 @@ fn the_receipt_must_be_a_current_ci_receipt() {
     let signed = fs::read_to_string(&receipt).expect("receipt");
     // Stale inputs: an ignored lockfile appears after signing.
     t.write("yarn.lock", "other\n");
-    let stale = same(&t, &happy(&t));
+    let theirs = ts(&t, &plain_ci(), &happy(&t), 0.0, 30_000.0).expect("TS verifies");
     assert!(
-        stale.text.contains("receipt is stale: gate, inputs"),
+        theirs.text.contains("receipt is stale: gate, inputs"),
         "{}",
-        stale.text
+        theirs.text
     );
+    let ours = rust(&t, &plain_ci(), &happy(&t), 0.0, 30_000.0).expect("native");
+    if support::declared("receipt-ci-gate-fresh") {
+        // A `gate=ci` receipt is not compared with the hash of `qualityGate.full` (#2145).
+        assert!(
+            ours.text.contains("receipt is stale: inputs"),
+            "{}",
+            ours.text
+        );
+    } else {
+        assert_eq!(ours, theirs);
+    }
     fs::remove_file(t.repo.join("yarn.lock")).expect("rm");
     // A receipt signed as full is not a CI receipt.
     fs::remove_file(&receipt).expect("rm");

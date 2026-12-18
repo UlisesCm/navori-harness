@@ -434,6 +434,32 @@ fn status_in_an_old_worktree_keeps_the_consent() -> TestResult {
     Ok(())
 }
 
+/// Issue #2144: `.navori/` is gitignored in real repos, so a linked worktree has no flight rules.
+/// Running `status` there must not delete the owner's consent; absent rules are the empty set,
+/// narrower than the consented ones, so the consent stays valid there too.
+#[test]
+fn status_in_a_worktree_without_flight_rules_keeps_the_consent() -> TestResult {
+    let w = World::new("norules", "main")?;
+    w.with_rules()?;
+    store_consent(&w)?;
+    let linked = w.root.join("linked");
+    let path = linked.to_str().ok_or("utf8")?;
+    git(&w.repo, &["worktree", "add", "-q", "-b", "norules", path])?;
+    fs::remove_file(linked.join(".navori/flight-rules.json"))?;
+    let out = w
+        .command(BIN)
+        .args(["autonomy", "status"])
+        .current_dir(&linked)
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("consent: valid"), "{stdout}");
+    assert!(w.consent_file().is_some(), "the shared consent is kept");
+    assert!(text(&w.run(&["autonomy", "status"]).stdout).contains("consent: valid"));
+    Ok(())
+}
+
 #[test]
 fn status_names_a_version_mismatch_and_keeps_the_file() -> TestResult {
     let w = World::new("version", "main")?;
