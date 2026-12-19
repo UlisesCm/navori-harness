@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:f02c562cf71c156e39b2f7ea9e28cdcc53901de97c56e907c8cc354c8ff6fbf6 impl=sha256:829867caffff936d49c268ef0a1da4e818c40dd4e8ec516239ae5a30dfca2c40
-# navori:managed start id="session-start-context-base" hash="910bce64" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:53e28d5a44d4382e6a8d830164095fd08f55d57b59a6f6846864cd767b775fec impl=sha256:36f7cc62089edf45758f5535640ba0922954174a0ef83efc999f0d95ecdc5fe7
+# navori:managed start id="session-start-context-base" hash="1e68aa99" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -823,6 +823,18 @@ if (cur && main && !has(cur) && has(main)) {
   process.stdout.write(typeof b === "string" && /^[A-Za-z0-9._\/-]+$/.test(b) ? b : "dev");
 }
 ' "${wt_top}/navori.config.json" "${wt_common%/.git}/navori.config.json" 2>/dev/null) || wt_branch=""
+          # Issue #2166: the advice only helps when the local origin/<branch> ref (no fetch) declares
+          # the key; read after the on-disk gap, so the common path costs nothing extra.
+          if [ -n "$wt_branch" ]; then
+            wt_origin=$(git show "origin/${wt_branch}:navori.config.json" 2>/dev/null) || wt_origin=""
+            wt_declared=$(printf '%s' "$wt_origin" | node -e '
+let t = "";
+process.stdin.on("data", (c) => { t += c; }).on("end", () => {
+  try { const o = JSON.parse(t); if (o !== null && typeof o === "object" && !Array.isArray(o) && Object.prototype.hasOwnProperty.call(o, "autonomy")) process.stdout.write("1"); } catch {}
+});
+' 2>/dev/null) || wt_declared=""
+            [ "$wt_declared" = 1 ] || wt_branch=""
+          fi
           if [ -n "$wt_branch" ]; then
             add_bounded "[navori] la autonomía NO se aplica en este worktree: su navori.config.json no tiene la clave autonomy y el checkout principal sí la declara. Haz merge de origin/${wt_branch} en esta rama." \
               "[navori] worktree sin la clave autonomy del checkout principal: haz merge de origin/${wt_branch} en esta rama."

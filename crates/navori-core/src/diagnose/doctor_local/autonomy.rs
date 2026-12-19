@@ -246,9 +246,10 @@ fn branch_lacks_autonomy_message(branch: &str) -> String {
 }
 
 /// The warning when `cwd` is a linked worktree whose project file lacks the `autonomy` key while
-/// the main checkout's declares it (spec 0082 R7). Read-only; any unreadable fact means no warning.
+/// `origin/<branch>` declares it (spec 0082 R7, issue #2166). Read-only; any unreadable fact means no warning.
 fn branch_lacks_autonomy(cwd: &Path, config: &Config) -> Option<Finding> {
-    if has_key(&config.data) {
+    // A main checkout keeps a `.git` directory: no worktree to warn about, and no git call.
+    if has_key(&config.data) || cwd.join(".git").is_dir() {
         return None;
     }
     let identity = crate::autonomy::identity(cwd).ok()?;
@@ -261,6 +262,16 @@ fn branch_lacks_autonomy(cwd: &Path, config: &Config) -> Option<Finding> {
         .first()
         .cloned()
         .unwrap_or_else(|| "dev".to_owned());
+    // Issue #2166: the advice is only useful when the local `origin/<branch>` ref declares the
+    // key (no fetch); read after the on-disk gap, so the common path costs nothing.
+    let shown = crate::autonomy::git_bytes(
+        cwd,
+        &["show", &format!("origin/{branch}:navori.config.json")],
+    )?;
+    let origin = crate::js_json::parse(&String::from_utf8_lossy(&shown))?;
+    if !has_key(&origin) {
+        return None;
+    }
     Some(Finding::BranchLacksAutonomy(branch))
 }
 
@@ -654,6 +665,23 @@ mod tests {
         r#"{"name":"x","autonomy":{"mode":"orchestrated","integrationBranches":["next"]}}"#;
     const WITHOUT_KEY: &str = r#"{"name":"x"}"#;
 
+    /// Points the local `origin/<branch>` ref at a commit of `main` whose config is `body`.
+    fn origin_ref(main: &Path, branch: &str, body: &str) {
+        git_in(main, &["checkout", "-q", "-b", "src"]);
+        std::fs::write(main.join("navori.config.json"), body).expect("config");
+        git_in(main, &["commit", "-q", "--allow-empty", "-am", "origin"]);
+        git_in(
+            main,
+            &[
+                "update-ref",
+                &format!("refs/remotes/origin/{branch}"),
+                "HEAD",
+            ],
+        );
+        git_in(main, &["checkout", "-q", "dev"]);
+        git_in(main, &["branch", "-q", "-D", "src"]);
+    }
+
     /// A main checkout with `main_config` and a linked worktree whose file holds `branch_config`.
     fn linked(
         name: &str,
@@ -682,6 +710,7 @@ mod tests {
                 wt.to_str().expect("utf8"),
             ],
         );
+        origin_ref(&main, "next", WITH_KEY);
         std::fs::write(main.join("navori.config.json"), main_config).expect("config");
         std::fs::write(wt.join("navori.config.json"), branch_config).expect("config");
         (main, wt)
@@ -709,6 +738,17 @@ mod tests {
         let (_main, wt) = linked("r7-same", WITH_KEY, WITH_KEY);
         assert_eq!(branch_lacks_autonomy(&wt, &config_of(&wt)), None);
         let (_main, wt) = linked("r7-none", WITHOUT_KEY, WITHOUT_KEY);
+        assert_eq!(branch_lacks_autonomy(&wt, &config_of(&wt)), None);
+    }
+
+    #[test]
+    fn doctor_autonomy_no_warning_when_origin_lacks_the_key_or_the_ref() {
+        let (main, wt) = linked("r7-origin-bare", WITH_KEY, WITHOUT_KEY);
+        origin_ref(&main, "next", WITHOUT_KEY);
+        std::fs::write(main.join("navori.config.json"), WITH_KEY).expect("config");
+        assert_eq!(branch_lacks_autonomy(&wt, &config_of(&wt)), None);
+        let (main, wt) = linked("r7-origin-none", WITH_KEY, WITHOUT_KEY);
+        git_in(&main, &["update-ref", "-d", "refs/remotes/origin/next"]);
         assert_eq!(branch_lacks_autonomy(&wt, &config_of(&wt)), None);
     }
 

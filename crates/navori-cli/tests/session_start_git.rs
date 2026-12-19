@@ -357,12 +357,29 @@ fn a_log_that_overflows_the_budget_becomes_the_pointer() -> TestResult {
 /// worktree's committed copy is `committed`), and a linked worktree on `feat/w`; returns the
 /// worktree.
 fn linked_worktree(s: &Scratch, committed: &str) -> Result<PathBuf, Box<dyn Error>> {
+    linked_worktree_origin(s, committed, Some(r#"{"autonomy":{}}"#))
+}
+
+/// `linked_worktree` with a local `origin/next` ref whose config is `origin` (`None`: no ref).
+fn linked_worktree_origin(
+    s: &Scratch,
+    committed: &str,
+    origin: Option<&str>,
+) -> Result<PathBuf, Box<dyn Error>> {
     let main = s.work("main");
     fs::create_dir_all(&main)?;
     repo(&main, "main", 0)?;
     fs::write(main.join("navori.config.json"), committed)?;
     git(&main, &["add", "navori.config.json"])?;
     git(&main, &["commit", "-q", "-m", "config"])?;
+    if let Some(body) = origin {
+        git(&main, &["checkout", "-q", "-b", "src"])?;
+        fs::write(main.join("navori.config.json"), body)?;
+        git(&main, &["commit", "-q", "--allow-empty", "-am", "origin"])?;
+        git(&main, &["update-ref", "refs/remotes/origin/next", "HEAD"])?;
+        git(&main, &["checkout", "-q", "main"])?;
+        git(&main, &["branch", "-q", "-D", "src"])?;
+    }
     fs::write(
         main.join("navori.config.json"),
         r#"{"autonomy":{"integrationBranches":["next"]}}"#,
@@ -397,6 +414,17 @@ fn a_linked_worktree_without_the_autonomy_key_is_warned_in_both_lanes() -> TestR
     }
     for out in both("autonomy-bad", |s| linked_worktree(s, "{not json"))? {
         assert!(!out.contains("origin/next"), "{out}");
+    }
+    // origin/next without the key, or no such ref: the advice would not help, so no warning.
+    for (name, origin) in [
+        ("autonomy-origin-bare", Some(r#"{"project":{}}"#)),
+        ("autonomy-origin-none", None),
+    ] {
+        for out in both(name, |s| {
+            linked_worktree_origin(s, r#"{"project":{}}"#, origin)
+        })? {
+            assert!(!out.contains("origin/next"), "{out}");
+        }
     }
     // The main checkout itself is never warned.
     for out in both("autonomy-main", |s| {
