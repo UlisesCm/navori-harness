@@ -234,6 +234,15 @@ impl Scoped<'_> {
         remove_dir_all(path)
     }
 
+    /// [`create_dir`] of an admitted directory; an existing one is an `AlreadyExists` error.
+    ///
+    /// # Errors
+    /// A refusal, or as `std::fs::create_dir`.
+    pub fn create_dir<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
+        self.admit(path.as_ref(), Kind::Dir)?;
+        create_dir(path)
+    }
+
     /// [`create_dir_all`] of an admitted directory.
     ///
     /// # Errors
