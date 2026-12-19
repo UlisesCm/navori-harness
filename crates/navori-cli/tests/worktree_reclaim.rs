@@ -11,6 +11,7 @@
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -598,15 +599,18 @@ fn a_rename_error_that_is_not_cross_device_keeps_the_worktree_and_creates_nothin
 fn when_git_refuses_after_the_archive_the_kept_line_names_the_archive() -> TestResult {
     let mut world = World::new("gitrefuse")?;
     with_state(&mut world, "nuevo")?;
-    git(
-        &world.repo,
-        &[
-            "worktree",
-            "lock",
-            world.wt("nuevo").to_str().ok_or("utf8")?,
-        ],
-    )?;
+    // An ignored directory nobody may delete from: reclaim's pre-checks never read it (it is
+    // ignored and not an env file), but `git worktree remove` fails to unlink its content.
+    let mut exclude = fs::OpenOptions::new()
+        .append(true)
+        .open(world.repo.join(".git/info/exclude"))?;
+    writeln!(exclude, "stuck/")?;
+    let stuck = world.wt("nuevo").join("stuck");
+    fs::create_dir_all(&stuck)?;
+    fs::write(stuck.join("f"), "x")?;
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o555))?;
     let (ok, out, err) = world.run(&world.repo, &[]);
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o755))?;
     assert!(ok, "{err}");
     let dest = archive(&world, "archive-wt-nuevo");
     // git's message spans two lines: the archive path follows it in the same report.
