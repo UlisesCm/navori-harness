@@ -615,6 +615,74 @@ pub fn scan_native_hooks(
     }))
 }
 
+/// Native-only (#1990): which gate chain a repeating hook repeats; `full` wins when both do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatedGate {
+    /// `qualityGate.fast`.
+    Fast,
+    /// `qualityGate.full`.
+    Full,
+}
+
+impl RepeatedGate {
+    /// The `navori gate <kind>` argument.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Full => "full",
+        }
+    }
+}
+
+/// Native-only (#1990): why `navori doctor --fix` leaves a repeating hook alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unfixable {
+    /// Not UTF-8, or line endings that are not consistent.
+    Encoding,
+    /// The repeated commands are not on contiguous lines of their own.
+    NotContiguous,
+    /// The commands sit inside a shell construct, or a construct before them may end the hook
+    /// early (`exec`, `exit`, `trap`, `return`).
+    Construct,
+    /// A repeated line chains with `||`, `;`, `|`, `&`, or continues on the next line.
+    UnsafeOperator,
+    /// A repeated line expands a variable or a substitution that only the hook knows.
+    LocalVars,
+    /// The hook already holds a `navori:gate-reuse` marker that is not an exact generated block.
+    Marker,
+    /// The hook is a symbolic link or not a regular file.
+    Symlink,
+    /// The hook resolves outside the repository's toplevel (a shared `core.hooksPath`).
+    OutsideRepo,
+}
+
+impl Unfixable {
+    /// A stable spelling for the message catalog.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Encoding => "encoding",
+            Self::NotContiguous => "not-contiguous",
+            Self::Construct => "construct",
+            Self::UnsafeOperator => "unsafe-operator",
+            Self::LocalVars => "local-vars",
+            Self::Marker => "marker",
+            Self::Symlink => "symlink",
+            Self::OutsideRepo => "outside-repo",
+        }
+    }
+}
+
+/// Native-only (#1990): the text of a hook before and after the rewrite `doctor --fix` offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateFix {
+    /// The hook as it was read.
+    pub before: String,
+    /// The hook with the repeated lines inside the generated block.
+    pub after: String,
+}
+
 /// Native-only (spec 0075 R4): a repo-owned git hook that runs the same chain as
 /// `qualityGate.fast` or `full`, so the gate runs twice for one event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -623,6 +691,205 @@ pub struct GateRepeated {
     pub event: NativeHookEvent,
     /// The script that does it (husky: the user's script, not the stub).
     pub path: String,
+    /// The chain it repeats.
+    pub gate: RepeatedGate,
+    /// The rewrite `navori doctor --fix` offers, or why it does not.
+    pub fix: Result<GateFix, Unfixable>,
+}
+
+const MARKER_START: &str = "# navori:gate-reuse start (qualityGate.";
+const MARKER_END: &str = "# navori:gate-reuse end";
+const ARM_OPEN: &str = "  2|69|127)";
+const ARM_CLOSE: &str = "    ;;";
+
+/// The generated block that replaces `original` (the repeated lines, verbatim). `navori gate`
+/// runs only when the binary is on `PATH` and knows the subcommand; a refusal (2), an unmodeled
+/// stop (69) or a missing binary (127) fall through to the original lines, and any other
+/// failure ends the hook with the gate's own exit code.
+fn render_block(gate: RepeatedGate, original: &[&str]) -> Vec<String> {
+    let kind = gate.as_str();
+    let mut out = vec![
+        format!(
+            "{MARKER_START}{kind}) - navori doctor --fix; reuses a recorded green, else runs the original lines"
+        ),
+        "navori_gate_rc=127".to_owned(),
+        "if command -v navori >/dev/null 2>&1 && navori gate --help >/dev/null 2>&1; then"
+            .to_owned(),
+        "  navori_gate_rc=0".to_owned(),
+        format!("  navori gate {kind} || navori_gate_rc=$?"),
+        "fi".to_owned(),
+        "case \"$navori_gate_rc\" in".to_owned(),
+        "  0) ;;".to_owned(),
+        ARM_OPEN.to_owned(),
+    ];
+    out.extend(original.iter().map(|line| {
+        if line.is_empty() {
+            String::new()
+        } else {
+            format!("    {line}")
+        }
+    }));
+    out.push(ARM_CLOSE.to_owned());
+    out.push("  *) exit \"$navori_gate_rc\" ;;".to_owned());
+    out.push("esac".to_owned());
+    out.push(MARKER_END.to_owned());
+    out
+}
+
+/// The lines of `text` and its line ending; `Err` when it mixes `\n` and `\r\n` or holds a stray
+/// `\r`.
+fn split_lines(text: &str) -> Result<(Vec<&str>, &'static str), Unfixable> {
+    if !text.contains('\r') {
+        return Ok((text.split('\n').collect(), "\n"));
+    }
+    let lf = text.matches('\n').count();
+    if text.matches("\r\n").count() != lf || text.matches('\r').count() != lf {
+        return Err(Unfixable::Encoding);
+    }
+    Ok((text.split("\r\n").collect(), "\r\n"))
+}
+
+/// The `[start, end]` line span of a block that is byte for byte what [`render_block`] makes
+/// from its own else branch; markers alone never count (a spoofed pair hides nothing).
+fn exact_block(lines: &[&str]) -> Option<(usize, usize)> {
+    let start = lines.iter().position(|l| l.starts_with(MARKER_START))?;
+    let end = start + lines[start..].iter().position(|l| *l == MARKER_END)?;
+    let gate = match lines[start].get(MARKER_START.len()..)?.split(')').next()? {
+        "fast" => RepeatedGate::Fast,
+        "full" => RepeatedGate::Full,
+        _ => return None,
+    };
+    let block = &lines[start..=end];
+    let open = block.iter().position(|l| *l == ARM_OPEN)?;
+    let close = open + block[open..].iter().position(|l| *l == ARM_CLOSE)?;
+    let original: Vec<&str> = block[open + 1..close]
+        .iter()
+        .map(|l| {
+            l.strip_prefix("    ")
+                .or_else(|| l.is_empty().then_some(""))
+        })
+        .collect::<Option<_>>()?;
+    (render_block(gate, &original) == block).then_some((start, end))
+}
+
+/// The hook text without its exact generated block.
+fn without_block(text: &str) -> String {
+    match split_lines(text) {
+        Ok((lines, _)) => match exact_block(&lines) {
+            Some((start, end)) => lines[..start]
+                .iter()
+                .chain(&lines[end + 1..])
+                .copied()
+                .collect::<Vec<_>>()
+                .join("\n"),
+            None => text.to_owned(),
+        },
+        Err(_) => text.to_owned(),
+    }
+}
+
+/// Tokens that open (+1) or close (-1) a shell construct on one line.
+fn construct_depth(line: &str) -> i32 {
+    let mut depth = 0;
+    for word in line.split(|c: char| c.is_whitespace() || c == ';') {
+        match word {
+            "if" | "case" | "for" | "while" | "until" | "{" | "(" => depth += 1,
+            "fi" | "esac" | "done" | "}" | ")" => depth -= 1,
+            _ => {}
+        }
+    }
+    depth
+}
+
+/// Whether the line leaves the script or replaces the shell before the block can run.
+fn ends_script(line: &str) -> bool {
+    line.split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '('))
+        .any(|word| matches!(word, "exec" | "exit" | "trap" | "return"))
+}
+
+/// Native-only (#1990): `text` with the contiguous lines that run `gate` replaced by the
+/// generated block, every other line (extra checks included) untouched, CRLF kept. Pure.
+///
+/// # Errors
+/// [`Unfixable`] when the rewrite is not provably equivalent: see its variants.
+pub fn plan_gate_reuse(bytes: &[u8], gate: &str, kind: RepeatedGate) -> Result<String, Unfixable> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Unfixable::Encoding)?;
+    let (lines, eol) = split_lines(text)?;
+    if lines.iter().any(|l| l.contains("navori:gate-reuse")) {
+        return Err(Unfixable::Marker);
+    }
+    let wanted = normalized_segments(gate);
+    let mut gate_lines: Vec<usize> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let segments = normalized_segments(line);
+        if segments.is_empty() {
+            continue;
+        }
+        let hits = segments.iter().filter(|s| wanted.contains(s)).count();
+        if hits == 0 {
+            continue;
+        }
+        let raw = js_trim(line);
+        let flat = raw.replace("&&", "");
+        let chained = flat.contains(['|', ';', '&', '`', '(', ')', '<', '>'])
+            || raw.ends_with('\\')
+            || raw.ends_with("&&")
+            || raw.starts_with("&&");
+        if hits < segments.len() {
+            return Err(if chained {
+                Unfixable::UnsafeOperator
+            } else {
+                Unfixable::NotContiguous
+            });
+        }
+        if chained {
+            return Err(Unfixable::UnsafeOperator);
+        }
+        if raw.contains(['$', '~']) {
+            return Err(Unfixable::LocalVars);
+        }
+        if line.starts_with(char::is_whitespace) {
+            return Err(Unfixable::Construct);
+        }
+        gate_lines.push(index);
+    }
+    let (Some(&first), Some(&last)) = (gate_lines.first(), gate_lines.last()) else {
+        return Err(Unfixable::NotContiguous);
+    };
+    let covered: Vec<String> = gate_lines
+        .iter()
+        .flat_map(|&i| normalized_segments(lines[i]))
+        .collect();
+    if !wanted.iter().all(|s| covered.contains(s)) {
+        return Err(Unfixable::NotContiguous);
+    }
+    if lines[first..=last]
+        .iter()
+        .enumerate()
+        .any(|(offset, line)| {
+            !gate_lines.contains(&(first + offset)) && !normalized_segments(line).is_empty()
+        })
+    {
+        return Err(Unfixable::NotContiguous);
+    }
+    let mut depth = 0;
+    for line in &lines[..first] {
+        let trimmed = js_trim(line);
+        if trimmed.starts_with('#') || trimmed.is_empty() {
+            continue;
+        }
+        if ends_script(trimmed) || trimmed.contains("<<") || trimmed.ends_with('\\') {
+            return Err(Unfixable::Construct);
+        }
+        depth += construct_depth(trimmed);
+    }
+    if depth != 0 {
+        return Err(Unfixable::Construct);
+    }
+    let mut out: Vec<String> = lines[..first].iter().map(|l| (*l).to_owned()).collect();
+    out.extend(render_block(kind, &lines[first..=last]));
+    out.extend(lines[last + 1..].iter().map(|l| (*l).to_owned()));
+    Ok(out.join(eol))
 }
 
 /// The script the user wrote for `state`: a plain hook is the file itself, husky v9's lives one
@@ -648,9 +915,30 @@ fn repeats(hook: &[String], gate: &str) -> bool {
     !gate.is_empty() && gate.iter().all(|segment| hook.contains(segment))
 }
 
-/// Native-only (spec 0075 R4): the events whose own hook repeats `qualityGate.fast` or `full`.
-/// With `qualityGate.nativeHooks: true` the commit hook IS the gate, so only `pre-push` is
-/// checked. Read-only: the hook is read, never edited.
+/// Whether `path` may be rewritten: a regular file, not a link, inside the toplevel.
+///
+/// # Errors
+/// The [`Unfixable`] reason.
+pub fn hook_location(path: &str, top: Option<&str>) -> Result<(), Unfixable> {
+    let meta = std::fs::symlink_metadata(path).map_err(|_| Unfixable::Symlink)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(Unfixable::Symlink);
+    }
+    let inside = match (std::fs::canonicalize(path), top.map(std::fs::canonicalize)) {
+        (Ok(real), Some(Ok(top))) => real.starts_with(top),
+        _ => false,
+    };
+    if inside {
+        Ok(())
+    } else {
+        Err(Unfixable::OutsideRepo)
+    }
+}
+
+/// Native-only (spec 0075 R4, #1990): the events whose own hook repeats `qualityGate.fast` or
+/// `full`. With `qualityGate.nativeHooks: true` the commit hook IS the gate, so only `pre-push`
+/// is checked. A hook that already holds the exact generated block is not reported again. Each
+/// finding carries the rewrite `navori doctor --fix` offers; this scan only reads.
 ///
 /// # Errors
 /// A non-string gate command.
@@ -658,7 +946,8 @@ pub fn scan_gate_repeated(
     config: &Config,
     detection: &NativeHooksDetection,
 ) -> Result<Vec<GateRepeated>, Unmodeled> {
-    let gates = [gate_command(config, "fast")?, gate_command(config, "full")?];
+    let fast = gate_command(config, "fast")?;
+    let full = gate_command(config, "full")?;
     let declared = gate_native_hooks_declared(config);
     let mut out = Vec::new();
     for state in [&detection.pre_commit, &detection.pre_push] {
@@ -668,13 +957,26 @@ pub fn scan_gate_repeated(
         let Some(path) = user_script(detection, state) else {
             continue;
         };
-        let hook = normalized_segments(&read_safe(&path));
-        if gates.iter().flatten().any(|gate| repeats(&hook, gate)) {
-            out.push(GateRepeated {
-                event: state.event,
-                path,
+        let bytes = std::fs::read(&path).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let hook = normalized_segments(&without_block(&text));
+        let (gate, kind) = match (&full, &fast) {
+            (Some(g), _) if repeats(&hook, g) => (g, RepeatedGate::Full),
+            (_, Some(g)) if repeats(&hook, g) => (g, RepeatedGate::Fast),
+            _ => continue,
+        };
+        let fix = hook_location(&path, detection.top.as_deref())
+            .and_then(|()| plan_gate_reuse(&bytes, gate, kind))
+            .map(|after| GateFix {
+                before: text.clone(),
+                after,
             });
-        }
+        out.push(GateRepeated {
+            event: state.event,
+            path,
+            gate: kind,
+            fix,
+        });
     }
     Ok(out)
 }
@@ -692,6 +994,7 @@ fn gate_native_hooks_declared(config: &Config) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, reason = "test assertions")]
     use super::*;
     use crate::js_json;
 
@@ -783,6 +1086,240 @@ mod tests {
         let other = config(r#"{"qualityGate":{"fast":"cargo test"}}"#);
         assert!(scan_gate_repeated(&other, &det)?.is_empty());
         Ok(())
+    }
+
+    const GATE: &str = "pnpm lint && pnpm test";
+
+    fn plan(text: &str) -> Result<String, Unfixable> {
+        plan_gate_reuse(text.as_bytes(), GATE, RepeatedGate::Fast)
+    }
+
+    // Covers: R4
+    #[test]
+    fn plan_replaces_only_the_repeated_lines_and_keeps_the_extra_checks() {
+        let hook = "#!/bin/sh\nset -e\npnpm run lint\npnpm test\npnpm cypress run\n";
+        let fixed = plan(hook).expect("fixable");
+        assert!(
+            fixed.starts_with("#!/bin/sh\nset -e\n# navori:gate-reuse start (qualityGate.fast)")
+        );
+        assert!(fixed.contains("  navori gate fast || navori_gate_rc=$?\n"));
+        assert!(fixed.contains("  2|69|127)\n    pnpm run lint\n    pnpm test\n    ;;\n"));
+        assert!(fixed.ends_with("# navori:gate-reuse end\npnpm cypress run\n"));
+        // `&&` on one line is one gate line.
+        assert!(plan("pnpm lint && pnpm run test\n").is_ok());
+    }
+
+    // Covers: R4
+    #[test]
+    fn plan_keeps_crlf_and_refuses_mixed_endings() {
+        let fixed = plan("pnpm lint\r\npnpm test\r\n").expect("crlf");
+        assert!(fixed.contains("\r\n") && !fixed.replace("\r\n", "").contains('\n'));
+        assert_eq!(plan("pnpm lint\r\npnpm test\n"), Err(Unfixable::Encoding));
+        assert_eq!(
+            plan_gate_reuse(&[0xff, 0xfe], GATE, RepeatedGate::Fast),
+            Err(Unfixable::Encoding)
+        );
+    }
+
+    // Covers: R4
+    #[test]
+    fn plan_refuses_every_unsafe_shape() {
+        let cases = [
+            (
+                "pnpm lint\necho hi\npnpm test\n",
+                Some(Unfixable::NotContiguous),
+            ),
+            (
+                "pnpm lint\npnpm cypress && pnpm test\n",
+                Some(Unfixable::NotContiguous),
+            ),
+            (
+                "pnpm lint || true\npnpm test\n",
+                Some(Unfixable::UnsafeOperator),
+            ),
+            ("pnpm lint ;\npnpm test\n", Some(Unfixable::UnsafeOperator)),
+            ("pnpm lint &&\npnpm test\n", Some(Unfixable::UnsafeOperator)),
+            ("pnpm lint \\\npnpm test\n", Some(Unfixable::NotContiguous)),
+            (
+                "if true; then\npnpm lint\npnpm test\nfi\n",
+                Some(Unfixable::Construct),
+            ),
+            ("if [ -f x ]; then echo a; fi\npnpm lint\npnpm test\n", None),
+            ("  pnpm lint\n  pnpm test\n", Some(Unfixable::Construct)),
+            (
+                "exec true\npnpm lint\npnpm test\n",
+                Some(Unfixable::Construct),
+            ),
+            (
+                "trap 'x' EXIT\npnpm lint\npnpm test\n",
+                Some(Unfixable::Construct),
+            ),
+            (
+                "[ -n \"$CI\" ] && exit 0\npnpm lint\npnpm test\n",
+                Some(Unfixable::Construct),
+            ),
+            (
+                "pnpm lint $FLAGS\npnpm test\n",
+                Some(Unfixable::NotContiguous),
+            ),
+            (
+                "# navori:gate-reuse start\npnpm lint\npnpm test\n",
+                Some(Unfixable::Marker),
+            ),
+            ("pnpm lint\n", Some(Unfixable::NotContiguous)),
+        ];
+        for (hook, want) in cases {
+            assert_eq!(plan(hook).err(), want, "{hook:?}");
+        }
+    }
+
+    // Covers: R4
+    #[test]
+    fn a_gate_that_expands_a_variable_is_not_rewritten() {
+        let plan = plan_gate_reuse(
+            b"pnpm lint $F\npnpm test\n",
+            "pnpm lint $F && pnpm test",
+            RepeatedGate::Fast,
+        );
+        assert_eq!(plan, Err(Unfixable::LocalVars));
+    }
+
+    fn fixed_hook() -> String {
+        plan("#!/bin/sh\npnpm lint\npnpm test\npnpm cypress run\n").expect("fixable")
+    }
+
+    // Covers: R4
+    #[test]
+    fn a_fixed_hook_is_not_reported_again_only_when_the_block_is_exact() -> Result<(), Unmodeled> {
+        let root = temp("fixed");
+        std::fs::create_dir_all(root.join(".husky/_")).ok();
+        let hook = root.join(".husky/pre-push");
+        let dir = root.join(".husky/_");
+        let dir = dir.to_string_lossy();
+        let det = NativeHooksDetection {
+            pre_push: state(
+                NativeHookEvent::PrePush,
+                NativeHookManager::Husky,
+                &format!("{dir}/pre-push"),
+            ),
+            ..detection(
+                &dir,
+                absent(
+                    NativeHookEvent::PreCommit,
+                    None,
+                    NativeHookAbsence::Missing,
+                    None,
+                ),
+            )
+        };
+        let cfg = config(r#"{"qualityGate":{"fast":"pnpm lint && pnpm test"}}"#);
+        std::fs::write(&hook, "#!/bin/sh\npnpm lint\npnpm test\npnpm cypress run\n").ok();
+        assert!(
+            scan_gate_repeated(&cfg, &det)?
+                .first()
+                .is_some_and(|g| g.fix.is_ok())
+        );
+        std::fs::write(&hook, fixed_hook()).ok();
+        assert!(scan_gate_repeated(&cfg, &det)?.is_empty(), "fixed hook");
+        // A second plan on the fixed hook is refused (no double wrapping).
+        assert_eq!(plan(&fixed_hook()), Err(Unfixable::Marker));
+        // Spoofed markers around a hook that still runs the gate stay reported.
+        let spoof = "# navori:gate-reuse start (qualityGate.fast)\npnpm lint\npnpm test\n# navori:gate-reuse end\n";
+        std::fs::write(&hook, spoof).ok();
+        let found = scan_gate_repeated(&cfg, &det)?;
+        assert_eq!(
+            found.first().map(|g| g.fix.clone().err()),
+            Some(Some(Unfixable::Marker))
+        );
+        // A tampered generated block no longer counts as fixed.
+        std::fs::write(
+            &hook,
+            fixed_hook().replace("exit \"$navori_gate_rc\"", "true"),
+        )
+        .ok();
+        assert_eq!(scan_gate_repeated(&cfg, &det)?.len(), 1);
+        Ok(())
+    }
+
+    // Covers: R4
+    #[test]
+    fn full_wins_when_both_chains_repeat_and_a_symlink_is_refused() -> Result<(), Unmodeled> {
+        let root = temp("full");
+        let real = root.join("real");
+        std::fs::write(&real, "pnpm lint\npnpm test\n").ok();
+        let link = root.join("pre-commit");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).ok();
+        let path = link.to_string_lossy().into_owned();
+        let mut det = detection(
+            &root.to_string_lossy(),
+            state(NativeHookEvent::PreCommit, NativeHookManager::Plain, &path),
+        );
+        det.top = Some(root.to_string_lossy().into_owned());
+        let cfg = config(r#"{"qualityGate":{"fast":"pnpm lint","full":"pnpm lint && pnpm test"}}"#);
+        let found = scan_gate_repeated(&cfg, &det)?;
+        assert_eq!(found.first().map(|g| g.gate), Some(RepeatedGate::Full));
+        #[cfg(unix)]
+        assert_eq!(
+            found.first().and_then(|g| g.fix.clone().err()),
+            Some(Unfixable::Symlink)
+        );
+        Ok(())
+    }
+
+    /// Runs the planned block under `sh` with a stub `navori` that exits with `code` (none: absent
+    /// from PATH); returns the hook's exit code and whether the original lines ran.
+    #[cfg(unix)]
+    fn run_block(name: &str, code: Option<i32>, help_ok: bool) -> (i32, bool, bool) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = temp(name);
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).ok();
+        if let Some(code) = code {
+            let stub = bin.join("navori");
+            let help = format!(
+                "[ \"$2\" = --help ] && exit {}\n",
+                if help_ok { 0 } else { 2 }
+            );
+            std::fs::write(&stub, format!("#!/bin/sh\n{help}[ \"$1 $2\" = \"gate fast\" ] && touch ../navori-ran\nexit {code}\n")).ok();
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).ok();
+        }
+        let hook = plan_gate_reuse(
+            b"#!/bin/sh\nset -e\ntouch ran-lint\ntouch ran-test\ntouch ran-extra\n",
+            "touch ran-lint && touch ran-test",
+            RepeatedGate::Fast,
+        )
+        .expect("fixable");
+        let script = root.join("hook.sh");
+        std::fs::write(&script, hook).ok();
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let status = std::process::Command::new("sh")
+            .arg(&script)
+            .current_dir(&root)
+            .env("PATH", path)
+            .status()
+            .expect("sh");
+        let original = root.join("ran-lint").exists() && root.join("ran-test").exists();
+        (
+            status.code().unwrap_or(-1),
+            original,
+            root.join("ran-extra").exists(),
+        )
+    }
+
+    // Covers: R4
+    #[cfg(unix)]
+    #[test]
+    fn the_generated_block_falls_back_only_when_navori_cannot_run_the_gate() {
+        // Absent, no `gate` subcommand, unmodeled (69) and refused (2): the original lines run.
+        assert_eq!(run_block("absent", None, true), (0, true, true));
+        assert_eq!(run_block("nogate", Some(0), false), (0, true, true));
+        assert_eq!(run_block("unmodeled", Some(69), true), (0, true, true));
+        assert_eq!(run_block("refused", Some(2), true), (0, true, true));
+        // A green reuse skips them but still runs the extra check.
+        assert_eq!(run_block("green", Some(0), true), (0, false, true));
+        // A red gate ends the hook with its own code, before the extras.
+        assert_eq!(run_block("red", Some(1), true), (1, false, false));
     }
 
     // Covers: R73

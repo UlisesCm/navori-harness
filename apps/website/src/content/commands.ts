@@ -205,12 +205,16 @@ const es: Record<string, CommandDoc> = {
     id: "doctor",
     title: "doctor",
     summary: "Audit del proyecto: config, plugins, drift, invariants y próximos pasos sugeridos.",
-    usage: "navori doctor [--json] [--strict]",
+    usage: "navori doctor [--json] [--strict] [--fix]",
     flags: [
       { flag: "--json", desc: "Output estructurado para CI (pipeable)." },
       {
         flag: "--strict",
         desc: "Exit 1 cuando hay drift o .mcp.json incoherente con el manifest de un plugin (intended for CI gates).",
+      },
+      {
+        flag: "--fix",
+        desc: "Ofrece reescribir un hook git propio que repite qualityGate (husky v9 o archivo plano): muestra el diff y pide confirmación por hook, solo en terminal; no se combina con --json.",
       },
     ],
     example: [
@@ -223,6 +227,7 @@ const es: Record<string, CommandDoc> = {
       "Corre doctor en CI con --strict para fallar el build si hay drift no resuelto.",
       "'harnessVersion' (clave opcional de navori.config.json) guarda la última versión de navori que aplicó un cambio real; solo la escribe un --apply de render/sync/adopt que escribió o borró algo, y nunca baja. Si es mayor que el CLI que corre doctor, aparece el hallazgo 'harness' y --strict falla.",
       "Ya no hay drift de 'version' por bloque ni 'staleBlocks': 'version' en un marker es la versión que cambió el contenido por última vez. En --json, DriftReport.kind pasa a downgrade|harness|content (cambio incompatible para quien consuma el JSON).",
+      "Con --fix, cada hook que repite la cadena de qualityGate.fast o full se reescribe solo tras mostrar el diff y confirmar (por defecto no): las líneas repetidas pasan a un bloque marcado '# navori:gate-reuse' que corre 'navori gate <fast|full>' si navori está disponible y puede correr el gate, y las líneas originales si no; los demás comandos del hook (p. ej. Cypress) no cambian. Hace copia en ~/.navori/backups, conserva el modo del archivo y rechaza enlaces simbólicos y hooks fuera del repo. Sin terminal imprime el diff, sale con 1 y no escribe nada.",
       "Valida invariants: substrings load-bearing que deben sobrevivir en el output (exit 2 si faltan).",
       "El estado de confianza de Codex se lee de $CODEX_HOME/config.toml si CODEX_HOME está definido, y de ~/.codex/config.toml si no; un valor relativo se rechaza.",
       "Con el engine codex habilitado, también revisa cada git worktree del repo que tenga .codex/config.toml: advierte con el hook, la ruta y 'cd <ruta> && navori codex trust' si falta aprobarlo. Advierte además si el codex instalado es más nuevo que la última versión verificada. Si git o el disco fallan, degrada a un aviso.",
