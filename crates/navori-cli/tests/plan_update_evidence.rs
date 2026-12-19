@@ -194,19 +194,12 @@ fn a_valid_recorded_run_closes_the_criterion_with_recorded_evidence() -> TestRes
 #[test]
 fn a_run_in_another_checkout_is_named_with_the_command_to_go_on() -> TestResult {
     let world = World::new("other-checkout", r#"["pi"]"#)?;
-    let linked = world.root.join("linked");
+    // Relative, so git never sees a Windows verbatim (`\\?\`) path.
     git(
         &world.repo,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "linked",
-            linked.to_str().ok_or("utf8")?,
-        ],
+        &["worktree", "add", "-q", "-b", "linked", "../linked"],
     )?;
-    let linked = fs::canonicalize(&linked)?;
+    let linked = fs::canonicalize(world.root.join("linked"))?;
     // #1625: the linked worktree has no acceptance index, so a run there records nothing.
     let out = world.update(PI)?;
     let stderr = String::from_utf8_lossy(&out.stderr);
