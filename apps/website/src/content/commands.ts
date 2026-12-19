@@ -1079,12 +1079,16 @@ const en: Record<string, CommandDoc> = {
     id: "doctor",
     title: "doctor",
     summary: "Project audit: config, plugins, drift, invariants and suggested next steps.",
-    usage: "navori doctor [--json] [--strict]",
+    usage: "navori doctor [--json] [--strict] [--fix]",
     flags: [
       { flag: "--json", desc: "Structured output for CI (pipeable)." },
       {
         flag: "--strict",
         desc: "Exit 1 when drift or a .mcp.json incoherent with a plugin's manifest is detected (intended for CI gates).",
+      },
+      {
+        flag: "--fix",
+        desc: "Offers to rewrite an own git hook that repeats qualityGate (husky v9 or plain file): shows the diff and asks per hook, terminal only; not combinable with --json.",
       },
     ],
     example: [
@@ -1097,6 +1101,7 @@ const en: Record<string, CommandDoc> = {
       "Run doctor in CI with --strict to fail the build on unresolved drift.",
       "The optional harnessVersion in navori.config.json records the last navori version that applied a real change. Only render/sync/adopt --apply that writes or deletes content updates it, and it never decreases. When it exceeds the running CLI version, doctor reports the harness finding and --strict fails.",
       "Per-block version drift and staleBlocks are retired: a marker's version records when its content last changed. In --json, DriftReport.kind is downgrade|harness|content, a breaking change for JSON consumers.",
+      "With --fix, each hook that repeats the qualityGate.fast or full chain is rewritten only after showing the diff and confirming (default no): the repeated lines move into a marked '# navori:gate-reuse' block that runs 'navori gate <fast|full>' when navori is available and can run the gate, and the original lines otherwise; the hook's other commands (e.g. Cypress) are unchanged. It backs up to ~/.navori/backups, keeps the file mode and refuses symlinks and hooks outside the repo. Without a terminal it prints the diff, exits 1 and writes nothing.",
       "Validates invariants: load-bearing substrings that must survive in the output (exit 2 if missing).",
       "Codex trust state is read from $CODEX_HOME/config.toml if CODEX_HOME is set, and from ~/.codex/config.toml otherwise; a relative value is rejected.",
       "With the codex engine enabled it also checks every git worktree of the repo that has .codex/config.toml: it warns with the hook, the path and 'cd <path> && navori codex trust' when approval is missing. It also warns when the installed codex is newer than the last verified version. If git or the disk fails, it degrades to a warning.",
@@ -1987,7 +1992,7 @@ const zhCN: Record<string, CommandDoc> = {
     id: "doctor",
     title: "doctor",
     summary: "审计项目配置、插件、漂移、不变量并建议后续步骤。",
-    usage: "navori doctor [--json] [--strict]",
+    usage: "navori doctor [--json] [--strict] [--fix]",
     flags: [
       {
         flag: "--json",
@@ -1996,6 +2001,10 @@ const zhCN: Record<string, CommandDoc> = {
       {
         flag: "--strict",
         desc: "发现漂移或 .mcp.json 与插件清单不一致时退出 1，适用于 CI 关卡。",
+      },
+      {
+        flag: "--fix",
+        desc: "提议改写重复 qualityGate 的自有 git hook（husky v9 或普通文件）：逐个 hook 显示差异并确认，仅限终端；不能与 --json 同用。",
       },
     ],
     example: [
@@ -2008,6 +2017,7 @@ const zhCN: Record<string, CommandDoc> = {
       "在 CI 运行 doctor --strict，使未解决漂移导致构建失败。",
       "navori.config.json 的可选 harnessVersion 记录最后实际修改内容的 navori 版本。仅 render/sync/adopt --apply 真正写入或删除时更新，且从不降低。它高于当前 CLI 版本时，doctor 报告 harness 问题，--strict 失败。",
       "逐块 version 漂移和 staleBlocks 已退役；标记 version 表示该内容最后变化的版本。--json 的 DriftReport.kind 变为 downgrade|harness|content，对 JSON 消费者构成不兼容变化。",
+      "使用 --fix 时，重复 qualityGate.fast 或 full 链的每个 hook 仅在显示差异并确认（默认否）后改写：重复行移入带标记的 '# navori:gate-reuse' 块，navori 可用且能运行 gate 时执行 'navori gate <fast|full>'，否则执行原有行；hook 的其他命令（如 Cypress）不变。会备份到 ~/.navori/backups，保留文件权限，并拒绝符号链接和仓库外的 hook。无终端时打印差异、退出 1 且不写入。",
       "检查必须保留的关键子串不变量，缺失时退出 2。",
       "CODEX_HOME 已设置时读取 $CODEX_HOME/config.toml，否则读取 ~/.codex/config.toml；拒绝相对路径。",
       "启用 codex 时检查所有带 .codex/config.toml 的 git worktree；缺少批准时显示钩子、路径与 cd <path> && navori codex trust。Codex 新于最近已验证版本时也提示；git 或磁盘失败时降级为警告。",

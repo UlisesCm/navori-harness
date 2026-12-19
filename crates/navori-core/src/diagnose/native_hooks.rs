@@ -1189,11 +1189,13 @@ mod tests {
         assert_eq!(plan, Err(Unfixable::LocalVars));
     }
 
+    #[cfg(unix)]
     fn fixed_hook() -> String {
         plan("#!/bin/sh\npnpm lint\npnpm test\npnpm cypress run\n").expect("fixable")
     }
 
     // Covers: R4
+    #[cfg(unix)]
     #[test]
     fn a_fixed_hook_is_not_reported_again_only_when_the_block_is_exact() -> Result<(), Unmodeled> {
         let root = temp("fixed");
@@ -1247,6 +1249,7 @@ mod tests {
     }
 
     // Covers: R4
+    #[cfg(unix)]
     #[test]
     fn full_wins_when_both_chains_repeat_and_a_symlink_is_refused() -> Result<(), Unmodeled> {
         let root = temp("full");

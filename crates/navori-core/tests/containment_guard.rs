@@ -34,7 +34,11 @@ const RAW: [&str; 15] = [
 /// Paths are relative to `crates/`.
 const ALLOWED: &[(&str, usize, &str)] = &[
     // The primitive layer itself: the scoped wrappers admit before each raw call.
-    ("navori-core/src/atomic.rs", 1, "primitive layer"),
+    (
+        "navori-core/src/atomic.rs",
+        2,
+        "primitive layer: write_file_atomic and replace_file_checked each open their own exclusive temporary",
+    ),
     ("navori-core/src/fs.rs", 3, "primitive layer"),
     // Advisory lock files that exist only while their holder runs; never repository content.
     (
