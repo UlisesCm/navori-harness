@@ -713,10 +713,13 @@ fn render_block(gate: RepeatedGate, original: &[&str]) -> Vec<String> {
             "{MARKER_START}{kind}) - navori doctor --fix; reuses a recorded green, else runs the original lines"
         ),
         "navori_gate_rc=127".to_owned(),
-        "if command -v navori >/dev/null 2>&1 && navori gate --help >/dev/null 2>&1; then"
-            .to_owned(),
-        "  navori_gate_rc=0".to_owned(),
-        format!("  navori gate {kind} || navori_gate_rc=$?"),
+        "if command -v navori >/dev/null 2>&1; then".to_owned(),
+        format!("  navori_gate_out=$(navori gate {kind}) && navori_gate_rc=0 || navori_gate_rc=$?"),
+        "  printf '%s\\n' \"$navori_gate_out\"".to_owned(),
+        "  case \"$navori_gate_out\" in".to_owned(),
+        format!("    \"navori gate {kind}: exit \"*|\"navori gate {kind}: PASS (cached \"*) ;;"),
+        "    *) navori_gate_rc=127 ;;".to_owned(),
+        "  esac".to_owned(),
         "fi".to_owned(),
         "case \"$navori_gate_rc\" in".to_owned(),
         "  0) ;;".to_owned(),
@@ -1102,7 +1105,9 @@ mod tests {
         assert!(
             fixed.starts_with("#!/bin/sh\nset -e\n# navori:gate-reuse start (qualityGate.fast)")
         );
-        assert!(fixed.contains("  navori gate fast || navori_gate_rc=$?\n"));
+        assert!(fixed.contains(
+            "  navori_gate_out=$(navori gate fast) && navori_gate_rc=0 || navori_gate_rc=$?\n"
+        ));
         assert!(fixed.contains("  2|69|127)\n    pnpm run lint\n    pnpm test\n    ;;\n"));
         assert!(fixed.ends_with("# navori:gate-reuse end\npnpm cypress run\n"));
         // `&&` on one line is one gate line.
@@ -1270,18 +1275,21 @@ mod tests {
     /// Runs the planned block under `sh` with a stub `navori` that exits with `code` (none: absent
     /// from PATH); returns the hook's exit code and whether the original lines ran.
     #[cfg(unix)]
-    fn run_block(name: &str, code: Option<i32>, help_ok: bool) -> (i32, bool, bool) {
+    fn run_block(name: &str, code: Option<i32>, proof: bool) -> (i32, bool, bool) {
         use std::os::unix::fs::PermissionsExt as _;
         let root = temp(name);
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).ok();
         if let Some(code) = code {
             let stub = bin.join("navori");
-            let help = format!(
-                "[ \"$2\" = --help ] && exit {}\n",
-                if help_ok { 0 } else { 2 }
-            );
-            std::fs::write(&stub, format!("#!/bin/sh\n{help}[ \"$1 $2\" = \"gate fast\" ] && touch ../navori-ran\nexit {code}\n")).ok();
+            // With proof the stub prints the sentinel of a real gate run; without it, it is an
+            // old navori that prints its help and exits `code` for any subcommand.
+            let body = if proof {
+                format!("echo \"navori gate fast: exit {code} \u{2014} log x\"\n")
+            } else {
+                "echo 'Usage: navori <command>'\n".to_owned()
+            };
+            std::fs::write(&stub, format!("#!/bin/sh\n{body}exit {code}\n")).ok();
             std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).ok();
         }
         let hook = plan_gate_reuse(
@@ -1313,7 +1321,14 @@ mod tests {
     fn the_generated_block_falls_back_only_when_navori_cannot_run_the_gate() {
         // Absent, no `gate` subcommand, unmodeled (69) and refused (2): the original lines run.
         assert_eq!(run_block("absent", None, true), (0, true, true));
-        assert_eq!(run_block("nogate", Some(0), false), (0, true, true));
+        assert_eq!(
+            run_block("old-help-exit-0", Some(0), false),
+            (0, true, true)
+        );
+        assert_eq!(
+            run_block("old-help-exit-1", Some(1), false),
+            (0, true, true)
+        );
         assert_eq!(run_block("unmodeled", Some(69), true), (0, true, true));
         assert_eq!(run_block("refused", Some(2), true), (0, true, true));
         // A green reuse skips them but still runs the extra check.

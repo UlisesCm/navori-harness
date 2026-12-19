@@ -109,7 +109,7 @@ fn a_fixed_hook_is_not_warned_about_again() -> TestResult {
     let dir = repo("fixed")?;
     // The diff of a piped run is the manual path: apply the block it prints, then doctor again.
     let hook = dir.join(".githooks/pre-push");
-    let block = "# navori:gate-reuse start (qualityGate.fast) - navori doctor --fix; reuses a recorded green, else runs the original lines\nnavori_gate_rc=127\nif command -v navori >/dev/null 2>&1 && navori gate --help >/dev/null 2>&1; then\n  navori_gate_rc=0\n  navori gate fast || navori_gate_rc=$?\nfi\ncase \"$navori_gate_rc\" in\n  0) ;;\n  2|69|127)\n    pnpm run lint\n    pnpm test\n    ;;\n  *) exit \"$navori_gate_rc\" ;;\nesac\n# navori:gate-reuse end\n";
+    let block = "# navori:gate-reuse start (qualityGate.fast) - navori doctor --fix; reuses a recorded green, else runs the original lines\nnavori_gate_rc=127\nif command -v navori >/dev/null 2>&1; then\n  navori_gate_out=$(navori gate fast) && navori_gate_rc=0 || navori_gate_rc=$?\n  printf '%s\\n' \"$navori_gate_out\"\n  case \"$navori_gate_out\" in\n    \"navori gate fast: exit \"*|\"navori gate fast: PASS (cached \"*) ;;\n    *) navori_gate_rc=127 ;;\n  esac\nfi\ncase \"$navori_gate_rc\" in\n  0) ;;\n  2|69|127)\n    pnpm run lint\n    pnpm test\n    ;;\n  *) exit \"$navori_gate_rc\" ;;\nesac\n# navori:gate-reuse end\n";
     fs::write(&hook, format!("#!/bin/sh\n{block}pnpm cypress run\n"))?;
     let out = doctor(&dir, &[])?;
     let text = String::from_utf8(out.stdout)?;
