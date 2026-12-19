@@ -149,6 +149,15 @@ mod tests {
     }
 
     #[test]
+    fn feature_checkout_moves_the_state_to_the_registered_worktree() {
+        let source = rendered();
+        assert!(source.contains(
+            "function moveFeatureState(checkout: string, worktree: string, feature: string): void {"
+        ));
+        assert!(source.contains("moveFeatureState(cwd, registered, feature);"));
+    }
+
+    #[test]
     fn approval_state_runs_git_with_hardening_flags() {
         let source = rendered();
         assert!(source.contains("const GIT_HARDENING = [\"-c\", \"core.fsmonitor=false\", \"-c\", \"core.hooksPath=/dev/null\"];"));

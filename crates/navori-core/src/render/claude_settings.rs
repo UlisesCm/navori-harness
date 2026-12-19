@@ -689,6 +689,70 @@ fn plugin_hooks_to_claude_shape(entries: &[JsValue]) -> Result<JsValue, Settings
     Ok(JsValue::Object(out))
 }
 
+/// Whether an `allow` rule runs any Bash command without asking (a bare `Bash`).
+fn allows_bash_unasked(allow: &[JsValue]) -> bool {
+    allow.iter().any(|item| {
+        matches!(
+            text(Some(item)).as_deref(),
+            Some("Bash" | "Bash(*)" | "Bash(*:*)")
+        )
+    })
+}
+
+/// The Windows shells a Bash command can start besides PowerShell's own tool.
+const WINDOWS_SHELLS: [&str; 6] = [
+    "cmd",
+    "cmd.exe",
+    "pwsh",
+    "pwsh.exe",
+    "powershell",
+    "powershell.exe",
+];
+
+/// Whether `project.platforms` lists `win32` (the opt-in of the Windows harness).
+fn win32_enabled(config: &JsValue) -> bool {
+    matches!(
+        get(config, "project").and_then(|p| get(p, "platforms")),
+        Some(JsValue::Array(items)) if items.iter().any(|i| text(Some(i)).as_deref() == Some("win32"))
+    )
+}
+
+/// Windows: every command hook runs through Git Bash (`"shell": "bash"`) and a hook that fails to
+/// run blocks the call (`"onFailure": "block"`), so a broken guard never lets a call through.
+/// Added only under `win32`; without it the settings are byte-identical to before.
+fn add_win32_hook_fields(settings: &mut JsObject) {
+    let Some(JsValue::Object(events)) = settings.get_mut("hooks") else {
+        return;
+    };
+    let names: Vec<String> = events
+        .entries()
+        .iter()
+        .filter_map(|(name, _)| name.to_rust())
+        .collect();
+    for name in names {
+        let Some(JsValue::Array(buckets)) = events.get_mut(&name) else {
+            continue;
+        };
+        for bucket in buckets {
+            let JsValue::Object(bucket) = bucket else {
+                continue;
+            };
+            let Some(JsValue::Array(hooks)) = bucket.get_mut("hooks") else {
+                continue;
+            };
+            for hook in hooks {
+                let JsValue::Object(hook) = hook else {
+                    continue;
+                };
+                if text(hook.get("type")).as_deref() == Some("command") {
+                    hook.insert("shell", JsValue::string("bash"));
+                    hook.insert("onFailure", JsValue::string("block"));
+                }
+            }
+        }
+    }
+}
+
 const SESSION_SOURCES: &str = "startup|resume|clear|compact|fork";
 
 /// `buildClaudeSettings(config, { plan, plugins })`.
@@ -1076,6 +1140,26 @@ pub fn build_claude_settings(
     // `permissions.denySecretReads`: appended last so its `!` carve-outs follow the `.env*` rules
     // they relax. Claude-only, so it stays out of `collect_shell_permission_rules`.
     let mut deny = rules.deny;
+    let mut ask = rules.ask;
+    let win32 = win32_enabled(config);
+    if win32 {
+        // Windows: PowerShell is a tool the Bash guards do not see, so it always asks and is
+        // never added to `allow`, at any autonomy level.
+        let rule = JsValue::string("PowerShell");
+        if !ask.contains(&rule) {
+            ask.push(rule);
+        }
+        // `cmd` and `pwsh` through the Bash tool skip the PowerShell rule above. Where an `allow`
+        // rule would run them unasked (a bare `Bash`), they are denied; otherwise they ask.
+        let broad = allows_bash_unasked(&rules.allow);
+        for shell in WINDOWS_SHELLS {
+            let rule = JsValue::string(&format!("Bash({shell}:*)"));
+            let target = if broad { &mut deny } else { &mut ask };
+            if !target.contains(&rule) {
+                target.push(rule);
+            }
+        }
+    }
     if flag(config, "permissions", "denySecretReads") {
         deny.extend(SECRET_READ_DENY_RULES.iter().map(|r| JsValue::string(r)));
     }
@@ -1085,7 +1169,7 @@ pub fn build_claude_settings(
             "permissions",
             object(vec![
                 ("allow", JsValue::Array(rules.allow)),
-                ("ask", JsValue::Array(rules.ask)),
+                ("ask", JsValue::Array(ask)),
                 ("deny", JsValue::Array(deny)),
             ]),
         )]),
@@ -1093,6 +1177,9 @@ pub fn build_claude_settings(
     // The core base's own `ask` rules were not in the collected list the overlay saw.
     crate::autonomy::overlay::remove_merged_asks(config, &mut s);
     coalesce_hook_matchers(&mut s);
+    if win32 {
+        add_win32_hook_fields(&mut s);
+    }
     // `claudePlugins` -> `enabledPlugins`, after the permissions/hooks work so it cannot affect
     // either. Keys sorted by UTF-16 units (like JS `<`); `false` is kept (an explicit disable);
     // absent or empty -> no key. The config replaces any fragment's `enabledPlugins`.
@@ -1117,6 +1204,73 @@ mod tests {
     use crate::js_json::{JsValue, parse};
     use crate::render::harness_files::filter_inventory;
     use crate::render::harness_plan::resolve_harness_plan;
+
+    fn settings_text(text: &str) -> String {
+        let config = effective_config(&parse(text).unwrap_or(JsValue::Null));
+        let plan = filter_inventory(resolve_harness_plan(&config, None, true, Some("claude")));
+        build_claude_settings(&config, &plan, &[])
+            .ok()
+            .and_then(|s| s.stringify(Some(2)))
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn render_win32_adds_shell_on_failure_and_the_powershell_ask() {
+        let plain = settings_text(r#"{"name":"demo"}"#);
+        let win = settings_text(r#"{"name":"demo","project":{"platforms":["win32"]}}"#);
+        assert!(!plain.contains("\"shell\"") && !plain.contains("onFailure"));
+        assert!(!plain.contains("PowerShell"));
+        assert!(win.contains("\"shell\": \"bash\"") && win.contains("\"onFailure\": \"block\""));
+        let allow_end = win.find("\"ask\"").unwrap_or(0);
+        assert!(win[allow_end..].contains("PowerShell"));
+        assert!(!win[..allow_end].contains("PowerShell"), "never in allow");
+    }
+
+    #[test]
+    fn render_win32_cmd_and_pwsh_through_bash_ask_and_are_never_allowed() {
+        let win = settings_text(r#"{"name":"demo","project":{"platforms":["win32"]}}"#);
+        let ask_at = win.find("\"ask\"").unwrap_or(0);
+        let deny_at = win.find("\"deny\"").unwrap_or(win.len());
+        // Named by hand, not from the constant: dropping a name must fail here.
+        for shell in [
+            "cmd",
+            "cmd.exe",
+            "pwsh",
+            "pwsh.exe",
+            "powershell",
+            "powershell.exe",
+        ] {
+            let rule = format!("Bash({shell}:*)");
+            assert!(win[ask_at..].contains(&rule), "{rule} asks");
+            assert!(!win[..ask_at].contains(&rule), "{rule} is never allowed");
+        }
+        assert!(deny_at > 0);
+        let plain = settings_text(r#"{"name":"demo"}"#);
+        assert!(!plain.contains("Bash(cmd:*)"));
+    }
+
+    #[test]
+    fn render_win32_cmd_and_pwsh_are_denied_where_an_allow_would_run_bash_unasked() {
+        use super::allows_bash_unasked;
+        let allow = |rules: &[&str]| -> Vec<JsValue> {
+            rules.iter().map(|rule| JsValue::string(rule)).collect()
+        };
+        for broad in ["Bash", "Bash(*)", "Bash(*:*)"] {
+            assert!(allows_bash_unasked(&allow(&["Read", broad])), "{broad}");
+        }
+        assert!(!allows_bash_unasked(&allow(&[
+            "Bash(git status:*)",
+            "Read"
+        ])));
+        assert!(!allows_bash_unasked(&[]));
+    }
+
+    #[test]
+    fn render_win32_is_absent_for_the_other_platforms() {
+        let plain = settings_text(r#"{"name":"demo"}"#);
+        let linux = settings_text(r#"{"name":"demo","project":{"platforms":["linux","darwin"]}}"#);
+        assert_eq!(plain, linux, "no win32, no change");
+    }
 
     /// Runs `command` as `sh -c` with `CLAUDE_PROJECT_DIR` at `dir`, the shell implementation.
     #[allow(clippy::expect_used, reason = "test assertions")]

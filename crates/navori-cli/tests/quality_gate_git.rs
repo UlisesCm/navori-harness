@@ -90,7 +90,7 @@ impl Scratch {
         fs::create_dir_all(root.join("home"))?;
         fs::create_dir_all(root.join("work"))?;
         Ok(Self {
-            root: fs::canonicalize(&root)?,
+            root: navori_core::platform::paths::canonical_path(&root)?,
         })
     }
 

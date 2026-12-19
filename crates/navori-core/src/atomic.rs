@@ -1,27 +1,28 @@
 //! `lib/primitives/atomic.ts` (`writeFileAtomic`) and the random values the ported primitives
-//! draw from Node's `crypto`, read from `/dev/urandom`.
+//! draw from Node's `crypto`, read from the OS (`platform::rand`).
 
 use crate::contain::{Kind, Scope};
 use crate::fs_write;
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
+use crate::platform::fsmeta::OpenOptionsModeExt as _;
+use crate::platform::rand;
+use std::fs::OpenOptions;
+use std::io::{self, Write as _};
 use std::path::Path;
 
 /// `n` random bytes.
 ///
 /// # Errors
-/// `/dev/urandom` cannot be read.
+/// The OS randomness source cannot be read.
 pub fn random_bytes<const N: usize>() -> io::Result<[u8; N]> {
     let mut bytes = [0u8; N];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    rand::fill(&mut bytes)?;
     Ok(bytes)
 }
 
 /// `randomUUID()`: a lowercase version 4 UUID.
 ///
 /// # Errors
-/// `/dev/urandom` cannot be read.
+/// The OS randomness source cannot be read.
 pub fn random_uuid() -> io::Result<String> {
     let mut bytes = random_bytes::<16>()?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -64,6 +65,68 @@ pub fn write_file_atomic(scope: &Scope, dest: &Path, content: &[u8]) -> io::Resu
         file.write_all(content)?;
         file.sync_all()?;
         drop(file);
+        fs.rename(&temporary, dest)
+    })();
+    if written.is_err() {
+        let _ = fs.remove_file(&temporary);
+    }
+    written
+}
+
+/// Native-only (#1990): replaces `dest` with `content` keeping its permission bits, only while it
+/// still is the regular file (not a link) holding exactly `expected`. The temporary is created
+/// with the original mode (set again after creation, so the umask cannot drop an exec bit); the
+/// kind, identity (dev/ino) and bytes of `dest` are checked again right before the rename.
+///
+/// # Errors
+/// A containment refusal, `InvalidData` when `dest` is not the file that was read (a link,
+/// replaced or edited since), or any failure to write or rename. The temporary is removed.
+pub fn replace_file_checked(
+    scope: &Scope,
+    dest: &Path,
+    content: &[u8],
+    expected: &[u8],
+) -> io::Result<()> {
+    use crate::platform::fsmeta;
+    let fs = fs_write::scoped(scope);
+    fs.admit(dest, Kind::Write)?;
+    let changed = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the hook changed since it was read",
+        )
+    };
+    let inspect = || -> io::Result<(Option<u32>, Option<fsmeta::FileIdentity>)> {
+        let meta = std::fs::symlink_metadata(dest)?;
+        if !meta.is_file() || meta.file_type().is_symlink() || std::fs::read(dest)? != expected {
+            return Err(changed());
+        }
+        Ok((fsmeta::mode_bits(&meta), fsmeta::file_identity(&meta)))
+    };
+    let (mode, identity) = inspect()?;
+    let base = dest
+        .file_name()
+        .ok_or_else(|| io::Error::other("destination has no file name"))?
+        .to_string_lossy()
+        .into_owned();
+    let suffix: String = random_bytes::<6>()?
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let temporary = dest.with_file_name(format!(".{base}.navori.tmp.{suffix}"));
+    let written = (|| {
+        let mode = mode.unwrap_or(0o644);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(mode);
+        let mut file = fs.open_write(&options, &temporary)?;
+        fsmeta::set_mode_scoped(&fs, &temporary, mode)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        drop(file);
+        let (_, again) = inspect()?;
+        if again != identity {
+            return Err(changed());
+        }
         fs.rename(&temporary, dest)
     })();
     if written.is_err() {

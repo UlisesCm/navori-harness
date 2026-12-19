@@ -637,7 +637,7 @@ pub fn scan_foreign_harness(
     }
     // `join` normalizes `cwd`, and the TS slices a path by `cwd.length`: only a normalized one
     // makes both agree.
-    if cwd == "/" || !cwd.starts_with('/') || registry::resolve("/", cwd) != cwd {
+    if cwd == "/" || !crate::posix::is_absolute(cwd) || registry::resolve("/", cwd) != cwd {
         return Err(Unmodeled);
     }
     let claude_dir = match claude_dir {
@@ -826,7 +826,7 @@ pub fn scan_pi_health(
     }
     let found = probe_pi_version(host);
     let user_settings = match host.var("PI_CODING_AGENT_DIR")? {
-        Some(dir) if dir.starts_with('/') => join_all(dir, &["settings.json"]),
+        Some(dir) if crate::posix::is_absolute(dir) => join_all(dir, &["settings.json"]),
         Some(_) => return Err(Unmodeled),
         None => {
             let home = host.home()?.ok_or(Unmodeled)?;
@@ -938,10 +938,9 @@ mod tests {
 
 #[cfg(test)]
 mod pi_health_tests {
+    use crate::platform::proc;
     use std::ffi::OsString;
-    use std::os::unix::process::ExitStatusExt as _;
     use std::path::{Path, PathBuf};
-    use std::process::ExitStatus;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{PiHealth, is_verified_pi, scan_pi_health};
@@ -993,7 +992,7 @@ mod pi_health_tests {
             assert_eq!((request.program, request.args), ("pi", &["--version"][..]));
             self.0
                 .map(|(code, stdout)| Output {
-                    status: ExitStatus::from_raw(code << 8),
+                    status: proc::status_from_code(code),
                     stdout: stdout.as_bytes().to_vec(),
                 })
                 .ok_or_else(|| Failure::Spawn(std::io::Error::other("no pi")))

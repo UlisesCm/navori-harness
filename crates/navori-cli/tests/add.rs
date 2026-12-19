@@ -3,7 +3,7 @@
 //!
 //! `tgrep` is the real bundled plugin (`brew install tgrep`); the installer is a `brew` script on
 //! a minimal `PATH` that records its call and, on request, leaves a `tgrep` next to itself.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

@@ -426,7 +426,9 @@ pub(crate) fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> O
         if meta.is_dir() {
             collect_files(root, &full, out)?;
         } else if meta.is_file() {
-            out.push(full.strip_prefix(root).ok()?.to_str()?.to_owned());
+            out.push(navori_core::platform::paths::to_key_strict(
+                full.strip_prefix(root).ok()?,
+            )?);
         }
     }
     Some(())
@@ -853,6 +855,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn restore_containment_never_writes_through_a_linked_destination() {
         let (base, root, cwd) = world("containment-dir");
@@ -872,6 +875,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn restore_containment_refuses_a_dangling_destination_link() {
         let (base, root, cwd) = world("containment-leaf");

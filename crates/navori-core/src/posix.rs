@@ -82,20 +82,57 @@ pub fn join(parts: &[&str]) -> String {
     normalize(&joined.join("/"))
 }
 
-/// `path.posix.resolve(base, path)` for an absolute `base`: no trailing `/`, `/` at most.
+/// A Windows path in its `/` form (`C:\x` and `\\?\C:\x` become `C:/x`); every other host's text is
+/// returned as it is.
+fn windows_form(text: &str) -> String {
+    if crate::platform::host::is_windows() {
+        crate::platform::paths::windows_key(text)
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Whether `text` starts with a drive (`C:/`), which only a Windows host reads as absolute.
+fn drive_rooted(text: &str) -> bool {
+    crate::platform::host::is_windows()
+        && text.as_bytes().get(1) == Some(&b':')
+        && text.as_bytes().get(2) == Some(&b'/')
+        && text.as_bytes()[0].is_ascii_alphabetic()
+}
+
+/// Whether `text` is an absolute path on this host: rooted at `/`, or (Windows) at a drive, in
+/// either separator.
+#[must_use]
+pub fn is_absolute(text: &str) -> bool {
+    text.starts_with('/') || drive_rooted(&windows_form(text))
+}
+
+/// `path.posix.resolve(base, path)` for an absolute `base`: no trailing `/`, `/` at most. On
+/// Windows a drive path stays rooted at its drive (`C:/a/b`) instead of gaining a leading `/`.
 #[must_use]
 pub fn resolve(base: &str, path: &str) -> String {
-    let joined = if path.starts_with('/') {
-        path.to_owned()
+    let (base, path) = (windows_form(base), windows_form(path));
+    let joined = if path.starts_with('/') || drive_rooted(&path) {
+        path
     } else {
         format!("{base}/{path}")
     };
-    format!("/{}", segments(&joined, false).join("/"))
+    let joined_segments = segments(&joined, false).join("/");
+    if drive_rooted(&joined) {
+        if joined_segments.contains('/') {
+            joined_segments
+        } else {
+            format!("{joined_segments}/")
+        }
+    } else {
+        format!("/{joined_segments}")
+    }
 }
 
 /// `path.posix.relative(from, to)` for two [`resolve`]d paths.
 #[must_use]
 pub fn relative(from: &str, to: &str) -> String {
+    let (from, to) = (windows_form(from), windows_form(to));
     let from: Vec<&str> = from.split('/').filter(|s| !s.is_empty()).collect();
     let to: Vec<&str> = to.split('/').filter(|s| !s.is_empty()).collect();
     let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
@@ -127,6 +164,22 @@ fn segments(path: &str, allow_above_root: bool) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::{basename, dirname, join, normalize, relative, resolve};
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_drive_paths_stay_rooted_at_their_drive() {
+        assert_eq!(resolve(r"C:\base", r"D:\x\..\y"), "D:/y");
+        assert_eq!(resolve(r"C:\base", "sub/f"), "C:/base/sub/f");
+        assert_eq!(resolve("C:/base", r"\\?\C:\a\b"), "C:/a/b");
+        assert_eq!(resolve("C:/base", "/"), "/");
+        assert_eq!(relative(r"C:\a", r"C:\a\b\c"), "b/c");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_unix_host_never_reads_a_drive_prefix() {
+        assert_eq!(resolve("/base", "C:/x"), "/base/C:/x");
+    }
 
     #[test]
     fn basename_and_dirname_match_node_posix() {

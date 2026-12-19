@@ -161,6 +161,12 @@ el lugar donde una idea grande consigue que la discutan en serio.
 
 ---
 
+## Plataformas
+
+- `navori.config.json` lista en `project.platforms` las plataformas para las que se renderiza el harness. `win32` es opt-in: un host Windows sin esa entrada rechaza el render con exit 69 y sin escribir nada.
+- Windows nativo necesita Claude Code 2.1.295 o posterior, porque los hooks de comando corren con Git Bash. Una versión anterior o ausente se rechaza igual.
+- El comando de instalación `externalTool` de un plugin se indexa por `darwin`, `linux` o `win32`. Los campos de hook y las reglas de Windows se describen en [architecture.md](architecture.es.md), sección 6.3.
+
 ## Las cuatro preguntas que hacen fuerte a una propuesta
 
 Respóndelas antes de escribir y tu cambio entra con muy poca fricción. Son las mismas cuatro que

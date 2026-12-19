@@ -182,7 +182,12 @@ pub fn prepare<'a>(
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::mixed_attributes_style,
+    reason = "unix-only: the tests link directories"
+)]
 mod tests {
+    #![cfg(unix)]
     #![allow(clippy::expect_used, reason = "test assertions")]
     #![allow(
         clippy::disallowed_methods,

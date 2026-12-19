@@ -4,8 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -15,6 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::content_identity::{IDENTITY_EXCLUDES, hex};
 use crate::js_json::JsValue;
 use crate::plan::expected::{Expected, parse_expected};
+use crate::platform::{fsmeta, os_str};
 use crate::process::{Env, ProcessRunner, Request};
 
 /// `FINGERPRINT_VERSION`: the `fp` an evidence line records for the current exclude set.
@@ -306,9 +305,9 @@ pub fn fingerprint_tree(
         let entry = if file_type.is_symlink() {
             std::fs::read_link(&absolute)
                 .ok()
-                .map(|target| ("120000", format.blob(target.as_os_str().as_bytes())))
+                .map(|target| ("120000", format.blob(os_str::to_bytes(target.as_os_str()))))
         } else if file_type.is_file() {
-            let mode = if meta.permissions().mode() & 0o111 != 0 {
+            let mode = if fsmeta::is_executable(&meta).unwrap_or(false) {
                 "100755"
             } else {
                 "100644"

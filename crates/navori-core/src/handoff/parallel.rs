@@ -17,6 +17,7 @@ use super::native_actor::native_actor;
 use super::ownership::{NativeActor, has_lone_surrogate, parse_actor};
 use crate::content_identity::{self, CONTENT_MAX_BYTES, CONTENT_TIMEOUT, Identity, hex};
 use crate::js_json::{JsObject, JsValue};
+use crate::platform::fsmeta;
 use crate::posix::{js_trim, relative};
 use crate::process::{self, Env, ProcessRunner};
 use crate::spec::classify::Thresholds;
@@ -669,7 +670,6 @@ fn safe_path(cwd: &str, path: &str) -> R<String> {
 
 /// `fileHash(cwd, path)`.
 fn file_hash(cwd: &str, path: &str) -> R<String> {
-    use std::os::unix::fs::PermissionsExt as _;
     let full = safe_path(cwd, path)?;
     let meta = match std::fs::symlink_metadata(&full) {
         Ok(meta) => meta,
@@ -680,7 +680,7 @@ fn file_hash(cwd: &str, path: &str) -> R<String> {
         return message(format!("parallel path is not a regular file: {path}"));
     }
     let bytes = std::fs::read(&full).map_err(|_| Stop::Unmodeled)?;
-    let mode = meta.permissions().mode() & 0o111;
+    let mode = fsmeta::mode_bits(&meta).map_or(0, |bits| bits & 0o111);
     Ok(sha256(format!("{mode}\0{}", sha256(&bytes)).as_bytes()))
 }
 

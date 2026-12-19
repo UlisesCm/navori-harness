@@ -788,15 +788,14 @@ fn rerender(cwd: &Path) -> std::result::Result<String, String> {
         return Err(text::RENDER_NOT_PLANNABLE.to_owned());
     }
     let mut backups = BackupStore::new(backup_root(), std::process::id());
-    crate::render::apply_render(cwd, &config, &options, &mut backups).map(|(_, stderr)| stderr)
+    crate::render::apply_render(cwd, &config, &options, &mut backups)
+        .map(|(_, stderr)| stderr)
+        .map_err(crate::render::ApplyError::message)
 }
 
 /// The path of `file` relative to the repo, as `file.slice(cwd.length + 1)`.
 fn relative(cwd: &Path, file: &Path) -> String {
-    file.strip_prefix(cwd)
-        .unwrap_or(file)
-        .to_string_lossy()
-        .into_owned()
+    navori_core::platform::paths::to_key(file.strip_prefix(cwd).unwrap_or(file))
 }
 
 fn valid_slug(slug: &str) -> bool {

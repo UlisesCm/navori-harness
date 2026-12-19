@@ -350,7 +350,11 @@
       "Bash(navori merge:*)",
       "Bash(navori director status*)",
       "Bash(navori director inbox*)",
-      "Bash(navori director verify*)"
+      "Bash(navori director verify*)",
+      "Bash(navori director log*)",
+      "Bash(navori director report*)",
+      "Bash(navori director queue add*)",
+      "Bash(navori worktree reclaim*)"
     ],
     "ask": [
       "Bash(rm -rf *)",
@@ -399,9 +403,6 @@
       "Write(/.navori/flight-rules.json)",
       "Edit(/navori.config.json)",
       "Write(/navori.config.json)",
-      "Bash(navori director log*)",
-      "Bash(navori director queue add*)",
-      "Bash(navori director report*)",
       "Bash(navori director queue resolve*)",
       "Bash(navori director release*)"
     ],

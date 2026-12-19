@@ -1,5 +1,5 @@
 //! Host-fact cache (spec 0057 R17): replay only for an unchanged, private, fresh entry.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

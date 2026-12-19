@@ -2217,9 +2217,9 @@ Never return the report's content in chat. The orchestrator reads it from disk.
 
 
 ===== FILE: .pi/extensions/navori.ts =====
-// navori:managed-file id="pi-extension" hash="<HASH>"
+// navori:managed-file id="pi-extension" hash="7b2e7da78fccb6a53f9f294706a0b0ee15667f33f655f024aa8474d336dda6a5"
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
@@ -2828,6 +2828,37 @@ function holdsFeature(checkout: string, feature: string): boolean {
   return ["workplan_" + feature + ".json", "impl_" + feature + ".json", "impl_" + feature + ".md",
     "review_" + feature + ".json", "review_" + feature + ".md"].some((name) => existsSync(join(checkout, HANDOFF_DIR, name)));
 }
+/** Physical path of the worktree the checkout's impl handoff registers (json "worktree", md "- Worktree:"); undefined when none is readable. */
+function registeredWorktree(checkout: string, feature: string): string | undefined {
+  try {
+    const json = join(checkout, HANDOFF_DIR, "impl_" + feature + ".json");
+    if (existsSync(json)) {
+      const parsed: unknown = JSON.parse(readFileSync(json, "utf8"));
+      return isRecord(parsed) && typeof parsed.worktree === "string" ? realPath(parsed.worktree) : undefined;
+    }
+    const md = join(checkout, HANDOFF_DIR, "impl_" + feature + ".md");
+    if (!existsSync(md)) return undefined;
+    const path = /^- Worktree: (\/[^\n]+)$/m.exec(readFileSync(md, "utf8"))?.[1]?.trim();
+    return path ? realPath(path) : undefined;
+  } catch { return undefined; }
+}
+/**
+ * Moves every <kind>_<feature>.* file of the session checkout's handoff dir into worktree's (#2159). Refuses, moving
+ * nothing, when any of them already exists there; a rename never copies, so no second copy is left behind.
+ */
+function moveFeatureState(checkout: string, worktree: string, feature: string): void {
+  const from = join(checkout, HANDOFF_DIR);
+  const to = join(worktree, HANDOFF_DIR);
+  const own = new RegExp("^[a-z]+_" + feature.replace(/[-.]/g, "\\$&") + "\\.");
+  const names = readdirSync(from).filter((name) => own.test(name));
+  const clash = names.filter((name) => existsSync(join(to, name)));
+  if (clash.length) {
+    throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree " + worktree
+      + " (" + clash.join(", ") + "); the session checkout's copy is extra: archive it, or start the session in the worktree");
+  }
+  mkdirSync(to, { recursive: true });
+  for (const name of names) renameSync(join(from, name), join(to, name));
+}
 /**
  * Linked worktrees under .claude/worktrees that git itself ties to this checkout's repository, proven by the two-way
  * link it keeps: the worktree's .git file names <root>/.git/worktrees/<id>, whose gitdir names that .git file back.
@@ -2892,6 +2923,13 @@ function featureCheckout(cwd: string, feature: string): string {
     if (owners.length) {
       throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree "
         + owners.join(", ") + "; the session checkout's copy is extra: archive it, or start the session in the worktree");
+    }
+    // #2159: a child working in the registered worktree seals its review there, so the feature's state moves there
+    // once and is created, validated and sealed in that one directory from then on.
+    const registered = registeredWorktree(cwd, feature);
+    if (registered && linkedWorktrees(cwd).includes(registered)) {
+      moveFeatureState(cwd, registered, feature);
+      return registered;
     }
     return cwd;
   }
@@ -8646,6 +8684,8 @@ rm_quote="[\"']?"                     # ONE optional quote, either flavour
 rm_var='\$'                           # `$VAR`, `${VAR}` — any variable
 rm_home='~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?'
 rm_root='/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?'
+# Windows (Git Bash): a drive root `C:` `C:/` `C:\` `/c` `/c/*`, and the system trees below it.
+rm_drive='[a-zA-Z]:[/\\]?\*?|/[a-zA-Z]/?\*?|([a-zA-Z]:|/[a-zA-Z])[/\\](Windows|Users|ProgramData)([/\\][^[:space:]/\\]*)?'
 rm_tmp='/private(/tmp)?|/tmp'         # scratch root: the root itself, never a child
 # The CLOSING quote is part of the ending, not an afterthought: without it the
 # rule read `rm -rf "/"` as "root, then a character that is not the end of the
@@ -8666,7 +8706,7 @@ rm_run_post="(^|[[:space:]])rm[[:space:]]+(${rm_arg})*${rm_quote}${rm_var}[^<>&[
 # Split in two (#1117) so each block carries the message it deserves: a root /
 # home / system / scratch-root target has NO safe route; a variable target does.
 if printf '%s' "$segments_rm" \
-  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_tmp})${rm_end})"; then
+  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_drive}|${rm_tmp})${rm_end})"; then
   block "recursive rm over root / home / system / scratch root" rm-root
 fi
 if printf '%s' "$segments_rm" \
@@ -8851,7 +8891,38 @@ if [ -n "${nv_project_dir:-}" ]; then
   # Strip a trailing slash before escaping: a trailing `/` would otherwise
   # need a doubled `//` to line up with `/${managed_path}` below and silently
   # stop matching (round 2 review, informational note 1).
-  cpd_literal=$(printf '%s' "${nv_project_dir%/}" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g')
+  # A Windows drive project is also spelled C:/x and /c/x (Git Bash): every spelling is matched,
+  # like `project_spellings` in the Rust twin. A Unix project has the one spelling.
+  cpd_base=${nv_project_dir%/}
+  cpd_forms=$cpd_base
+  cpd_drive=
+  case $cpd_base in
+    /[A-Za-z]|/[A-Za-z]/*)
+      # Parameter expansion only: the hook's tools are sed, tr, grep and awk (no cut, no paste).
+      cpd_tail=${cpd_base#??}
+      cpd_letter=${cpd_base#/}
+      cpd_letter=${cpd_letter%"${cpd_letter#?}"}
+      cpd_drive="$(printf '%s' "$cpd_letter" | tr 'a-z' 'A-Z'):${cpd_tail:-/}" ;;
+  esac
+  cpd_slashed=$(printf '%s' "$cpd_base" | sed -E -e 's#\\#/#g' -e 's#^//\?/##')
+  if [ -z "$cpd_drive" ]; then
+    case $cpd_slashed in [A-Za-z]:/*) cpd_drive=$cpd_slashed ;; esac
+  fi
+  if [ -n "$cpd_drive" ]; then
+    cpd_msys="/$(printf '%s' "${cpd_drive%%:*}" | tr 'A-Z' 'a-z')${cpd_drive#??}"
+    for cpd_form in "$cpd_drive" "$cpd_slashed" "$cpd_msys"; do
+      case "
+$cpd_forms
+" in
+        *"
+$cpd_form
+"*) ;;
+        *) cpd_forms="$cpd_forms
+$cpd_form" ;;
+      esac
+    done
+  fi
+  cpd_literal=$(printf '%s\n' "$cpd_forms" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g' | tr '\n' '|' | sed 's#|$##')
   if [ "$nv_engine" = codex ]; then
     # The UNRESOLVED command substitution text itself — the exact form
     # `.codex/config.toml` uses for every hook command (build-config-toml.ts)
@@ -8863,8 +8934,20 @@ if [ -n "${nv_project_dir:-}" ]; then
     unresolved_prefix='\$\{?(CLAUDE_PROJECT_DIR|PWD)\}?|\$(\(|[[:space:]])pwd\)'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
-  if printf '%s' "$scan" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
-    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
+  # A Windows project: the same file is also written 'C:\proj\x', C:\\proj\\x, //?/C:/proj/x,
+  # /c/proj//x or /c/proj/./x. Fold those spellings in the ORIGINAL text (a backslash run to /, the
+  # //?/ prefix, // runs and /./) and rebuild the scan and the segments from it: `scan` has already
+  # turned each backslash into a space. Like `fold_windows_spellings` in the Rust twin. A Unix
+  # project is matched as it is.
+  scan_6b=$scan
+  segments_6b=$segments
+  if [ -n "$cpd_drive" ]; then
+    live_6b=$(printf '%s' "$live" | sed -E -e 's#\\+([^\\])#/\1#g' -e 's#//\?/##g' -e ':f' -e 's#//+#/#g' -e 's#/\./#/#g' -e 'tf')
+    scan_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$scan")
+    segments_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$segments")
+  fi
+  if printf '%s' "$scan_6b" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
+    || printf '%s' "$segments_6b" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
     block "$managed_rewrite_msg" managed-rewrite
   fi
 fi
@@ -8909,11 +8992,23 @@ fi
 # Paths are lexical against the tool cwd. Command-local directory changes,
 # dynamic operands and arbitrary filesystem aliases are outside this seatbelt.
 navori_copy_dest_safe() {
+  # NV_COPY_WINHOST=1 only on a Windows host (Git Bash, MSYS, Cygwin): only there is an MSYS root
+  # such as /c/proj a drive path; on Unix it is an ordinary directory.
+  nv_cd_winhost=0
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) nv_cd_winhost=1 ;; esac
   LC_ALL=C NV_COPY_ROOT=${nv_project_dir:-} NV_COPY_CWD="$(payload_field cwd)" \
-    NV_COPY_OWNED="$nv_owned_paths" awk '
+    NV_COPY_WINHOST=$nv_cd_winhost NV_COPY_OWNED="$nv_owned_paths" awk '
   function slashes(p) { if (windows) gsub(/\\/, "/", p); return p }
+  # Windows spellings of one path folded to the drive form: the //?/ verbatim prefix dropped, an
+  # MSYS /c/x turned into C:/x. Only in Windows mode.
+  function driveform(p) {
+    if (!windows) return p
+    if (substr(p,1,4) == "//?/") p = substr(p,5)
+    if (p ~ /^\/[A-Za-z](\/|$)/) p = toupper(substr(p,2,1)) ":" (length(p) > 2 ? substr(p,3) : "/")
+    return p
+  }
   function norm(p, context,    n,a,i,k,out) {
-    p = slashes(p)
+    p = driveform(slashes(p))
     if (index(p, "${CLAUDE_PROJECT_DIR}") == 1)
       p = root substr(p, 22)
     else if (index(p, "$CLAUDE_PROJECT_DIR") == 1)
@@ -9121,8 +9216,8 @@ navori_copy_dest_safe() {
     if (root == "") root = ENVIRON["PWD"]
     # Backslashes are separators only for Windows roots; on Unix they may
     # be literal filename characters inside shell quotes.
-    windows = (root ~ /^[A-Za-z]:/ || substr(root,1,2) == "\\\\")
-    root = slashes(root); cwd = slashes(ENVIRON["NV_COPY_CWD"])
+    windows = (root ~ /^[A-Za-z]:/ || substr(root,1,2) == "\\\\" || (ENVIRON["NV_COPY_WINHOST"] == "1" && root ~ /^\/[A-Za-z](\/|$)/))
+    root = driveform(slashes(root)); cwd = driveform(slashes(ENVIRON["NV_COPY_CWD"]))
     # Use the same conservative spelling when Claude supplies the lexical root.
     if (root ~ /^\/(var|tmp)(\/|$)/) root = "/private" root
     if (cwd == "") cwd = root
@@ -11094,6 +11189,8 @@ navori_pr_agent=$(payload_field agent_id)
 navori_pr_scrubbed() {
   navori_pr_index=${GIT_INDEX_FILE:-}
   case "$navori_pr_index" in ''|/*) ;; *) navori_pr_index="$PWD/$navori_pr_index" ;; esac
+  # In a worktree reached by `cd` (spec 0082 R5) an index file of the hook's directory means nothing.
+  [ -z "$navori_pr_dir" ] || navori_pr_index=''
   env \
     -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS \
     -u GIT_CONFIG_COUNT -u GIT_OBJECT_DIRECTORY -u GIT_DIR -u GIT_WORK_TREE \
@@ -11103,16 +11200,58 @@ navori_pr_scrubbed() {
     ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
     "$@"
 }
+navori_pr_dir=''
+navori_pr_body=$cmd
+# Spec 0082 R5: a FIRST segment `cd <path> &&` is accepted only when <path> is absolute and literal
+# (only A-Za-z0-9._/@+=,-, no `..`) and its canonical form is a worktree of the repository the hook
+# runs in (an entry of `git worktree list --porcelain`, canonicalized too). It then sets
+# `navori_pr_dir` (canonical) and `navori_pr_body` (the rest); the gate probes run in that directory.
+# Every other `cd` stays in the body, where `navori_pr_companion_ok` refuses it. Same as the native
+# `lead_cd` and `worktree_dir`.
+navori_pr_canon() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
+navori_pr_split_cd() {
+  nv_cd_re='^[[:space:]]*cd[[:space:]]+(/[A-Za-z0-9._/@+=,-]+)[[:space:]]*&&'
+  [[ "$cmd" =~ $nv_cd_re ]] || return 0
+  nv_cd_path=${BASH_REMATCH[1]}
+  case "$nv_cd_path" in *..*) return 0 ;; esac
+  nv_cd_rest=${cmd#"${BASH_REMATCH[0]}"}
+  nv_cd_real=$(navori_pr_canon "$nv_cd_path") || return 0
+  [ -n "$nv_cd_real" ] || return 0
+  nv_cd_list=$(navori_pr_scrubbed git worktree list --porcelain 2>/dev/null) || return 0
+  while IFS= read -r nv_cd_line; do
+    case "$nv_cd_line" in
+      'worktree '*)
+        nv_cd_wt=$(navori_pr_canon "${nv_cd_line#worktree }") || continue
+        if [ "$nv_cd_wt" = "$nv_cd_real" ]; then
+          navori_pr_dir=$nv_cd_real
+          navori_pr_body=$nv_cd_rest
+          return 0
+        fi
+        ;;
+    esac
+  done <<EOF
+$nv_cd_list
+EOF
+  return 0
+}
+# Runs the command in the worktree reached by the leading `cd`, or here.
+navori_pr_in_dir() {
+  if [ -n "$navori_pr_dir" ]; then
+    (cd -- "$navori_pr_dir" && "$@")
+  else
+    "$@"
+  fi
+}
 navori_pr_full_green() {
   command -v navori >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
+  navori_pr_in_dir navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
 }
 # Spec 0076 R3: a green `fast` for the clean tree (working tree, index and record agree) whose index
 # is also HEAD's tree: a PR publishes HEAD. Same reading as the native `fast_green`.
 navori_pr_fast_green() {
   command -v navori >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
+  navori_pr_in_dir navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
+  navori_pr_in_dir navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
 }
 # Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
 # (always resolved: an absent key renders its default `pr`) and the PR target. Unrendered, they stay
@@ -11132,7 +11271,7 @@ navori_pr_draft_form() {
     *) return 1 ;;
   esac
   case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
-  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E \
     -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
     -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
@@ -11206,6 +11345,29 @@ EOF
   esac
   return 1
 }
+# Succeeds only when the body is ONE `gh pr create` segment at a segment start plus allowed companions,
+# with no quote, `$`, backtick, backslash or parenthesis left once quoted spans are blanked: the chain
+# cannot change the repo or cwd. Gates the full-green pass after a `cd` into a worktree. Same reading
+# as the native `lone_create_chain`.
+navori_pr_create_chain() {
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
+  nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
+  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//'2>&1'/ }
+  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
+  nv_count=0
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+create ]]; then
+      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
+      nv_count=$((nv_count + 1))
+    elif ! navori_pr_companion_ok "$nv_seg"; then
+      return 1
+    fi
+  done <<EOF
+$nv_s
+EOF
+  [ "$nv_count" = 1 ]
+}
 # `gh pr ready`/`gh pr edit` (spec 0076 R9): succeeds only at delivery `pr`/`merge` (or unset) for ONE
 # such segment with no repo flag or URL (`:` in any token), no segment that changes the repo or cwd,
 # and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same reading as the native `edit_form`.
@@ -11214,7 +11376,7 @@ navori_pr_edit_form() {
     pr | merge) ;;
     *) return 1 ;;
   esac
-  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
   case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
   nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
@@ -11269,6 +11431,12 @@ EOF
 navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
 navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
+# Main session only: a subagent never passes, so the split (a `git` call) is skipped for it.
+[ -n "$navori_pr_agent" ] || navori_pr_split_cd
+# A leading `cd` that is not a worktree of this repo is not covered by the green of this directory.
+navori_pr_stray_cd=0
+nv_cd_first='^[[:space:]]*cd[[:space:]]'
+[ -n "$navori_pr_dir" ] || ! [[ "$cmd" =~ $nv_cd_first ]] || navori_pr_stray_cd=1
 # Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
 navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
 if [ "$navori_pr_creates" = 0 ]; then
@@ -11277,7 +11445,7 @@ if [ "$navori_pr_creates" = 0 ]; then
   fi
   navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
 fi
-if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
+if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && [ "$navori_pr_stray_cd" = 0 ] && { [ -z "$navori_pr_dir" ] || navori_pr_create_chain; } && navori_pr_full_green; then
   exit 0
 fi
 # Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast

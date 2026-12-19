@@ -47,13 +47,11 @@ jobs:
       # A7 (spec 0058): the `Fs` tests need the fault-injection layer, off in every other build.
       - run: cargo test -p navori-core --features fault-injection --test fs --locked
 
-  # Windows port, report-only (solution_windows, W-pre P1): NOT a required check
-  # (`continue-on-error`; never add it to a branch-protection list until W-main makes it blocking).
-  # It prints how many errors `cargo check` finds so the count can only go down while the call
-  # sites move into `platform/`, and the eol state of the index and the working tree.
+  # Windows port (solution_windows §5.6): blocking since W-main. It checks, lints and tests the
+  # workspace without navori-oracle-tests, skips `.config/windows-known-failing.txt` (debt that only
+  # shrinks) and holds the test floor and the eol state of the index and the working tree.
   windows:
     runs-on: windows-latest
-    continue-on-error: true
     timeout-minutes: 60
     steps:
       # autocrlf off first: the eol report must see the bytes git stores, not a converted checkout.
@@ -86,15 +84,32 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo check --workspace --all-targets --locked 2> check.log
+          cargo check --workspace --all-targets --exclude navori-oracle-tests --locked 2> check.log
           status=$?
           errors=$(grep -c '^error' check.log)
           echo "windows cargo check: exit ${status}, ${errors} error lines"
           echo "### windows cargo check: exit ${status}, ${errors} error lines" >> "$GITHUB_STEP_SUMMARY"
           tail -n 40 check.log
-          # Report-only until W-main migrates the remaining sites: a red check here would read as a
-          # regression on every PR. W-main ends with `exit "$status"` and drops continue-on-error.
-          exit 0
+          exit "$status"
+      - run: cargo clippy --workspace --all-targets --exclude navori-oracle-tests --locked -- -D warnings
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest
+      # `.config/windows-known-failing.txt` is the debt of tests whose fixtures assume Unix; it only
+      # shrinks. The floor counts what runs after it.
+      - name: tests
+        shell: bash
+        run: cargo nextest run --workspace --exclude navori-oracle-tests --locked --no-fail-fast -E "$(node scripts/js/windows-skip-filter.mjs)"
+      # Informational: runs only the listed tests, so the list can shrink as they start to pass.
+      - name: known failing tests (informational)
+        continue-on-error: true
+        shell: bash
+        run: cargo nextest run --workspace --exclude navori-oracle-tests --locked --no-fail-fast --failure-output immediate-final -E "$(node scripts/js/windows-skip-filter.mjs --only)"
+      - name: test floor and must-run set
+        shell: bash
+        run: |
+          cargo nextest list --workspace --exclude navori-oracle-tests --locked --message-format oneline -E "$(node scripts/js/windows-skip-filter.mjs)" > tests.list
+          node scripts/js/check-windows-test-floor.mjs tests.list
 
   # The shell hooks must behave the same on Bash 5.2 as on 5.3 (#1699): ubuntu-latest ships 5.3,
   # ubuntu-24.04 ships glibc Bash 5.2. These targets need neither bun nor node.

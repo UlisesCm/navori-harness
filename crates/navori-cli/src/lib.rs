@@ -80,6 +80,7 @@ pub mod tools;
 pub mod unmodeled;
 pub mod update;
 pub mod workspace;
+pub mod worktree;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -206,6 +207,14 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["merge"],
         run: merge::run_merge,
+    },
+    NativeCommand {
+        path: &["worktree", "reclaim"],
+        run: worktree::run_reclaim,
+    },
+    NativeCommand {
+        path: &["worktree"],
+        run: worktree::run_group,
     },
     NativeCommand {
         path: &["gate"],

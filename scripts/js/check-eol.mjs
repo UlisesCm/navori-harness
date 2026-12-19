@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Reports files that are CRLF in the git index (i/crlf) or in the working tree (w/crlf) and do not
-// carry the `-text` attribute. Report-only for now: it always exits 0 until the repo `.gitattributes`
-// `-text` entries land (Windows port, W-main), then it turns blocking. Run it with autocrlf false.
+// Fails on files that are CRLF in the git index (i/crlf) or in the working tree (w/crlf) and do not
+// carry the `-text` attribute (the repo `.gitattributes` marks the two CRLF fixtures). Run it with
+// autocrlf false, on Linux and on windows-latest.
 import { spawnSync } from "node:child_process";
 import { isMain } from "./is-main.mjs";
 
@@ -32,7 +32,7 @@ if (isMain(import.meta.url)) {
     process.exit(res.status ?? 2);
   }
   const offenders = crlfOffenders(res.stdout);
-  console.log(`eol report: ${offenders.length} non-"-text" file(s) with CRLF (index or working tree)`);
+  console.log(`eol check: ${offenders.length} non-"-text" file(s) with CRLF (index or working tree)`);
   for (const o of offenders) console.log(`${o.index}\t${o.worktree}\t${o.path}`);
-  process.exit(0);
+  process.exit(offenders.length === 0 ? 0 : 1);
 }

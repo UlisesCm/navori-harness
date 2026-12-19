@@ -1,9 +1,18 @@
 //! The chain runner, the private log and `prepare_foreign`, with shell stubs on a temporary
 //! `PATH` and real git repos in a tempdir.
+#![cfg_attr(
+    not(unix),
+    allow(
+        unused_imports,
+        dead_code,
+        reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+    )
+)]
 #![allow(clippy::expect_used, reason = "test assertions")]
 
 use std::ffi::OsString;
 use std::fs::{self, File};
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,9 +22,10 @@ use std::time::{Duration, SystemTime};
 use super::{
     ChainOp, ChainResult, FOREIGN_LOG_PREFIX, GateKind, GateOutcome, GateRun, Prepared,
     parse_chain, prepare_foreign, private_log, prune_foreign_logs, run_chain, run_foreign,
-    run_gate, signal_name, timestamp, tmpdir,
+    run_gate, timestamp, tmpdir,
 };
 use crate::lockfile::LockOptions;
+use crate::platform::signals::name as signal_name;
 use crate::process::RealRunner;
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -50,6 +60,7 @@ fn os(key: &str, value: &str) -> (OsString, OsString) {
     (OsString::from(key), OsString::from(value))
 }
 
+#[cfg(unix)]
 /// Install the stub as an executable that this process never held open for writing.
 /// Tests run on parallel threads that fork: a write descriptor open here at that moment lives
 /// on in the forked child until its exec, and running the stub in that window fails with
@@ -69,6 +80,7 @@ fn install_executable(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
 }
 
+#[cfg(unix)]
 fn stub(dir: &Path, name: &str, body: &str) {
     fs::create_dir_all(dir).expect("stub dir");
     install_executable(&dir.join(name), &format!("#!/bin/sh\n{body}\n"));
@@ -108,6 +120,7 @@ fn parse_chain_keeps_the_operator_before_each_step() {
     assert_eq!(parse_chain("one").len(), 1);
 }
 
+#[cfg(unix)]
 #[test]
 fn chain_operators_follow_the_shell_semantics() {
     let temp = Temp::new("ops");
@@ -129,6 +142,7 @@ fn chain_operators_follow_the_shell_semantics() {
     assert_eq!(result.exit_code(), 3);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_missing_cd_target_is_noted_in_order_and_fails_the_step() {
     let temp = Temp::new("cd");
@@ -165,6 +179,7 @@ fn a_missing_binary_is_127() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_step_killed_by_sigkill_is_129_and_stops_the_chain() {
     let temp = Temp::new("kill");
@@ -177,6 +192,7 @@ fn a_step_killed_by_sigkill_is_129_and_stops_the_chain() {
     assert_eq!(log, "dying\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn run_foreign_reports_the_signal_in_stdout_and_in_the_log() {
     let temp = Temp::new("foreign-kill");
@@ -201,6 +217,7 @@ fn run_foreign_reports_the_signal_in_stdout_and_in_the_log() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn signal_exit_codes_and_names_follow_node() {
     let exit = |signal| ChainResult { code: 1, signal }.exit_code();
@@ -218,6 +235,7 @@ fn signal_exit_codes_and_names_follow_node() {
     assert_eq!(signal_name(0), None);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_signal_without_a_name_gives_an_empty_one() {
     let temp = Temp::new("rtsig");
@@ -236,6 +254,7 @@ fn a_signal_without_a_name_gives_an_empty_one() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn steps_see_the_whole_environment_they_are_given() {
     let temp = Temp::new("env");
@@ -253,6 +272,7 @@ fn steps_see_the_whole_environment_they_are_given() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn tmpdir_follows_os_tmpdir() {
     let tmp = |vars: &[(&str, &str)]| {
@@ -279,6 +299,7 @@ fn timestamp_is_to_iso_string_without_separators() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn the_private_log_is_0700_and_0600_with_a_random_suffix() {
     let temp = Temp::new("private");
@@ -307,6 +328,7 @@ fn set_age(path: &Path, age_secs: u64) {
         .expect("mtime");
 }
 
+#[cfg(unix)]
 #[test]
 fn prune_keeps_the_newest_twenty_own_directories() {
     let temp = Temp::new("prune");
@@ -331,7 +353,7 @@ fn prune_keeps_the_newest_twenty_own_directories() {
     fs::create_dir(&skip).expect("skip");
     set_age(&skip, 500_000);
 
-    prune_foreign_logs(&temp.0, 20, uid, &skip);
+    prune_foreign_logs(&temp.0, 20, Some(uid), &skip);
 
     let alive = |n: u64| temp.path(&format!("{FOREIGN_LOG_PREFIX}d{n:05}")).exists();
     assert!((0..20).all(alive), "the 20 newest stay");
@@ -341,6 +363,7 @@ fn prune_keeps_the_newest_twenty_own_directories() {
     assert!(outside.join("keep").exists(), "a symlink is not followed");
 }
 
+#[cfg(unix)]
 #[test]
 fn prune_ignores_directories_of_other_owners() {
     let temp = Temp::new("prune-uid");
@@ -348,9 +371,9 @@ fn prune_ignores_directories_of_other_owners() {
     for n in 0..3 {
         fs::create_dir(temp.path(&format!("{FOREIGN_LOG_PREFIX}{n}"))).expect("dir");
     }
-    prune_foreign_logs(&temp.0, 0, uid.wrapping_add(1), &temp.path("none"));
+    prune_foreign_logs(&temp.0, 0, Some(uid.wrapping_add(1)), &temp.path("none"));
     assert!((0..3).all(|n| temp.path(&format!("{FOREIGN_LOG_PREFIX}{n}")).exists()));
-    prune_foreign_logs(&temp.0, 0, uid, &temp.path("none"));
+    prune_foreign_logs(&temp.0, 0, Some(uid), &temp.path("none"));
     assert!((0..3).all(|n| !temp.path(&format!("{FOREIGN_LOG_PREFIX}{n}")).exists()));
 }
 
@@ -400,6 +423,7 @@ struct World {
 }
 
 impl World {
+    #[cfg(unix)]
     fn new(label: &str) -> Self {
         let temp = Temp::new(label);
         fs::create_dir_all(temp.path("home")).expect("home");
@@ -445,6 +469,7 @@ fn refusal(prepared: Prepared) -> String {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unregistered_checkout_is_refused_before_its_config_is_read() {
     let world = World::new("unreg");
@@ -464,6 +489,7 @@ fn an_unregistered_checkout_is_refused_before_its_config_is_read() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unregistered_worktree_with_an_invalid_config_is_refused_as_unregistered() {
     let world = World::new("unreg-wt");
@@ -478,6 +504,7 @@ fn an_unregistered_worktree_with_an_invalid_config_is_refused_as_unregistered() 
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_forged_commondir_is_refused_as_unregistered() {
     let world = World::new("forged");
@@ -493,6 +520,7 @@ fn a_forged_commondir_is_refused_as_unregistered() {
     assert!(message.contains("is not registered"), "{message}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_registered_checkout_with_an_invalid_config_delegates() {
     let world = World::new("invalid");
@@ -501,6 +529,7 @@ fn a_registered_checkout_with_an_invalid_config_delegates() {
     assert!(matches!(world.prepare("repo"), Prepared::Delegate(_)));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_registered_checkout_whose_config_cannot_be_read_is_refused_with_node_s_text() {
     let world = World::new("unreadable");
@@ -527,6 +556,7 @@ fn a_registered_checkout_whose_config_cannot_be_read_is_refused_with_node_s_text
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_directory_outside_git_is_refused_with_the_cwd_as_given() {
     let world = World::new("nogit");
@@ -537,6 +567,7 @@ fn a_directory_outside_git_is_refused_with_the_cwd_as_given() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn the_refusals_follow_the_ts_order() {
     let world = World::new("order");
@@ -566,6 +597,7 @@ fn the_refusals_follow_the_ts_order() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_registered_checkout_runs_its_chain_and_leaves_a_private_log() {
     let world = World::new("ready");
@@ -601,6 +633,7 @@ fn a_registered_checkout_runs_its_chain_and_leaves_a_private_log() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_worktree_of_a_registered_repo_is_ready() {
     let world = World::new("ready-wt");
@@ -619,6 +652,7 @@ fn a_worktree_of_a_registered_repo_is_ready() {
 
 // ---- run_gate and the heavy-job lock (#1944) ----
 
+#[cfg(unix)]
 /// A world whose `npm` prints the holder variable and exits 1 when it is unset.
 fn heavy_world(label: &str) -> (World, PathBuf) {
     let world = World::new(label);
@@ -652,6 +686,7 @@ fn gate(world: &World, repo: &Path, kind: GateKind) -> (i32, String) {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn gate_full_exports_its_pid_to_the_chain_and_releases_the_lock() {
     let (world, repo) = heavy_world("heavy-full");
@@ -663,6 +698,7 @@ fn gate_full_exports_its_pid_to_the_chain_and_releases_the_lock() {
     assert!(!repo.join(".git/navori").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn gate_fast_neither_takes_the_lock_nor_exports_the_holder() {
     let (world, repo) = heavy_world("heavy-fast");
@@ -672,6 +708,7 @@ fn gate_fast_neither_takes_the_lock_nor_exports_the_holder() {
     assert!(!repo.join(".git/navori-heavy.lock").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_cache_hit_never_touches_the_lock() {
     let (world, repo) = heavy_world("heavy-hit");
@@ -698,6 +735,7 @@ fn probe_full(world: &World, repo: &Path) -> Option<crate::gate::cache::Hit> {
     crate::gate::cache::probe_full_clean(repo, &world.temp.path(""), &env)
 }
 
+#[cfg(unix)]
 /// A committed repo (clean tree) whose config carries `quality`.
 fn clean_world(label: &str, quality: &str) -> (World, PathBuf) {
     let world = World::new(label);
@@ -707,6 +745,7 @@ fn clean_world(label: &str, quality: &str) -> (World, PathBuf) {
     (world, repo)
 }
 
+#[cfg(unix)]
 #[test]
 fn probe_full_hits_after_a_green_full_on_a_clean_tree() {
     let (world, repo) = clean_world("pf-hit", OK);
@@ -716,6 +755,7 @@ fn probe_full_hits_after_a_green_full_on_a_clean_tree() {
     assert_eq!(hit.kind, "full");
 }
 
+#[cfg(unix)]
 #[test]
 fn probe_full_misses_on_a_dirty_tree() {
     let (world, repo) = clean_world("pf-dirty", OK);
@@ -724,6 +764,7 @@ fn probe_full_misses_on_a_dirty_tree() {
     assert!(probe_full(&world, &repo).is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn probe_full_misses_on_a_staged_change_and_hits_once_committed() {
     let (world, repo) = clean_world("pf-staged", OK);
@@ -736,6 +777,7 @@ fn probe_full_misses_on_a_staged_change_and_hits_once_committed() {
     assert!(probe_full(&world, &repo).is_some(), "committed tree");
 }
 
+#[cfg(unix)]
 #[test]
 fn probe_full_misses_on_an_unborn_head() {
     let world = World::new("pf-unborn");
@@ -748,6 +790,7 @@ fn probe_full_misses_on_an_unborn_head() {
     assert!(probe_full(&world, &repo).is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn probe_full_never_answers_from_a_fast_green() {
     let (world, repo) = clean_world("pf-fast", OK);
@@ -755,6 +798,7 @@ fn probe_full_never_answers_from_a_fast_green() {
     assert!(probe_full(&world, &repo).is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn reuse_green_false_runs_every_time_and_probes_miss() {
     let quality = format!("{OK},\"reuseGreen\":false");
@@ -767,6 +811,7 @@ fn reuse_green_false_runs_every_time_and_probes_miss() {
     assert!(probe_full(&world, &repo).is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn reuse_green_defaults_to_true() {
     let (world, repo) = clean_world("pf-on", OK);
@@ -792,6 +837,7 @@ fn forced(world: &World, repo: &Path, force: bool) -> (i32, String) {
     }
 }
 
+#[cfg(unix)]
 // Divergence: gate-full-last-full-state
 #[test]
 fn a_red_full_run_drops_the_full_green_of_its_bytes_and_writes_last_full() {
@@ -846,4 +892,55 @@ fn a_red_full_run_drops_the_full_green_of_its_bytes_and_writes_last_full() {
             .expect("last")
             .contains("\"exitCode\":0")
     );
+}
+
+// ---- gate identity under a hook (#1990) ----
+
+#[cfg(unix)]
+#[test]
+fn a_green_recorded_under_a_temporary_index_is_the_plain_runs_green() {
+    // `git commit <path>` runs the pre-commit hook with GIT_INDEX_FILE on a temporary index that
+    // lacks a tracked-but-ignored file; the record must key on the same bytes a plain run sees.
+    let (mut world, repo) = clean_world("idx", OK);
+    fs::write(repo.join(".gitignore"), "kept.txt\n").expect("ignore");
+    fs::write(repo.join("kept.txt"), "k").expect("kept");
+    git(&repo, &["add", "-f", ".gitignore", "kept.txt"]);
+    git(&repo, &["commit", "-q", "-m", "kept"]);
+    let temp_index = world.temp.path("tmp/next-index");
+    let reset = Command::new("git")
+        .current_dir(&repo)
+        .env("GIT_INDEX_FILE", &temp_index)
+        .args(["read-tree", "HEAD"])
+        .status()
+        .expect("read-tree");
+    assert!(reset.success());
+    let rm = Command::new("git")
+        .current_dir(&repo)
+        .env("GIT_INDEX_FILE", &temp_index)
+        .args(["rm", "-q", "--cached", "kept.txt"])
+        .status()
+        .expect("rm");
+    assert!(rm.success());
+    let plain_env = world.env.clone();
+    world
+        .env
+        .push(os("GIT_INDEX_FILE", &temp_index.to_string_lossy()));
+    assert_eq!(gate(&world, &repo, GateKind::Fast).0, 0);
+    world.env = plain_env;
+    let (code, out) = gate(&world, &repo, GateKind::Fast);
+    assert_eq!(code, 0);
+    assert!(out.contains("cached"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn fast_and_full_greens_never_satisfy_each_other() {
+    let (world, repo) = clean_world("kinds", OK);
+    assert_eq!(gate(&world, &repo, GateKind::Fast).0, 0);
+    let (_, full) = gate(&world, &repo, GateKind::Full);
+    assert!(!full.contains("cached"), "{full}");
+    let (world, repo) = clean_world("kinds2", OK);
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    let (_, fast) = gate(&world, &repo, GateKind::Fast);
+    assert!(!fast.contains("cached"), "{fast}");
 }

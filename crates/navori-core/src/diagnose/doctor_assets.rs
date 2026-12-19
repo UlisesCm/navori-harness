@@ -311,22 +311,7 @@ fn script_of<'a>(words: &[&'a str]) -> Option<&'a str> {
 
 /// `path.resolve(base, target)` for an absolute `base`.
 fn js_resolve(base: &str, target: &str) -> String {
-    let joined = if target.starts_with('/') {
-        target.to_owned()
-    } else {
-        format!("{base}/{target}")
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    for part in joined.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            other => parts.push(other),
-        }
-    }
-    format!("/{}", parts.join("/"))
+    crate::posix::resolve(base, target)
 }
 
 /// `relativeTo(cwd, dir)`.
@@ -401,8 +386,9 @@ pub fn scan_quality_gate_readiness(
     config: &Config,
     has_binary: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<GateReadinessIssue>, Unmodeled> {
-    let cwd_text = path_text(cwd)?;
-    if !cwd_text.starts_with('/') {
+    let cwd_owned = crate::platform::paths::to_key_strict(cwd).ok_or(Unmodeled)?;
+    let cwd_text = cwd_owned.as_str();
+    if !crate::posix::is_absolute(cwd_text) {
         return Err(Unmodeled);
     }
     let mut out: Vec<GateReadinessIssue> = Vec::new();
@@ -2334,8 +2320,17 @@ pub fn scan_git_hygiene(
 
 #[cfg(test)]
 mod tests {
+    #![cfg_attr(
+        not(unix),
+        allow(
+            unused_imports,
+            dead_code,
+            reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+        )
+    )]
     use super::*;
     use std::ffi::OsString;
+    #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt as _;
     use std::process::ExitStatus;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2984,7 +2979,9 @@ mod tests {
     /// Answers `git -C <cwd> <args…>` from a table; anything else fails to start.
     struct FakeGit(Vec<(Vec<&'static str>, i32, &'static str)>);
 
+    #[cfg(unix)]
     impl ProcessRunner for FakeGit {
+        #[cfg(unix)]
         fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
             let args = request.args.get(2..).unwrap_or_default();
             self.0
@@ -2999,6 +2996,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn git_hygiene_reads_ignore_rules_and_the_index() -> Result<(), Unmodeled> {
         let t = Temp::new("hygiene");

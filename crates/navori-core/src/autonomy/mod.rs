@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 
 pub mod consent;
+pub mod consent_log;
 pub mod decisions;
 pub mod director;
 pub mod flight_rules;
@@ -463,6 +464,9 @@ pub struct RepoIdentity {
     pub toplevel: PathBuf,
     /// Whether that checkout is a linked worktree.
     pub linked: bool,
+    /// Whether `git worktree list` failed, so `main_checkout` is only a guess (the top level of
+    /// the checkout asked about). A degraded identity never deletes a consent.
+    pub degraded: bool,
 }
 
 impl RepoIdentity {
@@ -521,14 +525,14 @@ pub fn identity(dir: &Path) -> Result<RepoIdentity, IdentityError> {
         git_text(dir, &["rev-parse", "--show-toplevel"]).ok_or(IdentityError::NotARepo)?;
     let common_dir = canon(common);
     let linked = canon(git_dir) != common_dir;
-    let main_checkout = git_text(dir, &["worktree", "list", "--porcelain"])
-        .and_then(|text| {
-            text.lines()
-                .next()
-                .and_then(|line| line.strip_prefix("worktree "))
-                .map(|path| canon(path.to_owned()))
-        })
-        .unwrap_or_else(|| canon(toplevel.clone()));
+    let listed = git_text(dir, &["worktree", "list", "--porcelain"]).and_then(|text| {
+        text.lines()
+            .next()
+            .and_then(|line| line.strip_prefix("worktree "))
+            .map(|path| canon(path.to_owned()))
+    });
+    let degraded = listed.is_none();
+    let main_checkout = listed.unwrap_or_else(|| canon(toplevel.clone()));
     let remote = git_text(dir, &["remote", "get-url", "origin"])
         .filter(|url| !url.is_empty())
         .ok_or(IdentityError::NoOrigin)?;
@@ -538,6 +542,7 @@ pub fn identity(dir: &Path) -> Result<RepoIdentity, IdentityError> {
         main_checkout,
         toplevel: canon(toplevel),
         linked,
+        degraded,
     })
 }
 

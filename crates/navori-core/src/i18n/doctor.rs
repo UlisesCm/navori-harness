@@ -2394,6 +2394,21 @@ impl Doctor {
         )
     }
 
+    /// Title of the note for `codex` together with `win32` (born after the TS).
+    #[must_use]
+    pub fn codex_win32_title(self) -> &'static str {
+        self.pick("Codex en Windows", "Codex on Windows")
+    }
+
+    /// The warning for `codex` among the engines while `project.platforms` lists `win32`.
+    #[must_use]
+    pub fn codex_win32_warning(self) -> &'static str {
+        self.pick(
+            "project.platforms incluye win32 y el engine codex esta activo: navori renderiza el harness de Claude Code para Windows, pero los hooks y reglas de Codex no se adaptaron a Windows. Usa Codex bajo WSL2 o quita codex de engines.",
+            "project.platforms lists win32 and the codex engine is on: navori renders the Claude Code harness for Windows, but Codex hooks and rules are not adapted to Windows. Run Codex under WSL2 or remove codex from engines.",
+        )
+    }
+
     /// `doctor.permissionModeTitle`.
     #[must_use]
     pub fn permission_mode_title(self) -> &'static str {
@@ -2753,35 +2768,168 @@ impl Doctor {
         }
     }
 
-    /// Native-only (spec 0075 R4): a repo hook repeats the quality gate chain. `commit` is true
-    /// for `pre-commit`, the only event `qualityGate.nativeHooks` stands in for.
+    /// Native-only (spec 0075 R4, #1990): a repo hook repeats the quality gate chain. `commit` is
+    /// true for `pre-commit`, the only event `qualityGate.nativeHooks` stands in for. `fix` is
+    /// `Ok` when `navori doctor --fix` can rewrite the hook, else the reason it cannot.
     #[must_use]
     pub fn native_hooks_gate_repeated(
         self,
         event: &str,
         path: Option<&str>,
         commit: bool,
+        fix: Result<(), &str>,
     ) -> String {
-        let path = non_empty(path).map_or_else(String::new, |p| {
+        let at = non_empty(path).map_or_else(String::new, |p| {
             if self.es() {
                 format!(" en {p}")
             } else {
                 format!(" at {p}")
             }
         });
-        match (self.es(), commit) {
-            (true, true) => format!(
-                "el hook {event}{path} repite la cadena de qualityGate y el gate corre dos veces; deja una sola ejecuci\u{f3}n: declara \"qualityGate\": {{ \"nativeHooks\": true }} o haz que el hook llame al gate una vez (navori nunca edita el hook)"
+        let how = match (self.es(), fix) {
+            (true, Ok(())) => {
+                "ejecuta `navori doctor --fix` para dejar una sola ejecuci\u{f3}n (muestra el cambio y pide confirmaci\u{f3}n)".to_owned()
+            }
+            (false, Ok(())) => {
+                "run `navori doctor --fix` to keep one execution (it shows the change and asks first)".to_owned()
+            }
+            (true, Err(reason)) => format!(
+                "`navori doctor --fix` no puede reescribirlo ({}); haz que el hook llame al gate una vez",
+                self.gate_unfixable_reason(reason)
             ),
-            (true, false) => format!(
-                "el hook {event}{path} repite la cadena de qualityGate y el gate corre dos veces; deja una sola ejecuci\u{f3}n haciendo que el hook llame al gate una vez (navori nunca edita el hook)"
+            (false, Err(reason)) => format!(
+                "`navori doctor --fix` cannot rewrite it ({}); have the hook call the gate once",
+                self.gate_unfixable_reason(reason)
             ),
-            (false, true) => format!(
-                "the {event} hook{path} repeats the qualityGate chain, so the gate runs twice; keep one execution: declare \"qualityGate\": {{ \"nativeHooks\": true }} or have the hook call the gate once (navori never edits the hook)"
-            ),
-            (false, false) => format!(
-                "the {event} hook{path} repeats the qualityGate chain, so the gate runs twice; keep one execution by having the hook call the gate once (navori never edits the hook)"
-            ),
+        };
+        let declare = match (self.es(), commit) {
+            (true, true) => {
+                " o declara \"qualityGate\": { \"nativeHooks\": true } si el hook corre qualityGate.fast"
+            }
+            (false, true) => {
+                " or declare \"qualityGate\": { \"nativeHooks\": true } if the hook runs qualityGate.fast"
+            }
+            _ => "",
+        };
+        if self.es() {
+            format!(
+                "el hook {event}{at} repite la cadena de qualityGate y el gate corre dos veces; {how}{declare}"
+            )
+        } else {
+            format!(
+                "the {event} hook{at} repeats the qualityGate chain, so the gate runs twice; {how}{declare}"
+            )
+        }
+    }
+
+    /// Native-only (#1990): why `doctor --fix` leaves a hook alone, by `Unfixable::as_str`.
+    #[must_use]
+    pub fn gate_unfixable_reason(self, reason: &str) -> &'static str {
+        match (reason, self.es()) {
+            ("encoding", true) => "no es UTF-8 o mezcla finales de l\u{ed}nea",
+            ("encoding", false) => "it is not UTF-8 or mixes line endings",
+            ("not-contiguous", true) => {
+                "los comandos repetidos no est\u{e1}n en l\u{ed}neas contiguas propias"
+            }
+            ("not-contiguous", false) => {
+                "the repeated commands are not on contiguous lines of their own"
+            }
+            ("construct", true) => {
+                "est\u{e1}n dentro de una construcci\u{f3}n de shell o tras exec/exit/trap/return"
+            }
+            ("construct", false) => {
+                "they sit inside a shell construct or after exec/exit/trap/return"
+            }
+            ("unsafe-operator", true) => {
+                "una l\u{ed}nea usa ||, ;, |, & o contin\u{fa}a en la siguiente"
+            }
+            ("unsafe-operator", false) => "a line uses ||, ;, |, & or continues on the next one",
+            ("local-vars", true) => "una l\u{ed}nea usa variables o sustituciones propias del hook",
+            ("local-vars", false) => "a line uses variables or substitutions of the hook",
+            ("marker", true) => "ya hay un marcador navori:gate-reuse que no es el bloque generado",
+            ("marker", false) => {
+                "a navori:gate-reuse marker is already there and is not the generated block"
+            }
+            ("symlink", true) => "no es un archivo regular (enlace simb\u{f3}lico)",
+            ("symlink", false) => "it is not a regular file (symbolic link)",
+            (_, true) => "fuera del repositorio",
+            (_, false) => "outside the repository",
+        }
+    }
+
+    /// Native-only (#1990): what the shown diff changes besides the lines.
+    #[must_use]
+    pub fn gate_fix_note(self, gate: &str) -> String {
+        if self.es() {
+            format!(
+                "Las l\u{ed}neas repetidas pasan a correr con `navori gate {gate}` cuando navori est\u{e1} disponible: el gate usa su propio entorno, su log privado y un resumen en lugar de la salida en l\u{ed}nea; sin navori (o si no puede correr el gate) corren las l\u{ed}neas originales. Los dem\u{e1}s comandos del hook no cambian."
+            )
+        } else {
+            format!(
+                "The repeated lines now run through `navori gate {gate}` when navori is available: the gate uses its own environment, a private log and a summary instead of inline output; without navori (or if it cannot run the gate) the original lines run. Every other command of the hook is unchanged."
+            )
+        }
+    }
+
+    /// Native-only (#1990): the confirmation question for one hook.
+    #[must_use]
+    pub fn gate_fix_confirm(self, path: &str) -> String {
+        if self.es() {
+            format!("\u{bf}Reescribir {path} con este cambio?")
+        } else {
+            format!("Rewrite {path} with this change?")
+        }
+    }
+
+    /// Native-only (#1990): after the write.
+    #[must_use]
+    pub fn gate_fix_done(self, path: &str, backup: &str, husky: bool) -> String {
+        let commit_it = match (self.es(), husky) {
+            (true, true) => " Es un archivo versionado: haz commit.",
+            (false, true) => " It is a versioned file: commit it.",
+            _ => "",
+        };
+        if self.es() {
+            format!(
+                "actualizado {path} \u{b7} copia en {backup} (dentro de ~/.navori/backups) \u{b7} para revertir: restaura la copia o reemplaza el bloque por su rama else.{commit_it}"
+            )
+        } else {
+            format!(
+                "updated {path} \u{b7} backup in {backup} (under ~/.navori/backups) \u{b7} to revert: restore the backup or replace the block with its else branch.{commit_it}"
+            )
+        }
+    }
+
+    /// Native-only (#1990): `--fix` without a terminal; the diff to apply by hand follows.
+    #[must_use]
+    pub fn gate_fix_no_tty(self, path: &str) -> String {
+        if self.es() {
+            format!(
+                "`doctor --fix` pide confirmaci\u{f3}n en una terminal y no escribe nada aqu\u{ed}; aplica este cambio a mano en {path}:"
+            )
+        } else {
+            format!(
+                "`doctor --fix` asks for confirmation on a terminal and writes nothing here; apply this change by hand in {path}:"
+            )
+        }
+    }
+
+    /// Native-only (#1990): `--fix` with `--json`.
+    #[must_use]
+    pub fn gate_fix_json_refused(self) -> &'static str {
+        self.pick(
+            "`doctor --fix` no se combina con --json: el cambio se confirma en una terminal",
+            "`doctor --fix` cannot be combined with --json: the change is confirmed on a terminal",
+        )
+    }
+
+    /// Native-only (#1990): the hook changed after the diff was shown.
+    #[must_use]
+    pub fn gate_fix_changed(self, path: &str) -> String {
+        if self.es() {
+            format!("{path} cambi\u{f3} despu\u{e9}s de mostrar el diff; no se escribi\u{f3} nada")
+        } else {
+            format!("{path} changed after the diff was shown; nothing was written")
         }
     }
 

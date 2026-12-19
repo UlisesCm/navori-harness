@@ -238,6 +238,19 @@ PII 外泄（#1445）。“绝不向外部服务发送用户个人数据”这�
 - **目录过旧时不降低模型档位：**由旧 Codex 客户端写入的目录不会降低已 render 的模型。同系列中版本高于目录的 `previous` 会保留。
 - **subagent 的 Engram 写入守卫：**`engram-write-guard` 按角色实施策略。`auditor` 可以读取并保存（`mem_save`）；`implementer`、`reviewer`、`scout` 只能读取；`architect`、`scribe` 无权访问；其他角色只能读取。拒绝访问时以 `exit 2` 退出。缺少 `jq` 或 `node` 时 hook 也会阻止；没有 engram 的仓库中 hook 不生效。
 
+### 6.3 Windows（win32）
+
+- **显式启用与最低版本。** `win32` 必须列在 `project.platforms` 中。当 Windows 主机未列出它，或已列出但缺少 Claude Code 或其版本低于 2.1.295 时，`render --apply`、`init` 和 `sync --apply` 会在任何写入前以 69 退出。
+- **Shell 通道。** 命令 hook 通过 Git Bash 运行（`"shell": "bash"`），并设置 `"onFailure": "block"`，因此无法运行的 hook 会阻止该调用。
+- **原生 hook 让行（D6）。** 在 Windows 上事实探测关闭，原生 hook 让行，由 shell 守卫 `guard-destructive.sh` 决定。Rust 版本与 shell 版本做一致性测试。
+- **盘符路径写法。** `C:\`、`C:/`、`/c/` 和 `\\?\C:\` 在复制目标检查（Windows 主机上）和规则 6b（重定向或 `tee` 写入 managed 路径，项目根为盘符路径时）中被折叠为同一形式，shell 和 Rust 都是如此。规则 6b 也匹配带引号的单反斜杠写法。
+- **PowerShell 和 cmd。** PowerShell 工具获得 `ask` 规则。通过 Bash 调用的 `cmd`、`pwsh` 和 `powershell` 会被询问；在 `allow` 会让它们不经询问运行的地方则被拒绝。
+- **`.gitattributes` 区块。** 仅在 win32 下渲染；用户的行会保留。移除 win32 时删除该区块的功能尚未实现。
+- **已声明的限制。**
+  - 规则 `rm_drive` 在 Unix 上也会阻止 `a:` 或 `C:\Windows` 这类 `rm` 目标，因为模式是共用的。
+  - 规则 `rm_root` 和 `rm_home` 不覆盖 `C:/` 这类盘符根。要扩大范围，需要同时修改 shell 和 Rust 规则。
+  - 规则 6b 的 Rust 分支没有自己的端到端测试。它的折叠针对 hook 的实际 `sed` 行测试；端到端测试仅限 Unix 且需要 `jq`。
+
 ## 7. 退役插件
 
 退役插件（`RETIRED_PLUGINS`，位于 [render/plugins.rs](../crates/navori-core/src/render/plugins.rs)）不再有 manifest，因此无法重新 render 它的 scripts 来比较字节。判定来自文件本身以及仍有哪些调用方。策略位于 [render/retirements.rs](../crates/navori-core/src/render/retirements.rs)，由三个删除位置共用：Claude 清理、`.codex/scripts` 清理，以及 `render --prune`。只有 `retiredAssetKeepReason` 返回 `null` 时才会删除路径；否则会保留，render 会显示原因，`doctor` 也会报告。

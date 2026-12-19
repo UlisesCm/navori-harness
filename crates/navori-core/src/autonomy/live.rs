@@ -24,6 +24,7 @@ use super::{
 };
 use crate::config;
 use crate::diagnose::receipt::{CheckOptions, GateMismatch, check_receipt, governing_full_gate};
+use crate::diagnose::receipt_ci::{CiBacking, RealExec, SystemClock, evaluate_ci_receipt};
 use crate::handoff::ownership::has_lone_surrogate;
 use crate::handoff::review::parse_sidecar;
 use crate::handoff::review_evidence::{
@@ -185,6 +186,134 @@ fn read_gate(cwd: &Path) -> Result<String, String> {
 }
 
 impl Live<'_> {
+    /// The receipt of `feature`, read only. With `pr`, a `--gate-ran ci` receipt is accepted only
+    /// when the `navori receipt ci` evaluation passes for that PR's head (#2145); otherwise it is
+    /// refused naming the cause.
+    fn receipt_state(
+        &self,
+        worktree: &Worktree,
+        feature: &str,
+        base: &str,
+        pr: Option<u64>,
+    ) -> Result<ReceiptState, Refusal> {
+        let cwd = worktree.path.to_string_lossy().into_owned();
+        let unavailable = |why: String| Ok(ReceiptState::Unavailable(why));
+        let root = match resolve_state_root(&cwd, &cwd, feature, None) {
+            Ok(root) => root,
+            Err(StateRefusal::Message(why)) => return unavailable(why),
+            Err(StateRefusal::Unmodeled) => {
+                return unavailable("the state root is not readable".to_owned());
+            }
+        };
+        let gate = match read_gate(&worktree.path) {
+            Ok(gate) => gate,
+            Err(why) => return unavailable(why),
+        };
+        // The gate a receipt proves is the base's (#2110): `origin/<base>` as `role_checked`
+        // last fetched it. A branch that changed it merges through the owner; a base that moved
+        // after the fork leaves the receipt stale, the same cause `receipt sign` reports.
+        let reference = format!("origin/{base}");
+        let base_gate = match gate_at(&worktree.path, &reference, &reference) {
+            Ok(gate) => gate,
+            Err(why) => return unavailable(why),
+        };
+        let mut base_moved = false;
+        let governing = governing_full_gate(base_gate.as_deref(), &gate, || {
+            let fork = super::git_text(&worktree.path, &["merge-base", "HEAD", &reference])
+                .filter(|sha| !sha.is_empty())
+                .ok_or_else(|| {
+                    format!("the fork point of this branch and {reference} cannot be found")
+                })?;
+            gate_at(&worktree.path, &fork, "the fork point")
+        });
+        match governing {
+            Err(why) => return unavailable(why),
+            Ok(Err(GateMismatch::BaseMoved)) => {
+                // Only a ci receipt may go on: its gate is the CI run, not the base's gate.
+                if pr.is_none() {
+                    return Ok(ReceiptState::Stale(vec!["gate".to_owned()]));
+                }
+                base_moved = true;
+            }
+            Ok(Err(GateMismatch::BranchChanged)) => {
+                return unavailable(format!(
+                    "this branch changes qualityGate.full (it differs from {reference}): the owner merges it"
+                ));
+            }
+            Ok(Ok(_)) => {}
+        }
+        let options = CheckOptions {
+            cwd: &root.cwd,
+            process_cwd: &root.cwd,
+            feature,
+            target: base,
+            dir: &root.dir,
+            gate: &gate,
+            include_consumed: true,
+            deadline: None,
+            current_content: None,
+            runner: self.runner,
+            env: self.env,
+        };
+        let Some(result) = check_receipt(&options) else {
+            return unavailable("the receipt cannot be checked natively".to_owned());
+        };
+        if result.status == "error" {
+            return unavailable(result.error.unwrap_or_else(|| "receipt error".to_owned()));
+        }
+        if result.status != "ok" {
+            return Ok(ReceiptState::Findings {
+                uncovered: result.uncovered,
+                drift: result.drift.into_iter().map(|d| d.path).collect(),
+            });
+        }
+        let is_ci = result.gate_kind == Some("ci");
+        if base_moved && !is_ci {
+            return Ok(ReceiptState::Stale(vec!["gate".to_owned()]));
+        }
+        if let Some(pr) = pr.filter(|_| is_ci) {
+            // A ci receipt ran no local gate, so the receipt never vouches for it: the merge
+            // takes it only when the `navori receipt ci` evaluation passes for this PR's head
+            // (#2145), never because the PR checks are green. A gate item is the only stale
+            // thing that evaluation answers for.
+            if result.stale.iter().any(|item| *item != "gate") {
+                return Ok(ReceiptState::Stale(
+                    result.stale.into_iter().map(str::to_owned).collect(),
+                ));
+            }
+            if let CiBacking::Refused(cause) =
+                evaluate_ci_receipt(options, pr, &RealExec, &SystemClock)
+            {
+                return unavailable(format!(
+                    "the ci receipt is not backed by a green CI run: {cause}"
+                ));
+            }
+        } else if is_ci {
+            // Without a PR there is no CI run to read: a ci receipt vouches for nothing here (#2168).
+            return unavailable(
+                "a ci receipt is backed only by its PR's CI run, and no PR was given to read it"
+                    .to_owned(),
+            );
+        } else if !result.fresh {
+            return Ok(ReceiptState::Stale(
+                result.stale.into_iter().map(str::to_owned).collect(),
+            ));
+        }
+        let file = if result.consumed {
+            "receipt.consumed.txt"
+        } else {
+            "receipt.txt"
+        };
+        let hash = artifact_path(&root, file)
+            .ok()
+            .and_then(|path| std::fs::read(path).ok())
+            .map(|bytes| sha256_hex(&bytes));
+        match hash {
+            Some(hash) => Ok(ReceiptState::Ok { hash }),
+            None => unavailable(format!("{file} cannot be read")),
+        }
+    }
+
     fn gh(&self) -> Gh<'_> {
         Gh {
             runner: self.runner,
@@ -478,89 +607,17 @@ impl Facts for Live<'_> {
         feature: &str,
         base: &str,
     ) -> Result<ReceiptState, Refusal> {
-        let cwd = worktree.path.to_string_lossy().into_owned();
-        let unavailable = |why: String| Ok(ReceiptState::Unavailable(why));
-        let root = match resolve_state_root(&cwd, &cwd, feature, None) {
-            Ok(root) => root,
-            Err(StateRefusal::Message(why)) => return unavailable(why),
-            Err(StateRefusal::Unmodeled) => {
-                return unavailable("the state root is not readable".to_owned());
-            }
-        };
-        let gate = match read_gate(&worktree.path) {
-            Ok(gate) => gate,
-            Err(why) => return unavailable(why),
-        };
-        // The gate a receipt proves is the base's (#2110): `origin/<base>` as `role_checked`
-        // last fetched it. A branch that changed it merges through the owner; a base that moved
-        // after the fork leaves the receipt stale, the same cause `receipt sign` reports.
-        let reference = format!("origin/{base}");
-        let base_gate = match gate_at(&worktree.path, &reference, &reference) {
-            Ok(gate) => gate,
-            Err(why) => return unavailable(why),
-        };
-        let governing = governing_full_gate(base_gate.as_deref(), &gate, || {
-            let fork = super::git_text(&worktree.path, &["merge-base", "HEAD", &reference])
-                .filter(|sha| !sha.is_empty())
-                .ok_or_else(|| {
-                    format!("the fork point of this branch and {reference} cannot be found")
-                })?;
-            gate_at(&worktree.path, &fork, "the fork point")
-        });
-        match governing {
-            Err(why) => return unavailable(why),
-            Ok(Err(GateMismatch::BaseMoved)) => {
-                return Ok(ReceiptState::Stale(vec!["gate".to_owned()]));
-            }
-            Ok(Err(GateMismatch::BranchChanged)) => {
-                return unavailable(format!(
-                    "this branch changes qualityGate.full (it differs from {reference}): the owner merges it"
-                ));
-            }
-            Ok(Ok(_)) => {}
-        }
-        let Some(result) = check_receipt(&CheckOptions {
-            cwd: &root.cwd,
-            process_cwd: &root.cwd,
-            feature,
-            target: base,
-            dir: &root.dir,
-            gate: &gate,
-            include_consumed: true,
-            deadline: None,
-            current_content: None,
-            runner: self.runner,
-            env: self.env,
-        }) else {
-            return unavailable("the receipt cannot be checked natively".to_owned());
-        };
-        if result.status == "error" {
-            return unavailable(result.error.unwrap_or_else(|| "receipt error".to_owned()));
-        }
-        if result.status != "ok" {
-            return Ok(ReceiptState::Findings {
-                uncovered: result.uncovered,
-                drift: result.drift.into_iter().map(|d| d.path).collect(),
-            });
-        }
-        if !result.fresh {
-            return Ok(ReceiptState::Stale(
-                result.stale.into_iter().map(str::to_owned).collect(),
-            ));
-        }
-        let file = if result.consumed {
-            "receipt.consumed.txt"
-        } else {
-            "receipt.txt"
-        };
-        let hash = artifact_path(&root, file)
-            .ok()
-            .and_then(|path| std::fs::read(path).ok())
-            .map(|bytes| sha256_hex(&bytes));
-        match hash {
-            Some(hash) => Ok(ReceiptState::Ok { hash }),
-            None => unavailable(format!("{file} cannot be read")),
-        }
+        self.receipt_state(worktree, feature, base, None)
+    }
+
+    fn receipt_for_pr(
+        &self,
+        worktree: &Worktree,
+        feature: &str,
+        base: &str,
+        pr: u64,
+    ) -> Result<ReceiptState, Refusal> {
+        self.receipt_state(worktree, feature, base, Some(pr))
     }
 
     fn has_second_review(&self, pr: u64, sha: &str) -> Result<bool, Refusal> {
@@ -680,7 +737,7 @@ mod tests {
 
     /// A checkout on branch `feat` cut from a pushed `dev`.
     fn world(name: &str) -> (PathBuf, PathBuf) {
-        let root = std::fs::canonicalize(std::env::temp_dir())
+        let root = crate::platform::paths::canonical_path(&std::env::temp_dir())
             .expect("tmp")
             .join(format!("navori-live-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
