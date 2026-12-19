@@ -2828,7 +2828,7 @@ function holdsFeature(checkout: string, feature: string): boolean {
   return ["workplan_" + feature + ".json", "impl_" + feature + ".json", "impl_" + feature + ".md",
     "review_" + feature + ".json", "review_" + feature + ".md"].some((name) => existsSync(join(checkout, HANDOFF_DIR, name)));
 }
-/** Physical path of the worktree the checkout's impl handoff registers (json `worktree`, md `- Worktree:`); undefined when none is readable. */
+/** Physical path of the worktree the checkout's impl handoff registers (json "worktree", md "- Worktree:"); undefined when none is readable. */
 function registeredWorktree(checkout: string, feature: string): string | undefined {
   try {
     const json = join(checkout, HANDOFF_DIR, "impl_" + feature + ".json");
@@ -2843,7 +2843,7 @@ function registeredWorktree(checkout: string, feature: string): string | undefin
   } catch { return undefined; }
 }
 /**
- * Moves every `<kind>_<feature>.*` file of the session checkout's handoff dir into `worktree`'s (#2159). Refuses, moving
+ * Moves every <kind>_<feature>.* file of the session checkout's handoff dir into worktree's (#2159). Refuses, moving
  * nothing, when any of them already exists there; a rename never copies, so no second copy is left behind.
  */
 function moveFeatureState(checkout: string, worktree: string, feature: string): void {

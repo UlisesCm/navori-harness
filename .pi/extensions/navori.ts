@@ -1,4 +1,4 @@
-// navori:managed-file id="pi-extension" hash="7b2e7da78fccb6a53f9f294706a0b0ee15667f33f655f024aa8474d336dda6a5"
+// navori:managed-file id="pi-extension" hash="8df933e393b30cd4830539d4c184b9d3b56512d71afd5ff93db43890c864a80c"
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -248,7 +248,7 @@ function holdsFeature(checkout: string, feature: string): boolean {
   return ["workplan_" + feature + ".json", "impl_" + feature + ".json", "impl_" + feature + ".md",
     "review_" + feature + ".json", "review_" + feature + ".md"].some((name) => existsSync(join(checkout, HANDOFF_DIR, name)));
 }
-/** Physical path of the worktree the checkout's impl handoff registers (json `worktree`, md `- Worktree:`); undefined when none is readable. */
+/** Physical path of the worktree the checkout's impl handoff registers (json "worktree", md "- Worktree:"); undefined when none is readable. */
 function registeredWorktree(checkout: string, feature: string): string | undefined {
   try {
     const json = join(checkout, HANDOFF_DIR, "impl_" + feature + ".json");
@@ -263,7 +263,7 @@ function registeredWorktree(checkout: string, feature: string): string | undefin
   } catch { return undefined; }
 }
 /**
- * Moves every `<kind>_<feature>.*` file of the session checkout's handoff dir into `worktree`'s (#2159). Refuses, moving
+ * Moves every <kind>_<feature>.* file of the session checkout's handoff dir into worktree's (#2159). Refuses, moving
  * nothing, when any of them already exists there; a rename never copies, so no second copy is left behind.
  */
 function moveFeatureState(checkout: string, worktree: string, feature: string): void {
