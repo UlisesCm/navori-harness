@@ -118,6 +118,8 @@ struct Entry {
     path: PathBuf,
     head: String,
     branch: Option<String>,
+    /// `git worktree lock` was set on it.
+    locked: bool,
 }
 
 fn git(runner: &dyn ProcessRunner, env: &Env, dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -150,12 +152,15 @@ fn parse_entries(porcelain: &str) -> Vec<Entry> {
                 path: canon(Path::new(path)),
                 head: String::new(),
                 branch: None,
+                locked: false,
             });
         } else if let Some(entry) = entries.last_mut() {
             if let Some(head) = line.strip_prefix("HEAD ") {
                 head.clone_into(&mut entry.head);
             } else if let Some(branch) = line.strip_prefix("branch refs/heads/") {
                 entry.branch = Some(branch.to_owned());
+            } else if line == "locked" || line.starts_with("locked ") {
+                entry.locked = true;
             }
         }
     }
@@ -222,6 +227,9 @@ fn keep_reason(
     if cwd.starts_with(&entry.path) {
         return Some("it is the current directory".to_owned());
     }
+    if entry.locked {
+        return Some("locked (git worktree lock)".to_owned());
+    }
     let Some(branch) = &entry.branch else {
         return Some("detached HEAD".to_owned());
     };
@@ -260,6 +268,16 @@ fn keep_reason(
             Err(_) => return Some("cannot read its ignored files".to_owned()),
         }
     }
+    let for_branch: Vec<&String> = merged
+        .iter()
+        .filter(|(name, _)| name == branch)
+        .map(|(_, oid)| oid)
+        .collect();
+    // The merged PR's head is on the forge, so the branch holds nothing unique even when the
+    // forge deleted its remote branch after the merge and the upstream is gone (#2165).
+    if for_branch.iter().any(|oid| **oid == entry.head) {
+        return None;
+    }
     if git(
         runner,
         env,
@@ -280,18 +298,10 @@ fn keep_reason(
         Ok(count) => return Some(format!("{count} commit(s) not pushed")),
         Err(_) => return Some("cannot compare it with its upstream".to_owned()),
     }
-    let for_branch: Vec<&String> = merged
-        .iter()
-        .filter(|(name, _)| name == branch)
-        .map(|(_, oid)| oid)
-        .collect();
     if for_branch.is_empty() {
         return Some("its PR is not merged".to_owned());
     }
-    if !for_branch.iter().any(|oid| **oid == entry.head) {
-        return Some("commits after the merge: its HEAD is not the merged PR head".to_owned());
-    }
-    None
+    Some("commits after the merge: its HEAD is not the merged PR head".to_owned())
 }
 
 /// What one reclaim run did, plus the failure of its final `git worktree prune`, if any.
