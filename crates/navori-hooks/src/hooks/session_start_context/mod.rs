@@ -213,7 +213,7 @@ fn autonomy_gap(host: &dyn Host, facts: Option<(i32, Vec<u8>)>) -> Option<String
         },
         _ => None,
     };
-    Some(match first {
+    let branch = match first {
         Some(branch)
             if !branch.is_empty()
                 && branch.bytes().all(|b| {
@@ -223,7 +223,17 @@ fn autonomy_gap(host: &dyn Host, facts: Option<(i32, Vec<u8>)>) -> Option<String
             branch
         }
         _ => "dev".to_owned(),
-    })
+    };
+    // Issue #2166: the advice is only useful when the local `origin/<branch>` ref declares the
+    // key; run after the on-disk gap, never fetching.
+    let shown = host.git(&["show", &format!("origin/{branch}:navori.config.json")])?;
+    let (0, content) = shown else {
+        return None;
+    };
+    let JsValue::Object(origin) = parse(&String::from_utf8_lossy(&content))? else {
+        return None;
+    };
+    origin.has("autonomy").then_some(branch)
 }
 
 /// `${#text}`: characters under a UTF-8 locale (an invalid byte counts as one), bytes under C.
