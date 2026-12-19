@@ -807,7 +807,7 @@ fn verify(args: &[OsString]) -> Output {
                     Ok(review) => evidence.extend(director::review_problem(&review)),
                     Err(refusal) => evidence.push(format!("the review cannot be read ({refusal})")),
                 }
-                match live.receipt(worktree, feature, &state.base) {
+                match live.receipt_for_pr(worktree, feature, &state.base, number) {
                     Ok(receipt) => evidence.extend(director::receipt_problem(&receipt)),
                     Err(refusal) => {
                         evidence.push(format!("the receipt cannot be read ({refusal})"));
