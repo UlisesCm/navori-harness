@@ -87,6 +87,10 @@ const DOCTOR: Command = Command {
             "strict",
             "Exit 1 when drift or an incoherent .mcp.json is detected (intended for CI gates)",
         ),
+        Arg::boolean(
+            "fix",
+            "Offer to rewrite an own git hook that repeats the quality gate (terminal only, asks per hook)",
+        ),
     ],
     subs: &[],
 };

@@ -956,5 +956,21 @@
       "crates/navori-oracle-tests/tests/receipt_sign_parity.rs::a_ci_receipt_reads_back_as_ci"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "doctor-fix-own-hook-cli",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "#1990",
+    "introducedBy": "f2eee564864add3d7079760e60a0d69994fd0c59",
+    "reason": "doctor --fix offers, hook by hook and only on a terminal, to rewrite an own git hook that repeats the quality gate (reverses spec 0075 decision 6); the pinned TS ignores the flag and prints the plain report, and it will not gain it. The repeated-gate warning also names the flag or the reason the hook cannot be rewritten.",
+    "rustTests": [
+      "crates/navori-cli/src/doctor.rs::a_no_leaves_the_hook_and_a_yes_rewrites_it_with_mode_and_backup",
+      "crates/navori-cli/tests/doctor_fix_hook.rs::fix_with_json_is_refused"
+    ],
+    "cases": {
+      "doctor:fix-json-refused": "sha256:64d91aa381d5cae09b4666ed4641792ddc04c493382e4f4aebdf154e6d639364",
+      "surface:doctor_--help": "sha256:292e5d5745100b76999caf6d0eca3f408ac1795466e2d1fbefb784aa7f0820cc"
+    }
   }
 ]

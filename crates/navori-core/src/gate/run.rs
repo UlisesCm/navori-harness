@@ -624,6 +624,22 @@ pub(crate) fn node_read_error(error: &io::Error, path: &str) -> Option<String> {
     }
 }
 
+/// [`content_identity::working`] with the checkout's own index: a hook started by `git commit -a`
+/// or `git commit <path>` inherits `GIT_INDEX_FILE` pointing at git's temporary index, whose file
+/// set differs from the one a plain `navori gate` run sees, so its record would key on other
+/// bytes (#1990). The chain keeps the inherited environment untouched.
+fn working_identity(
+    repo: &Path,
+    env: &Env,
+) -> Result<content_identity::Identity, content_identity::Failure> {
+    let clean: Vec<(OsString, OsString)> = env
+        .iter()
+        .filter(|(key, _)| key != "GIT_INDEX_FILE")
+        .cloned()
+        .collect();
+    content_identity::working(repo, &clean)
+}
+
 fn refuse_gate(warnings: Vec<String>, kind: GateKind, reason: &str) -> GateOutcome {
     GateOutcome::Done(GateDone {
         warnings,
@@ -776,7 +792,7 @@ pub fn run_gate(req: &GateRun<'_>) -> GateOutcome {
     };
     // Spec 0054 D1: the identity before the chain keys the lookup and, with the one taken after,
     // guards the record. An identity that cannot be computed disables the cache.
-    let before = content_identity::working(&repo, req.env).ok();
+    let before = working_identity(&repo, req.env).ok();
     let tools = match &before {
         Some(_) => match toolchain(&ctx) {
             Some(tools) => Some(tools),
@@ -902,7 +918,7 @@ fn finish(
         return done(plan.warnings.clone(), exit_code, stdout);
     }
     if let (0, Some((identity, tools))) = (result.code, evidence) {
-        let unchanged = content_identity::working(repo, req.env)
+        let unchanged = working_identity(repo, req.env)
             .is_ok_and(|after| after.fingerprint == identity.fingerprint);
         // An edit during the run means the green was earned on other bytes: do not record it.
         if unchanged
