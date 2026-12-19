@@ -72,3 +72,65 @@ pub fn write_file_atomic(scope: &Scope, dest: &Path, content: &[u8]) -> io::Resu
     }
     written
 }
+
+/// Native-only (#1990): replaces `dest` with `content` keeping its permission bits, only while it
+/// still is the regular file (not a link) holding exactly `expected`. The temporary is created
+/// with the original mode (set again after creation, so the umask cannot drop an exec bit); the
+/// kind, identity (dev/ino) and bytes of `dest` are checked again right before the rename.
+///
+/// # Errors
+/// A containment refusal, `InvalidData` when `dest` is not the file that was read (a link,
+/// replaced or edited since), or any failure to write or rename. The temporary is removed.
+pub fn replace_file_checked(
+    scope: &Scope,
+    dest: &Path,
+    content: &[u8],
+    expected: &[u8],
+) -> io::Result<()> {
+    use crate::platform::fsmeta;
+    let fs = fs_write::scoped(scope);
+    fs.admit(dest, Kind::Write)?;
+    let changed = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the hook changed since it was read",
+        )
+    };
+    let inspect = || -> io::Result<(Option<u32>, Option<fsmeta::FileIdentity>)> {
+        let meta = std::fs::symlink_metadata(dest)?;
+        if !meta.is_file() || meta.file_type().is_symlink() || std::fs::read(dest)? != expected {
+            return Err(changed());
+        }
+        Ok((fsmeta::mode_bits(&meta), fsmeta::file_identity(&meta)))
+    };
+    let (mode, identity) = inspect()?;
+    let base = dest
+        .file_name()
+        .ok_or_else(|| io::Error::other("destination has no file name"))?
+        .to_string_lossy()
+        .into_owned();
+    let suffix: String = random_bytes::<6>()?
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let temporary = dest.with_file_name(format!(".{base}.navori.tmp.{suffix}"));
+    let written = (|| {
+        let mode = mode.unwrap_or(0o644);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(mode);
+        let mut file = fs.open_write(&options, &temporary)?;
+        fsmeta::set_mode_scoped(&fs, &temporary, mode)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        drop(file);
+        let (_, again) = inspect()?;
+        if again != identity {
+            return Err(changed());
+        }
+        fs.rename(&temporary, dest)
+    })();
+    if written.is_err() {
+        let _ = fs.remove_file(&temporary);
+    }
+    written
+}

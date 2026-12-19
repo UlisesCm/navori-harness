@@ -893,3 +893,54 @@ fn a_red_full_run_drops_the_full_green_of_its_bytes_and_writes_last_full() {
             .contains("\"exitCode\":0")
     );
 }
+
+// ---- gate identity under a hook (#1990) ----
+
+#[cfg(unix)]
+#[test]
+fn a_green_recorded_under_a_temporary_index_is_the_plain_runs_green() {
+    // `git commit <path>` runs the pre-commit hook with GIT_INDEX_FILE on a temporary index that
+    // lacks a tracked-but-ignored file; the record must key on the same bytes a plain run sees.
+    let (mut world, repo) = clean_world("idx", OK);
+    fs::write(repo.join(".gitignore"), "kept.txt\n").expect("ignore");
+    fs::write(repo.join("kept.txt"), "k").expect("kept");
+    git(&repo, &["add", "-f", ".gitignore", "kept.txt"]);
+    git(&repo, &["commit", "-q", "-m", "kept"]);
+    let temp_index = world.temp.path("tmp/next-index");
+    let reset = Command::new("git")
+        .current_dir(&repo)
+        .env("GIT_INDEX_FILE", &temp_index)
+        .args(["read-tree", "HEAD"])
+        .status()
+        .expect("read-tree");
+    assert!(reset.success());
+    let rm = Command::new("git")
+        .current_dir(&repo)
+        .env("GIT_INDEX_FILE", &temp_index)
+        .args(["rm", "-q", "--cached", "kept.txt"])
+        .status()
+        .expect("rm");
+    assert!(rm.success());
+    let plain_env = world.env.clone();
+    world
+        .env
+        .push(os("GIT_INDEX_FILE", &temp_index.to_string_lossy()));
+    assert_eq!(gate(&world, &repo, GateKind::Fast).0, 0);
+    world.env = plain_env;
+    let (code, out) = gate(&world, &repo, GateKind::Fast);
+    assert_eq!(code, 0);
+    assert!(out.contains("cached"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn fast_and_full_greens_never_satisfy_each_other() {
+    let (world, repo) = clean_world("kinds", OK);
+    assert_eq!(gate(&world, &repo, GateKind::Fast).0, 0);
+    let (_, full) = gate(&world, &repo, GateKind::Full);
+    assert!(!full.contains("cached"), "{full}");
+    let (world, repo) = clean_world("kinds2", OK);
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    let (_, fast) = gate(&world, &repo, GateKind::Fast);
+    assert!(!fast.contains("cached"), "{fast}");
+}
