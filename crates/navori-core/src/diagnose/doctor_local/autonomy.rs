@@ -248,7 +248,8 @@ fn branch_lacks_autonomy_message(branch: &str) -> String {
 /// The warning when `cwd` is a linked worktree whose project file lacks the `autonomy` key while
 /// `origin/<branch>` declares it (spec 0082 R7, issue #2166). Read-only; any unreadable fact means no warning.
 fn branch_lacks_autonomy(cwd: &Path, config: &Config) -> Option<Finding> {
-    if has_key(&config.data) {
+    // A main checkout keeps a `.git` directory: no worktree to warn about, and no git call.
+    if has_key(&config.data) || cwd.join(".git").is_dir() {
         return None;
     }
     let identity = crate::autonomy::identity(cwd).ok()?;
