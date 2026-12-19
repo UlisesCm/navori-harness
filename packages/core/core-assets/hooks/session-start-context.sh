@@ -422,6 +422,18 @@ if (cur && main && !has(cur) && has(main)) {
   process.stdout.write(typeof b === "string" && /^[A-Za-z0-9._\/-]+$/.test(b) ? b : "dev");
 }
 ' "${wt_top}/navori.config.json" "${wt_common%/.git}/navori.config.json" 2>/dev/null) || wt_branch=""
+          # Issue #2166: the advice only helps when the local origin/<branch> ref (no fetch) declares
+          # the key; read after the on-disk gap, so the common path costs nothing extra.
+          if [ -n "$wt_branch" ]; then
+            wt_origin=$(git show "origin/${wt_branch}:navori.config.json" 2>/dev/null) || wt_origin=""
+            wt_declared=$(printf '%s' "$wt_origin" | node -e '
+let t = "";
+process.stdin.on("data", (c) => { t += c; }).on("end", () => {
+  try { const o = JSON.parse(t); if (o !== null && typeof o === "object" && !Array.isArray(o) && Object.prototype.hasOwnProperty.call(o, "autonomy")) process.stdout.write("1"); } catch {}
+});
+' 2>/dev/null) || wt_declared=""
+            [ "$wt_declared" = 1 ] || wt_branch=""
+          fi
           if [ -n "$wt_branch" ]; then
             add_bounded "[navori] la autonomía NO se aplica en este worktree: su navori.config.json no tiene la clave autonomy y el checkout principal sí la declara. Haz merge de origin/${wt_branch} en esta rama." \
               "[navori] worktree sin la clave autonomy del checkout principal: haz merge de origin/${wt_branch} en esta rama."

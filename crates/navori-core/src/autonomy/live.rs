@@ -288,6 +288,12 @@ impl Live<'_> {
                     "the ci receipt is not backed by a green CI run: {cause}"
                 ));
             }
+        } else if is_ci {
+            // Without a PR there is no CI run to read: a ci receipt vouches for nothing here (#2168).
+            return unavailable(
+                "a ci receipt is backed only by its PR's CI run, and no PR was given to read it"
+                    .to_owned(),
+            );
         } else if !result.fresh {
             return Ok(ReceiptState::Stale(
                 result.stale.into_iter().map(str::to_owned).collect(),

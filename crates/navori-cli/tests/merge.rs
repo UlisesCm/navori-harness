@@ -786,6 +786,30 @@ fn merge_refuses_a_ci_receipt_not_backed_by_a_green_run_naming_the_cause() -> Te
     Ok(())
 }
 
+// #2168: `director verify` reads a ci receipt against the PR's CI run, as `navori merge` does.
+#[test]
+fn director_verify_reads_a_ci_receipt_against_the_ci_run_of_the_pr() -> TestResult {
+    let world = World::with_ci("verify-ci", r#"".github/**""#)?;
+    let verify = |world: &World| {
+        let out = world.run(
+            &world.repo,
+            &["director", "verify", "--pr", "9", "--feature", "x"],
+            &[],
+        );
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), stderr(&out))
+    };
+    let green = verify(&world);
+    assert!(!green.contains("the ci receipt is not backed"), "{green}");
+    world.ci_run("success", "failure")?;
+    let red = verify(&world);
+    assert!(
+        red.contains("the ci receipt is not backed by a green CI run")
+            && red.contains("required jobs not green: checks=failure"),
+        "{red}"
+    );
+    Ok(())
+}
+
 #[test]
 fn merge_refuses_a_ci_receipt_when_the_diff_touches_an_untrusted_path() -> TestResult {
     let world = World::with_ci("ci-untrusted", r#""feature.txt""#)?;

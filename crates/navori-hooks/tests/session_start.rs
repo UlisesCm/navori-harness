@@ -26,6 +26,8 @@ struct Stub {
     git: Option<(&'static str, &'static str)>,
     /// `git rev-parse --git-dir --git-common-dir --show-toplevel`; empty fails like outside a repo.
     worktree: &'static str,
+    /// `git show origin/next:navori.config.json`; `None` fails like a missing ref.
+    origin: Option<&'static str>,
     version: &'static str,
     resume: &'static str,
     session: Option<Called>,
@@ -84,6 +86,13 @@ impl Host for Run {
             ["rev-parse", "--abbrev-ref", "HEAD"] => (0, format!("{branch}\n").into_bytes()),
             ["rev-parse", "--git-dir", ..] if self.stub.worktree.is_empty() => (128, Vec::new()),
             ["rev-parse", "--git-dir", ..] => (0, self.stub.worktree.as_bytes().to_vec()),
+            ["show", r] if r.starts_with("origin/") && r.ends_with(":navori.config.json") => {
+                match self.stub.origin {
+                    Some(body) => (0, body.as_bytes().to_vec()),
+                    None => (128, Vec::new()),
+                }
+            }
+            ["show", ..] => (128, Vec::new()),
             _ => (0, log.as_bytes().to_vec()),
         })
     }
@@ -470,9 +479,20 @@ const QUIET: &str = "Branch: feat  (base: dev)\n";
 
 /// The context of a git work tree on `feat` with the given `rev-parse` facts and configs.
 fn worktree_context(facts: &'static str, current: Option<&str>, main: Option<&str>) -> String {
+    worktree_context_origin(facts, current, main, Some(WITH_KEY))
+}
+
+/// Like `worktree_context`, with the body of `origin/next:navori.config.json` (`None`: no ref).
+fn worktree_context_origin(
+    facts: &'static str,
+    current: Option<&str>,
+    main: Option<&str>,
+    origin: Option<&'static str>,
+) -> String {
     let mut stub = with(|s| {
         s.git = Some(("feat", ""));
         s.worktree = facts;
+        s.origin = origin;
     });
     if let Some(body) = current {
         file(&mut stub, "/w/navori.config.json", body);
@@ -509,6 +529,17 @@ fn session_start_context_a_linked_worktree_without_the_key_is_told_to_merge_the_
     let fallback = r#"{"autonomy":{"integrationBranches":["bad branch"]}}"#;
     let out = worktree_context(LINKED, Some(WITHOUT_KEY), Some(fallback));
     assert!(out.contains("origin/dev en esta rama"), "{out}");
+}
+
+// Covers: R7
+#[test]
+fn session_start_context_origin_without_the_key_or_without_the_ref_prints_nothing() {
+    for origin in [Some(WITHOUT_KEY), Some("{not json"), Some("[]"), None] {
+        assert_eq!(
+            worktree_context_origin(LINKED, Some(WITHOUT_KEY), Some(WITH_KEY), origin),
+            QUIET
+        );
+    }
 }
 
 // Covers: R7

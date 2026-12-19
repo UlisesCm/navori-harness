@@ -240,6 +240,8 @@ fn every_unsafe_shape_is_kept_and_named_while_the_safe_one_goes() -> TestResult 
         "after",
         "open",
         "noup",
+        "gone",
+        "locked",
     ] {
         let head = world.worktree(name)?;
         if name != "open" {
@@ -259,8 +261,26 @@ fn every_unsafe_shape_is_kept_and_named_while_the_safe_one_goes() -> TestResult 
     git(&world.wt("after"), &["add", "h.txt"])?;
     git(&world.wt("after"), &["commit", "-q", "-m", "after merge"])?;
     git(&world.wt("after"), &["push", "-q"])?;
-    // No upstream at all.
+    // No upstream at all, and a local commit past the merged head.
     git(&world.wt("noup"), &["branch", "--unset-upstream"])?;
+    fs::write(world.wt("noup").join("i.txt"), "i\n")?;
+    git(&world.wt("noup"), &["add", "i.txt"])?;
+    git(&world.wt("noup"), &["commit", "-q", "-m", "local only"])?;
+    // The forge deleted the remote branch after the merge and the remote was pruned (#2165).
+    git(
+        &world.repo,
+        &["push", "-q", "origin", "--delete", "feat/gone"],
+    )?;
+    git(&world.repo, &["fetch", "-q", "--prune", "origin"])?;
+    // Locked by its owner: never touched, even when everything else passes.
+    git(
+        &world.repo,
+        &[
+            "worktree",
+            "lock",
+            world.wt("locked").to_str().ok_or("utf8")?,
+        ],
+    )?;
 
     let (ok, out, err) = world.run(&world.repo, &[]);
     assert!(ok, "{err}");
@@ -271,9 +291,20 @@ fn every_unsafe_shape_is_kept_and_named_while_the_safe_one_goes() -> TestResult 
     assert!(line(&out, "after").contains("commits after the merge"));
     assert!(line(&out, "open").contains("PR is not merged"));
     assert!(line(&out, "noup").contains("no upstream"));
-    assert!(out.contains("removed 1, kept 6"), "{out}");
+    assert!(line(&out, "gone").starts_with("removed "), "{out}");
+    assert!(line(&out, "locked").contains("locked"), "{out}");
+    assert!(out.contains("removed 2, kept 7"), "{out}");
     assert!(!world.wt("ok").exists());
-    for name in ["dirty", "untracked", "unpushed", "after", "open", "noup"] {
+    assert!(!world.wt("gone").exists());
+    for name in [
+        "dirty",
+        "untracked",
+        "unpushed",
+        "after",
+        "open",
+        "noup",
+        "locked",
+    ] {
         assert!(world.wt(name).exists(), "{name} must stay");
         assert!(world.branch_exists(name), "{name} branch must stay");
     }

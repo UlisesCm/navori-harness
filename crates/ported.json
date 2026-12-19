@@ -20,7 +20,7 @@
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
     { "path": ["status"], "flags": ["cwd", "json"] },
-    { "path": ["doctor"], "flags": ["cwd", "strict", "json"] },
+    { "path": ["doctor"], "flags": ["cwd", "strict", "json", "fix"] },
     {
       "path": ["sync"],
       "flags": ["cwd", "dry-run", "apply", "yes", "json", "accept-new", "keep-mine", "accept-new-files", "interactive", "workspace"],
@@ -220,9 +220,9 @@
       "mode": "active",
       "gating": false,
       "blocks": {
-        "session-start-context-base": "sha256:6c7b97aa26e1bfc5700c7c66b8b3da7d4e628a88e2e917522cbde7f4bddc630e"
+        "session-start-context-base": "sha256:ed09855d4bac7f2b7b951e2f7d14f879f0086a5fb2184447d35fc278e77c372a"
       },
-      "impl": "sha256:829867caffff936d49c268ef0a1da4e818c40dd4e8ec516239ae5a30dfca2c40"
+      "impl": "sha256:36f7cc62089edf45758f5535640ba0922954174a0ef83efc999f0d95ecdc5fe7"
     },
     "subagent-stop-handoff": {
       "mode": "active",
