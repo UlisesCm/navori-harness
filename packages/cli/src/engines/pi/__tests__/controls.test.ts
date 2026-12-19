@@ -721,24 +721,61 @@ describe("Pi dispatch checks the checkout that holds the feature", () => {
   });
 
   // #2159: the child would seal its review in the registered worktree while the post-check read the session checkout.
-  it("refuses before dispatch when the session checkout's handoff registers a linked worktree", async () => {
-    for (const role of ["reviewer", "scribe"] as const) {
-      const scribeOwnsMarkdown = role === "scribe";
-      const cwd = fixture({ scribeOwnsMarkdown });
+  it("moves the feature's state to the linked worktree its handoff registers and checks it there", async () => {
+    for (const [role, format] of [
+      ["reviewer", "md"],
+      ["reviewer", "json"],
+      ["scribe", "json"],
+    ] as const) {
+      const cwd = fixture({ scribeOwnsMarkdown: format === "json" });
       const worktree = linkWorktree(cwd, "wt");
-      mkdirSync(join(cwd, ".navori/state/handoffs"), { recursive: true });
+      const from = join(cwd, ".navori/state/handoffs");
+      mkdirSync(from, { recursive: true });
       writeFileSync(
-        join(cwd, ".navori/state/handoffs", scribeOwnsMarkdown ? "impl_demo.json" : "impl_demo.md"),
-        scribeOwnsMarkdown
+        join(from, `impl_demo.${format}`),
+        format === "json"
           ? JSON.stringify({ worktree, branch: "wt" })
           : `# Impl\n\n- Worktree: ${worktree}\n- Branch: wt\n`,
       );
+      for (const name of [
+        "workplan_demo.json",
+        "review_demo.n1.begin.json",
+        "workplan_demo-2.json",
+      ]) {
+        writeFileSync(join(from, name), "{}\n");
+      }
       const runtime = loadRuntime();
-      await expect(invoke(runtime.tool!, cwd, role, "demo")).rejects.toThrow(
-        `feature demo has its state in the session checkout (${join(cwd, ".navori/state/handoffs")}) but its handoff registers linked worktree ${worktree}; move the feature's files to ${join(worktree, ".navori/state/handoffs")}`,
-      );
-      expect(runtime.launches).toHaveLength(0);
+      const pending = invoke(runtime.tool!, cwd, role, "demo");
+      const args = runtime.launches[0]!.args;
+      expect(args[args.indexOf("--cwd") + 1], `${role}/${format}`).toBe(worktree);
+      for (const name of [
+        `impl_demo.${format}`,
+        "workplan_demo.json",
+        "review_demo.n1.begin.json",
+      ]) {
+        expect(nodeFs.existsSync(join(from, name)), name).toBe(false);
+        expect(nodeFs.existsSync(join(worktree, ".navori/state/handoffs", name)), name).toBe(true);
+      }
+      expect(nodeFs.existsSync(join(from, "workplan_demo-2.json"))).toBe(true);
+      runtime.launches[0]!.child.emit("close", 2);
+      await expect(pending).rejects.toThrow();
     }
+  });
+
+  it("moves nothing when a file of the feature already exists in the registered worktree", async () => {
+    const cwd = fixture();
+    const worktree = linkWorktree(cwd, "wt");
+    const from = join(cwd, ".navori/state/handoffs");
+    mkdirSync(from, { recursive: true });
+    writeFileSync(join(from, "impl_demo.md"), `# Impl\n\n- Worktree: ${worktree}\n`);
+    writeFileSync(join(from, "review_demo.n1.begin.json"), "{}\n");
+    holdState(worktree, "review_demo.n1.begin.json");
+    const runtime = loadRuntime();
+    await expect(invoke(runtime.tool!, cwd, "reviewer", "demo")).rejects.toThrow(
+      `feature demo has state in the session checkout and in linked worktree ${worktree} (review_demo.n1.begin.json)`,
+    );
+    expect(runtime.launches).toHaveLength(0);
+    expect(nodeFs.existsSync(join(from, "impl_demo.md"))).toBe(true);
   });
 
   it("keeps dispatching when the session checkout's handoff registers the session checkout", async () => {

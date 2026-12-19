@@ -1,6 +1,6 @@
-// navori:managed-file id="pi-extension" hash="7962b0b02d8a1207a78bb87ce2bfea7060446f52f5ff5773156fddc6ce8cd070"
+// navori:managed-file id="pi-extension" hash="7b2e7da78fccb6a53f9f294706a0b0ee15667f33f655f024aa8474d336dda6a5"
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
@@ -263,6 +263,23 @@ function registeredWorktree(checkout: string, feature: string): string | undefin
   } catch { return undefined; }
 }
 /**
+ * Moves every `<kind>_<feature>.*` file of the session checkout's handoff dir into `worktree`'s (#2159). Refuses, moving
+ * nothing, when any of them already exists there; a rename never copies, so no second copy is left behind.
+ */
+function moveFeatureState(checkout: string, worktree: string, feature: string): void {
+  const from = join(checkout, HANDOFF_DIR);
+  const to = join(worktree, HANDOFF_DIR);
+  const own = new RegExp("^[a-z]+_" + feature.replace(/[-.]/g, "\\$&") + "\\.");
+  const names = readdirSync(from).filter((name) => own.test(name));
+  const clash = names.filter((name) => existsSync(join(to, name)));
+  if (clash.length) {
+    throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree " + worktree
+      + " (" + clash.join(", ") + "); the session checkout's copy is extra: archive it, or start the session in the worktree");
+  }
+  mkdirSync(to, { recursive: true });
+  for (const name of names) renameSync(join(from, name), join(to, name));
+}
+/**
  * Linked worktrees under .claude/worktrees that git itself ties to this checkout's repository, proven by the two-way
  * link it keeps: the worktree's .git file names <root>/.git/worktrees/<id>, whose gitdir names that .git file back.
  * Physical paths only and no process spawned; anything that does not prove itself is left out.
@@ -327,12 +344,12 @@ function featureCheckout(cwd: string, feature: string): string {
       throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree "
         + owners.join(", ") + "; the session checkout's copy is extra: archive it, or start the session in the worktree");
     }
-    // #2159: a child working in the registered worktree seals its review there, so state read here could never validate.
+    // #2159: a child working in the registered worktree seals its review there, so the feature's state moves there
+    // once and is created, validated and sealed in that one directory from then on.
     const registered = registeredWorktree(cwd, feature);
     if (registered && linkedWorktrees(cwd).includes(registered)) {
-      throw new Error("Navori: feature " + feature + " has its state in the session checkout (" + join(cwd, HANDOFF_DIR)
-        + ") but its handoff registers linked worktree " + registered + "; move the feature's files to "
-        + join(registered, HANDOFF_DIR) + ", or start the session in the worktree");
+      moveFeatureState(cwd, registered, feature);
+      return registered;
     }
     return cwd;
   }
