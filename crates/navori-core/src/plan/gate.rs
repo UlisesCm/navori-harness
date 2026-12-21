@@ -1630,7 +1630,10 @@ mod tests {
         let root = repo("unsafe-workplan");
         let handoffs = root.join(".navori/state/handoffs");
         fs::create_dir_all(handoffs.join("workplan_demo.json")).unwrap_or_default();
-        let path = handoffs.join("workplan_demo.json");
+        // The message spells the path the way the gate builds it (`contained_dir`).
+        let path = crate::state_root::contained_dir(&root, ".navori/state/handoffs")
+            .unwrap_or(handoffs)
+            .join("workplan_demo.json");
         assert_eq!(
             denial(&root, "implementer", "workplan: demo", false),
             Some(format!(

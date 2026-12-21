@@ -29,7 +29,6 @@ more_than_fifteen_commits_are_capped_at_fifteen # (a) fixture: expects the nativ
 native_errors_and_panics_never_replace_a_valid_shell_verdict # (a) fixture: shadow lane runs a shell script by Unix path
 only_pi_gates_a_push # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 outside_a_work_tree_has_no_git_section # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
-plan::gate::tests::an_unsafe_workplan_is_denied_as_invalid_json_with_the_state_message # (a) fixture/port gap from dev after the port: message carries the \\?\ verbatim path, #2095
 refresh::tests::a_corrupt_registry_is_empty_so_an_apply_overwrites_it_and_a_dry_run_leaves_it # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
 refresh::tests::a_monorepo_rehomes_its_workspaces_and_renders_them_natively # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
 refresh::tests::an_accepted_question_writes_the_config_and_renders # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
