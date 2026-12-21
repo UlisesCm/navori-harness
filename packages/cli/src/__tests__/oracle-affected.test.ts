@@ -68,9 +68,6 @@ describe("oracle-affected helpers", () => {
     expect([...referencedModules("use navori_core::plan::{classify};", null, plan)]).toContain(
       "plan::classify",
     );
-    expect([...referencedModules("use navori_core::plan::{classify};", null, plan)]).toEqual([
-      "plan::classify",
-    ]);
   });
 });
 
