@@ -3,7 +3,10 @@
 //! path of the `plan_tables` corpus as `classify_path` does. Plus clause (c) of
 //! `count_non_trivial`, pinned directly.
 #![allow(clippy::expect_used, reason = "test assertions")]
-#![allow(clippy::disallowed_methods, reason = "the test writes its corpus list to a temp file")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the test writes its corpus list to a temp file"
+)]
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
