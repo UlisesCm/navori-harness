@@ -17,6 +17,8 @@ use crate::autonomy::{Delivery, Mode};
 use crate::config::Config;
 use crate::process::{Env, ProcessRunner};
 use crate::render::presets::load_preset;
+use crate::semver;
+use crate::win32_gate::{Claude, probe_claude};
 
 /// What GitHub says about the rules of an integration branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +52,8 @@ pub struct Facts {
     pub pi_lane: Option<String>,
     /// Autonomy delivers PRs and a `qualityGate` kind cannot run: `fast`/`full` and why.
     pub gates_not_plain: Vec<(&'static str, GateProblem)>,
+    /// Orchestrated mode with the claude engine and the `claude` on PATH was probed (spec 0082 R4).
+    pub claude_on_path: Option<Claude>,
 }
 
 /// Why `navori gate <kind>` refuses to run.
@@ -60,6 +64,11 @@ pub enum GateProblem {
     /// It is not a plain command chain (the trimmed command).
     NotPlain(String),
 }
+
+/// The first Claude Code release whose hook events carry `agent_id`, the only way the autonomy
+/// guard tells a subagent from the director (spec 0082 R4). Claude Code CHANGELOG, 2.1.69: "Added
+/// `agent_id` to hook events"; older hosts send no `agent_id`.
+pub const MIN_CLAUDE_AGENT_ID: &str = "2.1.69";
 
 /// One warning.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +101,18 @@ pub enum Finding {
         /// Why it refuses.
         problem: GateProblem,
     },
+    /// The `claude` on PATH predates [`MIN_CLAUDE_AGENT_ID`]: its hooks carry no `agent_id`.
+    ClaudeBelowAgentId(String),
+    /// Informational, not a warning: no `claude` on PATH to read a version from.
+    ClaudeNotOnPath,
+}
+
+impl Finding {
+    /// Whether this row is informational (shown without the warning marker).
+    #[must_use]
+    pub fn is_info(&self) -> bool {
+        matches!(self, Self::ClaudeNotOnPath)
+    }
 }
 
 /// The warnings of `facts`, in a fixed order.
@@ -138,7 +159,26 @@ pub fn findings(facts: &Facts) -> Vec<Finding> {
                 problem: problem.clone(),
             }),
     );
+    match &facts.claude_on_path {
+        Some(Claude::Version(found))
+            if semver::compare(Some(found), Some(MIN_CLAUDE_AGENT_ID))
+                == Some(std::cmp::Ordering::Less) =>
+        {
+            out.push(Finding::ClaudeBelowAgentId(found.clone()));
+        }
+        Some(Claude::Unknown) => out.push(Finding::ClaudeNotOnPath),
+        _ => {}
+    }
     out
+}
+
+/// Probes `claude` only in orchestrated mode with the claude engine (spec 0082 R4, issue #2167).
+fn claude_on_path(
+    config: &Config,
+    autonomy: &crate::autonomy::Autonomy,
+    probe: &dyn Fn() -> Claude,
+) -> Option<Claude> {
+    (autonomy.mode == Mode::Orchestrated && engines_include(&config.data, "claude")).then(probe)
 }
 
 /// A token that exists only in the lane block `autonomy-file-lane.ts.in` injects.
@@ -181,8 +221,8 @@ fn pi_lane_problem(cwd: &Path) -> Option<String> {
     None
 }
 
-/// Whether the project file lists `pi` in `engines`.
-fn engines_include_pi(data: &crate::js_json::JsValue) -> bool {
+/// Whether the project file lists `engine` in `engines`.
+fn engines_include(data: &crate::js_json::JsValue, engine: &str) -> bool {
     use crate::js_json::JsValue;
     let JsValue::Object(root) = data else {
         return false;
@@ -192,7 +232,7 @@ fn engines_include_pi(data: &crate::js_json::JsValue) -> bool {
     };
     items
         .iter()
-        .any(|item| matches!(item, JsValue::String(s) if s.to_rust().as_deref() == Some("pi")))
+        .any(|item| matches!(item, JsValue::String(s) if s.to_rust().as_deref() == Some(engine)))
 }
 
 /// The text of one warning.
@@ -220,6 +260,12 @@ pub fn row(finding: &Finding) -> String {
         ),
         Finding::FlightRules(why) => format!("flight rules: {why}"),
         Finding::PiLane(why) => why.clone(),
+        Finding::ClaudeBelowAgentId(found) => format!(
+            "the claude on PATH is {found}, older than {MIN_CLAUDE_AGENT_ID}: its hooks send no agent_id, so the autonomy guard cannot tell a subagent from the director and the director commands that run without a question are open to subagents; other machines and IDE hosts are not checked"
+        ),
+        Finding::ClaudeNotOnPath => format!(
+            "no claude on PATH to read a version from: Claude Code {MIN_CLAUDE_AGENT_ID} or newer is needed for the autonomy guard to see agent_id; other machines and IDE hosts are not checked"
+        ),
         Finding::BranchLacksAutonomy(branch) => branch_lacks_autonomy_message(branch),
         Finding::GateNotPlain { kind, problem } => {
             let pr = if *kind == "full" { "ready" } else { "draft" };
@@ -373,8 +419,9 @@ pub fn scan(
         flight_rules: None,
         pi_lane: None,
         gates_not_plain: Vec::new(),
+        claude_on_path: None,
     };
-    if engines_include_pi(&config.data) {
+    if engines_include(&config.data, "pi") {
         facts.pi_lane = pi_lane_problem(cwd);
     }
     match crate::autonomy::read(cwd) {
@@ -382,6 +429,8 @@ pub fn scan(
         Ok(None) => {}
         Ok(Some(autonomy)) => {
             facts.gates_not_plain = gates_not_plain(config, &autonomy);
+            facts.claude_on_path =
+                claude_on_path(config, &autonomy, &|| probe_claude(runner, env, cwd));
             let gh = Gh { runner, env, cwd };
             for branch in &autonomy.integration_branches {
                 let rules = match gh.branch_rule_types(branch) {
@@ -452,6 +501,7 @@ mod tests {
             flight_rules: None,
             pi_lane: None,
             gates_not_plain: Vec::new(),
+            claude_on_path: None,
         }
     }
 
@@ -471,6 +521,73 @@ mod tests {
             data: crate::js_json::parse(&format!(r#"{{"qualityGate":{gates}}}"#)).expect("json"),
             warnings: Vec::new(),
         }
+    }
+
+    fn claude_config(engines: &str) -> Config {
+        Config {
+            data: crate::js_json::parse(&format!(r#"{{"engines":{engines}}}"#)).expect("json"),
+            warnings: Vec::new(),
+        }
+    }
+
+    fn agent_id_rows(found: &str) -> Vec<Finding> {
+        let mut facts = clean();
+        facts.claude_on_path = Some(Claude::Version(found.to_owned()));
+        findings(&facts)
+    }
+
+    #[test]
+    fn agent_id_floor_warns_below_and_not_at_or_above() {
+        for old in ["2.1.68", "2.0.9", "1.9.99"] {
+            let found = agent_id_rows(old);
+            assert!(
+                matches!(found.as_slice(), [Finding::ClaudeBelowAgentId(_)]),
+                "{old}"
+            );
+            let text = row(&found[0]);
+            assert!(text.contains("claude on PATH"));
+            assert!(text.contains("other machines and IDE hosts are not checked"));
+            assert!(!found[0].is_info());
+        }
+        for ok in ["2.1.69", "2.1.70", "2.2.0", "3.0.0"] {
+            assert!(agent_id_rows(ok).is_empty(), "{ok}");
+        }
+    }
+
+    #[test]
+    fn agent_id_floor_unknown_is_informational() {
+        let mut facts = clean();
+        facts.claude_on_path = Some(Claude::Unknown);
+        let found = findings(&facts);
+        assert_eq!(found, [Finding::ClaudeNotOnPath]);
+        assert!(found[0].is_info());
+    }
+
+    #[test]
+    fn agent_id_probe_only_in_orchestrated_mode_with_the_claude_engine() {
+        let boom = || -> Claude { unreachable!("no probe") };
+        let ver = || Claude::Version("2.1.0".to_owned());
+        let claude = claude_config(r#"["claude"]"#);
+        assert_eq!(
+            claude_on_path(&claude, &autonomy(Mode::Routine, Delivery::Pr), &boom),
+            None
+        );
+        assert_eq!(
+            claude_on_path(&claude, &autonomy(Mode::Off, Delivery::Pr), &boom),
+            None
+        );
+        assert_eq!(
+            claude_on_path(
+                &claude_config(r#"["codex","pi"]"#),
+                &autonomy(Mode::Orchestrated, Delivery::Pr),
+                &boom
+            ),
+            None
+        );
+        assert_eq!(
+            claude_on_path(&claude, &autonomy(Mode::Orchestrated, Delivery::Pr), &ver),
+            Some(Claude::Version("2.1.0".to_owned()))
+        );
     }
 
     #[test]
@@ -542,9 +659,12 @@ mod tests {
     #[test]
     fn doctor_autonomy_pi_engine_is_required_to_look_at_the_pi_files() {
         let value = |text: &str| crate::js_json::parse(text).expect("json");
-        assert!(engines_include_pi(&value(r#"{"engines":["claude","pi"]}"#)));
-        assert!(!engines_include_pi(&value(r#"{"engines":["claude"]}"#)));
-        assert!(!engines_include_pi(&value(r#"{}"#)));
+        assert!(engines_include(
+            &value(r#"{"engines":["claude","pi"]}"#),
+            "pi"
+        ));
+        assert!(!engines_include(&value(r#"{"engines":["claude"]}"#), "pi"));
+        assert!(!engines_include(&value(r#"{}"#), "pi"));
     }
 
     #[test]

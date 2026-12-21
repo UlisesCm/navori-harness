@@ -44,10 +44,21 @@ impl SystemHost<'_> {
         args: &[&str],
         input: &[u8],
     ) -> Result<Option<(i32, Vec<u8>)>, Failure> {
-        let Some(program) = resolve(self.env, name, self.pwd) else {
+        self.run_with_env(self.env, name, args, input)
+    }
+
+    /// As [`Self::run`], with `base` as the environment the child starts from.
+    fn run_with_env(
+        &self,
+        base: &[(OsString, OsString)],
+        name: &str,
+        args: &[&str],
+        input: &[u8],
+    ) -> Result<Option<(i32, Vec<u8>)>, Failure> {
+        let Some(program) = resolve(base, name, self.pwd) else {
             return Ok(None);
         };
-        let env = subcommand::child_env(self.env, OsStr::new(self.pwd), None, &program, &[]);
+        let env = subcommand::child_env(base, OsStr::new(self.pwd), None, &program, &[]);
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let done = subcommand::run(&Call {
             program: &program,
@@ -114,8 +125,11 @@ impl pr_publisher_confirm::Host for SystemHost<'_> {
         if !wanted.is_dir() {
             return None;
         }
+        // Like the shell script, git runs without the hook's `GIT_*` (a `GIT_DIR` or
+        // `GIT_WORK_TREE` from the host would list another repository's worktrees).
+        let scrubbed = navori_core::gate::cache::probe_env(self.env.iter().cloned());
         let (_, listing) = self
-            .run("git", &["worktree", "list", "--porcelain"], &[])
+            .run_with_env(&scrubbed, "git", &["worktree", "list", "--porcelain"], &[])
             .ok()??;
         let listing = String::from_utf8(listing).ok()?;
         listing
@@ -267,4 +281,81 @@ pub fn prepare_pr_publisher<'a>(
             pr_publisher_confirm::evaluate(payload, &context, &host)
         },
     ))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test fixture")]
+mod tests {
+    use super::*;
+    use navori_hooks::hooks::pr_publisher_confirm::Host;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    // Issue #2167: a foreign GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE in the hook env must not
+    // hide the linked worktree of the real repository.
+    #[test]
+    fn worktree_dir_ignores_foreign_git_env() {
+        let root = std::env::temp_dir().join(format!("navori-wtdir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("mkdir root");
+        let repo = root.join("repo");
+        let linked = root.join("linked");
+        let foreign = root.join("foreign");
+        for dir in [&repo, &foreign] {
+            fs::create_dir(dir).expect("mkdir");
+            git(dir, &["init", "-q", "-b", "main"]);
+            git(
+                dir,
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "x",
+                ],
+            );
+        }
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                linked.to_str().expect("utf8"),
+                "-b",
+                "w",
+            ],
+        );
+        let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
+            .filter(|(key, _)| !key.as_encoded_bytes().starts_with(b"GIT_"))
+            .collect();
+        env.push(("GIT_DIR".into(), foreign.join(".git").into()));
+        env.push(("GIT_WORK_TREE".into(), foreign.clone().into()));
+        env.push(("GIT_INDEX_FILE".into(), foreign.join(".git/index").into()));
+        let pwd = repo.to_str().expect("utf8");
+        let host = SystemHost {
+            env: &env,
+            cwd: &repo,
+            pwd,
+            shadow: false,
+        };
+        let wanted = fs::canonicalize(&linked).expect("canon");
+        let found = host.worktree_dir(linked.to_str().expect("utf8"));
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(found, wanted.to_str().map(str::to_owned));
+    }
 }

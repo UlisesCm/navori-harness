@@ -466,7 +466,10 @@ the director's session id, so without this it could write the director's second 
 
 Accepted limit (spec 0082 R4, chosen by the owner): the guard is the only barrier between a subagent
 and the director's writers. It protects against a subagent's mistake, not against one that evades the
-hook on purpose (`sh -c`, a script file) or an engine without the hook (Codex). The
+hook on purpose (`sh -c`, a script file) or an engine without the hook (Codex). It also relies on
+the host sending `agent_id`: Claude Code does since 2.1.69, and `navori doctor` warns in orchestrated
+mode when the `claude` on PATH is older (other machines and IDE hosts are not checked). A host that
+stops sending `agent_id` is not detected. The
 program may be named with a path (`/abs/navori`, `./target/debug/navori-rust`); a program word that
 starts with `$` before `merge` or `director` asks, because the hook cannot read it.
 
