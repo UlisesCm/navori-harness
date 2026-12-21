@@ -168,6 +168,19 @@ pub struct ClassifyResult {
     pub approver: Approver,
 }
 
+/// Whether `file` is a rendered `.claude/<rest>` copy whose source (`…/<rest>`, e.g.
+/// `packages/core/core-assets/hooks/x.sh` for `.claude/hooks/x.sh`) is in the same list.
+/// Such a copy is the same change as its source, so it adds no root dir of its own (#2180).
+fn is_rendered_copy_of_listed_source(file: &str, files: &[String]) -> bool {
+    let Some(rest) = file.strip_prefix(".claude/") else {
+        return false;
+    };
+    let suffix = format!("/{rest}");
+    files
+        .iter()
+        .any(|other| other.as_str() != file && other.ends_with(&suffix))
+}
+
 /// `classify`. `None` only if a path rule failed to compile.
 #[must_use]
 pub fn classify(input: &ClassifyInput) -> Option<ClassifyResult> {
@@ -189,6 +202,7 @@ pub fn classify(input: &ClassifyInput) -> Option<ClassifyResult> {
 
     let roots: BTreeSet<String> = files
         .iter()
+        .filter(|f| !is_rendered_copy_of_listed_source(f, &files))
         .map(|f| f.split('/').take(2).collect::<Vec<_>>().join("/"))
         .collect();
     let dir_weight = root_dir_weight(roots.len());
@@ -308,6 +322,37 @@ mod tests {
         assert_eq!(r.level, 2);
         assert!(r.floors.is_empty());
         assert_eq!(r.approver, Approver::Coordinator);
+        Ok(())
+    }
+
+    #[test]
+    fn a_hook_fix_with_its_rendered_copy_stays_at_level_one() -> Result<(), String> {
+        let mut i = input(&[
+            ".claude/hooks/guard-destructive.sh",
+            "packages/core/core-assets/hooks/guard-destructive.sh",
+            "packages/core/core-assets/hooks/lib/shell.sh",
+            "crates/navori-hooks/src/guard_destructive.rs",
+            "crates/navori-hooks/src/shell.rs",
+            "crates/navori-hooks/tests/guard_destructive.rs",
+        ]);
+        i.critical_paths = vec!["packages/core/core-assets/hooks/**".to_owned()];
+        let r = classify(&i).ok_or("classify")?;
+        assert_eq!(
+            r.signals,
+            [
+                "non-trivial-files:4(+3)",
+                "root-dirs:2(+1)",
+                "critical-area:matched(+3)"
+            ]
+        );
+        assert_eq!((r.score, r.level), (7, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_rendered_copy_without_its_source_still_counts_as_a_root() -> Result<(), String> {
+        let r = classify(&input(&[".claude/hooks/x.sh", "src/a.ts"])).ok_or("classify")?;
+        assert_eq!(r.signals, ["root-dirs:2(+1)"]);
         Ok(())
     }
 
