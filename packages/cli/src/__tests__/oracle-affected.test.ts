@@ -87,6 +87,17 @@ describe("planOracle", () => {
     expect(plan([`${CORE}/d.rs`]).tests).toEqual(["c_parity", "d_parity", "pty"]);
   });
 
+  it("selects the tests that name a changed data file", () => {
+    const withData = { ...tests, registry: 'let p = "scripts/js/rust-oracle/divergences.json";\n' };
+    expect(
+      planOracle({
+        changes: ["scripts/js/rust-oracle/divergences.json"],
+        coreSources,
+        tests: withData,
+      }).tests,
+    ).toEqual(["registry"]);
+  });
+
   it("seeds the asset readers for an embedded asset change", () => {
     expect(plan(["packages/core/core-assets/hooks/x.sh"]).tests).toEqual(["e_parity"]);
   });

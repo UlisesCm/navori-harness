@@ -19,6 +19,7 @@ import { isMain } from "./is-main.mjs";
  * - an embedded asset (`packages/core/core-assets/**`, `packages/plugins/**`) seeds every module
  *   that reads assets (`assets::`), since asset paths are often built at run time;
  * - `navori-core` or `navori-cli` sources also select the tests that drive the built binary;
+ * - a changed data file (any non-Rust path) selects the tests that name it;
  * - toolchain, the oracle's support code, `lib.rs`, `build.rs` and the frozen-TS pin run it all.
  */
 
@@ -177,8 +178,14 @@ export function planOracle({ changes, coreSources, tests }) {
     }
     frontier = next;
   }
+  // Tests also read data files at run time (`divergences.json`, golden `.snap` files): a changed
+  // non-Rust file selects every test that names it.
+  const dataNames = changes
+    .filter((p) => !p.endsWith(".rs"))
+    .map((p) => p.slice(p.lastIndexOf("/") + 1));
   for (const [name, text] of Object.entries(tests)) {
     if (binary && BINARY_TEST.test(text)) selected.add(name);
+    if (dataNames.some((file) => text.includes(file))) selected.add(name);
     for (const ref of referencedModules(text, null, known)) if (reached.has(ref)) selected.add(name);
   }
   return { full: false, reason: "", tests: [...selected].sort() };
