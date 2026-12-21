@@ -47,10 +47,3 @@ workspace::tests::render_reads_only_apply_force_and_verbose # (a) fixture: works
 workspace::tests::render_reports_a_missing_path_as_a_row_and_keeps_going # (a) fixture: expected row text holds a backslash path
 workspace::tests::render_turns_every_unplannable_repo_into_an_error_row_and_renders_the_rest # (a) fixture: expected row text holds a backslash path
 workspace::tests::render_two_repos_with_the_same_directory_name_share_one_backup_store # (a) fixture: workspace render output compares Windows path spellings (base joined with backslashes)
-an_unreadable_codex_home_config_is_absent_everywhere # (a) fixture: the render is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
-add_refreshes_a_drifted_registry_name # (a) fixture: the add is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
-remove_refreshes_a_drifted_registry_name # (a) fixture: the remove is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
-the_registry_write_orders_a_non_ascii_repo_path # (a) fixture/port gap from dev after the port: the registry stays empty on Windows (repo path/locale fixture is Unix-shaped), #2095
-the_registry_write_orders_under_an_unmodeled_locale # (a) fixture/port gap from dev after the port: the registry stays empty on Windows (repo path/locale fixture is Unix-shaped), #2095
-a_codex_render_over_a_retired_script_is_modeled # (a) fixture: the render is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
-scan_and_init_read_a_dot_slash_pattern_and_a_broken_package_json # (a) fixture: init is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
