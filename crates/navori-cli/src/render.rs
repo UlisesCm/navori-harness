@@ -827,7 +827,10 @@ mod home_tests {
         let (h, passwd_home) = (abs("h"), abs("passwd-home"));
         assert_eq!(resolve_home(var(&h), passwd), Some(h.clone().into()));
         assert_eq!(resolve_home(None, passwd), Some(passwd_home.clone().into()));
-        assert_eq!(resolve_home(var(""), passwd), Some(passwd_home.clone().into()));
+        assert_eq!(
+            resolve_home(var(""), passwd),
+            Some(passwd_home.clone().into())
+        );
         // a relative HOME is refused, not replaced by the passwd entry
         assert_eq!(resolve_home(var("rel"), passwd), None);
         // no HOME and no passwd entry, or a relative passwd entry
