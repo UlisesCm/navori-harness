@@ -104,53 +104,52 @@ fn master_plan_of(body: &str) -> Result<&str, Box<dyn Error>> {
     Ok(&body[from + key.len()..to])
 }
 
+// Divergence: doctor-json-master-plan-removed
 #[test]
-fn a_healthy_v1_stage_prints_the_report_with_an_empty_master_plan() -> TestResult {
+fn a_v1_registry_is_no_longer_scanned_and_master_plan_stays_empty() -> TestResult {
+    for (name, state, workflow, config) in [
+        ("master-broken", "activa", "", MASTER_CONFIG),
+        (
+            "master-deliveries",
+            "activa",
+            r#","workflow":"deliveries""#,
+            MASTER_CONFIG,
+        ),
+    ] {
+        let dir = master_repo(name, state, workflow, config)?;
+        let out = doctor(&dir, &[])?;
+        let body = String::from_utf8(out.stdout)?;
+        assert_ne!(out.status.code(), Some(69), "{body}");
+        assert_eq!(master_plan_of(&body)?, "[],");
+    }
+    Ok(())
+}
+
+// Divergence: doctor-json-master-plan-removed
+#[test]
+fn a_deliveries_stage_with_parts_json_no_longer_exits_69() -> TestResult {
     let dir = master_repo(
-        "master-healthy",
+        "master-parts",
         "activa",
-        "",
-        r#"{"name":"x","version":"1.0.0","engines":["claude"],"preset":"custom","language":"en","gitignoreHarness":"off","harness":{"masterPlan":true}}"#,
+        r#","workflow":"deliveries""#,
+        MASTER_CONFIG,
     )?;
-    let stage = dir.join("specs/_master/01-uno");
-    fs::write(stage.join("state.json"), "{}")?;
-    fs::write(stage.join("context/raw/.gitignore"), "*\n")?;
+    fs::write(dir.join("specs/_master/01-uno/parts.json"), "{}")?;
     let out = doctor(&dir, &[])?;
     let body = String::from_utf8(out.stdout)?;
-    assert_ne!(out.status.code(), Some(69), "{body}");
+    assert!(
+        matches!(out.status.code(), Some(0..=2)),
+        "{:?} {body}",
+        out.status.code()
+    );
+    assert!(!body.contains("doctor-master-deliveries"), "{body}");
     assert_eq!(master_plan_of(&body)?, "[],");
     Ok(())
 }
 
+// Divergence: doctor-json-master-plan-removed
 #[test]
-fn a_broken_v1_stage_lists_its_diagnostics_in_the_ts_order() -> TestResult {
-    let dir = master_repo("master-broken", "activa", "", MASTER_CONFIG)?;
-    let out = doctor(&dir, &[])?;
-    let body = String::from_utf8(out.stdout)?;
-    assert_ne!(out.status.code(), Some(69), "{body}");
-    assert_eq!(
-        master_plan_of(&body)?,
-        r#"[
-    {
-      "kind": "invalid-state",
-      "detail": "01-uno: state.json missing; run master init to resume"
-    },
-    {
-      "kind": "missing-raw-gitignore",
-      "path": "specs/_master/01-uno/context/raw/.gitignore",
-      "repair": "init"
-    },
-    {
-      "kind": "flag-registry-desync",
-      "repair": "init"
-    }
-  ],"#
-    );
-    Ok(())
-}
-
-#[test]
-fn an_unreadable_registry_is_one_invalid_index_and_not_a_stop() -> TestResult {
+fn an_unreadable_registry_is_not_a_stop_and_master_plan_stays_empty() -> TestResult {
     let dir = scratch("master-invalid")?;
     fs::write(dir.join("navori.config.json"), MASTER_CONFIG)?;
     fs::create_dir_all(dir.join("specs/_master"))?;
@@ -158,24 +157,7 @@ fn an_unreadable_registry_is_one_invalid_index_and_not_a_stop() -> TestResult {
     let out = doctor(&dir, &[])?;
     let body = String::from_utf8(out.stdout)?;
     assert_ne!(out.status.code(), Some(69), "{body}");
-    let plan = master_plan_of(&body)?;
-    assert!(plan.contains(r#""kind": "invalid-index""#), "{plan}");
-    assert_eq!(plan.matches("\"kind\"").count(), 1);
-    Ok(())
-}
-
-#[test]
-fn a_deliveries_stage_with_parts_json_is_unmodeled_with_exit_69() -> TestResult {
-    let dir = master_repo(
-        "master-deliveries",
-        "activa",
-        r#","workflow":"deliveries""#,
-        MASTER_CONFIG,
-    )?;
-    fs::write(dir.join("specs/_master/01-uno/parts.json"), "{}")?;
-    let out = doctor(&dir, &[])?;
-    assert_eq!(out.status.code(), Some(69));
-    assert!(String::from_utf8(out.stdout)?.contains(r#""cause":"doctor-master-deliveries""#));
+    assert_eq!(master_plan_of(&body)?, "[],");
     Ok(())
 }
 
