@@ -6,7 +6,6 @@ a_gitignored_session_file_is_skipped # (a) fixture: expects the native hook verd
 a_linked_worktree_without_the_autonomy_key_is_warned_in_both_lanes # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 a_log_that_overflows_the_budget_becomes_the_pointer # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 a_missing_config_is_a_compact_body_with_exit_1 # (a) fixture: expected JSON holds a backslash path, the body prints the / key
-a_missing_quality_gate_is_a_refusal_with_exit_2 # (a) fixture/port gap from dev after the port: gate fast exits 69 on Windows (gate-run not modeled), #2095
 a_pii_block_both_lanes_agree_on_is_no_divergence # (a) fixture: shadow lane runs a shell script by Unix path
 a_repository_without_commits_prints_the_branch_only # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 a_work_branch_lists_its_commits # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
@@ -30,21 +29,15 @@ more_than_fifteen_commits_are_capped_at_fifteen # (a) fixture: expects the nativ
 native_errors_and_panics_never_replace_a_valid_shell_verdict # (a) fixture: shadow lane runs a shell script by Unix path
 only_pi_gates_a_push # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 outside_a_work_tree_has_no_git_section # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
-plan::gate::tests::an_invalid_config_is_the_ts_denial_with_the_v8_message # (a) fixture/port gap from dev after the port: message carries the \\?\ verbatim path, #2095
-plan::gate::tests::an_unsafe_workplan_is_denied_as_invalid_json_with_the_state_message # (a) fixture/port gap from dev after the port: message carries the \\?\ verbatim path, #2095
-plan::gate::tests::the_role_is_lowercased_like_js_for_any_script # (a) fixture/port gap from dev after the port: plan gate answers DELEGATE checkout refused on Windows, #2095
-plan::gate::tests::two_legacy_roots_for_one_feature_are_the_ts_denial # (a) fixture/port gap from dev after the port: plan gate answers DELEGATE checkout refused on Windows, #2095
 refresh::tests::a_corrupt_registry_is_empty_so_an_apply_overwrites_it_and_a_dry_run_leaves_it # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
 refresh::tests::a_monorepo_rehomes_its_workspaces_and_renders_them_natively # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
 refresh::tests::an_accepted_question_writes_the_config_and_renders # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
 refresh::tests::an_up_to_date_repo_says_so # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
 refresh::tests::yes_applies_without_asking # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
-shell_partial_agrees_with_classify_path_on_every_corpus_path # (a) fixture/port gap from dev after the port: shell partial and classify_path disagree on Windows, #2095
 the_base_branch_carries_the_warning # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 the_codex_variant_of_the_session_file_is_ratcheted # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 the_gate_enters_the_tree_being_committed # (a) fixture: runs the hook through the shell lane; Windows defers (D6)
 the_ratchet_compares_the_file_with_head # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
-the_sentinel_is_the_first_stdout_line_and_carries_the_exit_code # (a) fixture/port gap from dev after the port: gate fast exits 69 on Windows (gate-run not modeled), #2095
 workspace::tests::link_creates_the_workspace_and_registers_the_repo_then_is_idempotent # (a) fixture: expected workspace manifest text holds a backslash path
 workspace::tests::render_a_monorepo_repo_renders_its_root_and_workspaces # (a) fixture: workspace render output compares Windows path spellings (base joined with backslashes)
 workspace::tests::render_apply_refreshes_the_cached_name_in_the_machine_registry # (a) fixture: workspace render output compares Windows path spellings (base joined with backslashes)
@@ -53,13 +46,3 @@ workspace::tests::render_reads_only_apply_force_and_verbose # (a) fixture: works
 workspace::tests::render_reports_a_missing_path_as_a_row_and_keeps_going # (a) fixture: expected row text holds a backslash path
 workspace::tests::render_turns_every_unplannable_repo_into_an_error_row_and_renders_the_rest # (a) fixture: expected row text holds a backslash path
 workspace::tests::render_two_repos_with_the_same_directory_name_share_one_backup_store # (a) fixture: workspace render output compares Windows path spellings (base joined with backslashes)
-render::home_tests::home_falls_back_to_the_passwd_entry_like_os_homedir # (a) fixture: expects Unix-absolute "/h" paths; on Windows they are relative so the HOME resolver answers None, #2095
-render::home_tests::process_env_gains_home_only_when_the_process_has_none # (a) fixture: expects the Unix-absolute passwd home "/passwd/home"; Windows treats it as relative, #2095
-an_unreadable_codex_home_config_is_absent_everywhere # (a) fixture: the render is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
-add_refreshes_a_drifted_registry_name # (a) fixture: the add is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
-remove_refreshes_a_drifted_registry_name # (a) fixture: the remove is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
-the_registry_write_orders_a_non_ascii_repo_path # (a) fixture/port gap from dev after the port: the registry stays empty on Windows (repo path/locale fixture is Unix-shaped), #2095
-the_registry_write_orders_under_an_unmodeled_locale # (a) fixture/port gap from dev after the port: the registry stays empty on Windows (repo path/locale fixture is Unix-shaped), #2095
-a_codex_render_over_a_retired_script_is_modeled # (a) fixture: the render is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
-scan_and_init_read_a_dot_slash_pattern_and_a_broken_package_json # (a) fixture: init is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
-publish_confirm_hook::tests::worktree_dir_ignores_foreign_git_env # (a) port gap from before this test: the native host resolve() looks git up on PATH without PATHEXT, so worktree_dir finds no git on Windows on dev too; the Windows path is the shell hook, #2095

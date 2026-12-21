@@ -788,26 +788,35 @@ mod home_tests {
     use std::ffi::OsString;
     use std::path::PathBuf;
 
+    /// An absolute path on every OS (`/h` is relative on Windows).
+    fn abs(name: &str) -> String {
+        std::env::temp_dir()
+            .join(name)
+            .to_string_lossy()
+            .into_owned()
+    }
+
     fn passwd() -> Option<PathBuf> {
-        Some(PathBuf::from("/passwd/home"))
+        Some(PathBuf::from(abs("passwd-home")))
     }
 
     #[test]
     fn process_env_gains_home_only_when_the_process_has_none() {
         let pair = |k: &str, v: &str| (OsString::from(k), OsString::from(v));
         let home = |env: &[(OsString, OsString)]| env.iter().rfind(|(k, _)| k == "HOME").cloned();
-        let none = || Some(PathBuf::from("/passwd/home"));
+        let none = passwd;
+        let (h, passwd_home) = (abs("h"), abs("passwd-home"));
         assert_eq!(
             home(&with_home(vec![pair("A", "b")], none)),
-            Some(pair("HOME", "/passwd/home"))
+            Some(pair("HOME", &passwd_home))
         );
         assert_eq!(
             home(&with_home(vec![pair("HOME", "")], none)),
-            Some(pair("HOME", "/passwd/home"))
+            Some(pair("HOME", &passwd_home))
         );
         assert_eq!(
-            home(&with_home(vec![pair("HOME", "/h")], none)),
-            Some(pair("HOME", "/h"))
+            home(&with_home(vec![pair("HOME", &h)], none)),
+            Some(pair("HOME", &h))
         );
         assert_eq!(home(&with_home(vec![], || None)), None);
     }
@@ -815,9 +824,13 @@ mod home_tests {
     #[test]
     fn home_falls_back_to_the_passwd_entry_like_os_homedir() {
         let var = |v: &str| Some(OsString::from(v));
-        assert_eq!(resolve_home(var("/h"), passwd), Some("/h".into()));
-        assert_eq!(resolve_home(None, passwd), Some("/passwd/home".into()));
-        assert_eq!(resolve_home(var(""), passwd), Some("/passwd/home".into()));
+        let (h, passwd_home) = (abs("h"), abs("passwd-home"));
+        assert_eq!(resolve_home(var(&h), passwd), Some(h.clone().into()));
+        assert_eq!(resolve_home(None, passwd), Some(passwd_home.clone().into()));
+        assert_eq!(
+            resolve_home(var(""), passwd),
+            Some(passwd_home.clone().into())
+        );
         // a relative HOME is refused, not replaced by the passwd entry
         assert_eq!(resolve_home(var("rel"), passwd), None);
         // no HOME and no passwd entry, or a relative passwd entry

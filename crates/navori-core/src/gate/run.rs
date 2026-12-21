@@ -206,7 +206,14 @@ fn spawn_step<'a>(
         return (127, None);
     };
     // Its own process group, like `detached: true`: the relay reaches grandchildren too.
-    let mut command = Command::new(program);
+    // A bare name is looked up on the step's own `PATH` with the `PATHEXT` extensions, so Windows
+    // finds `npm.cmd`; a missing one keeps the bare name and spawns as 127.
+    let resolved = if program.contains(['/', '\\']) {
+        None
+    } else {
+        proc::resolve_program(env, Path::new(cwd), program)
+    };
+    let mut command = Command::new(resolved.as_deref().map_or(Path::new(program), |p| p));
     command
         .args(args)
         .current_dir(cwd)
@@ -383,7 +390,7 @@ pub fn prepare_foreign(
     if out.is_empty() {
         return not_a_checkout();
     }
-    let Ok(real) = fs::canonicalize(out) else {
+    let Ok(real) = crate::platform::paths::canonical_path(Path::new(out)) else {
         return not_a_checkout();
     };
     let Ok(top) = real.into_os_string().into_string() else {

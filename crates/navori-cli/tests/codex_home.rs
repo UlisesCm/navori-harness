@@ -2,6 +2,8 @@
 //! rejects) reads as absent: the project is untrusted in `render`, `doctor` and `status` alike,
 //! and none of them stops (#2081, case 3).
 
+#![cfg(unix)]
+// a Windows host refuses a repo without `project.platforms` win32 (69), pinned by win32_gate (#2095)
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

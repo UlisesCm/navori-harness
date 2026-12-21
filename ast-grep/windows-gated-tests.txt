@@ -1,6 +1,7 @@
 crates/navori-cli/tests/add.rs
 crates/navori-cli/tests/autonomy_guard_payload.rs
 crates/navori-cli/tests/autonomy.rs
+crates/navori-cli/tests/codex_home.rs
 crates/navori-cli/tests/configure.rs
 crates/navori-cli/tests/delegation.rs
 crates/navori-cli/tests/director.rs
@@ -18,6 +19,8 @@ crates/navori-cli/tests/notices.rs
 crates/navori-cli/tests/pii_bsd_locale.rs
 crates/navori-cli/tests/plan_gate.rs
 crates/navori-cli/tests/plan_update_concurrent.rs
+crates/navori-cli/tests/registry_locale_home.rs
+crates/navori-cli/tests/remove_retired_codex.rs
 crates/navori-cli/tests/remove.rs
 crates/navori-cli/tests/render.rs
 crates/navori-cli/tests/retired_audit.rs
@@ -27,6 +30,7 @@ crates/navori-cli/tests/unmodeled.rs
 crates/navori-cli/tests/update.rs
 crates/navori-cli/tests/win32_floor.rs
 crates/navori-cli/tests/without_audit.rs
+crates/navori-cli/tests/workspace_dot_pattern.rs
 crates/navori-cli/tests/worktree_reclaim.rs
 crates/navori-core/tests/containment.rs
 crates/navori-core/tests/pi_extension_fingerprint.rs

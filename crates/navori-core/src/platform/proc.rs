@@ -180,14 +180,26 @@ pub enum EmptyEntry {
 
 /// Every file name that running `name` could resolve to, in `PATH` order, without touching the
 /// filesystem: `PATH` split with the host's separator, relative entries read from `base`, and on
-/// Windows each `PATHEXT` extension tried after the bare name.
+/// Windows each `PATHEXT` extension tried after the bare name (the bare name only when it already
+/// ends in one).
 pub fn candidates<'a>(
     env: &'a [(OsString, OsString)],
     base: &'a Path,
     name: &'a str,
     empty: EmptyEntry,
 ) -> impl Iterator<Item = PathBuf> + 'a {
-    let extensions = path_extensions(env);
+    let mut extensions = path_extensions(env);
+    // Windows runs a bare name only when it already ends in a `PATHEXT` extension: the
+    // extensionless `npm` shell script beside `npm.cmd` is no program and must not win.
+    if cfg!(windows) {
+        let lower = name.to_ascii_lowercase();
+        let named = extensions
+            .iter()
+            .any(|ext| !ext.is_empty() && lower.ends_with(&ext.to_ascii_lowercase()));
+        if !named {
+            extensions.retain(|ext| !ext.is_empty());
+        }
+    }
     super::env::get(env, "PATH")
         .into_iter()
         .flat_map(std::env::split_paths)
