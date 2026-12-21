@@ -56,4 +56,3 @@ the_registry_write_orders_a_non_ascii_repo_path # (a) fixture/port gap from dev 
 the_registry_write_orders_under_an_unmodeled_locale # (a) fixture/port gap from dev after the port: the registry stays empty on Windows (repo path/locale fixture is Unix-shaped), #2095
 a_codex_render_over_a_retired_script_is_modeled # (a) fixture: the render is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
 scan_and_init_read_a_dot_slash_pattern_and_a_broken_package_json # (a) fixture: init is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6), #2095
-publish_confirm_hook::tests::worktree_dir_ignores_foreign_git_env # (a) port gap from before this test: the native host resolve() looks git up on PATH without PATHEXT, so worktree_dir finds no git on Windows on dev too; the Windows path is the shell hook, #2095
