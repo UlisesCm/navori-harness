@@ -222,7 +222,7 @@ export function parseOracleArgs(argv) {
 
 /**
  * The cargo arguments that run a plan.
- * @param {{ full: boolean, tests: string[] }} plan
+ * @param {ReturnType<typeof planOracle>} plan
  * @returns {string[]}
  */
 export function cargoArgs(plan) {
