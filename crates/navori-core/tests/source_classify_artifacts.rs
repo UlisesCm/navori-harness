@@ -5,8 +5,9 @@
 #![allow(clippy::expect_used, reason = "test assertions")]
 
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use navori_core::diagnose::source_classify::{
     PathKind, classify_path, count_non_trivial, to_repo_relative,
@@ -60,24 +61,43 @@ fn is_source(rel: &str) -> bool {
 fn shell_partial_agrees_with_classify_path_on_every_corpus_path() {
     let paths = relative_corpus();
     let partial = repo_file("packages/core/core-assets/hooks/_partials/classify-source.sh");
-    let output = Command::new("bash")
-        .arg("-c")
-        .arg(r#"source "$1"; shift; for p in "$@"; do if navori_is_source "$p"; then echo 1; else echo 0; fi; done"#)
-        .arg("bash")
-        .arg(&partial)
+    // The script goes through stdin, so no quote of it crosses the Windows command line, and the
+    // partial is named with forward slashes, which Git bash reads as is.
+    let script = "source \"$1\"; shift; for p in \"$@\"; do if navori_is_source \"$p\"; then echo 1; else echo 0; fi; done\n";
+    let mut child = Command::new("bash")
+        .args(["-s", "--"])
+        .arg(navori_core::platform::paths::to_key(&partial))
         .args(&paths)
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("run bash");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(script.as_bytes())
+        .expect("write the script");
+    let output = child.wait_with_output().expect("wait for bash");
     assert!(
         output.status.success(),
-        "{}",
+        "bash {:?}\nstdout: {}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     let verdicts: Vec<bool> = String::from_utf8_lossy(&output.stdout)
         .lines()
         .map(|l| l == "1")
         .collect();
-    assert_eq!(verdicts.len(), paths.len());
+    assert_eq!(
+        verdicts.len(),
+        paths.len(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     let mismatches: Vec<String> = paths
         .iter()
         .zip(&verdicts)
