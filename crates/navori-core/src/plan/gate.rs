@@ -1553,7 +1553,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("navori-gate-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap_or_default();
-        let dir = fs::canonicalize(&dir).unwrap_or(dir);
+        let dir = crate::platform::paths::canonical_path(&dir).unwrap_or(dir);
         let git = Command::new("git")
             .args(["init", "-q", "-b", "main"])
             .current_dir(&dir)

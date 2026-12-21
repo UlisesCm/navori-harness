@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::platform::paths::canonical_path;
 use crate::posix::js_trim;
 use crate::process::Env;
 
@@ -39,17 +40,24 @@ impl Refused {
 
 /// Lexical `path.resolve(base, path)` on native paths.
 fn lexical(base: &Path, path: &Path) -> PathBuf {
-    let mut out = PathBuf::from("/");
+    let mut out = PathBuf::new();
     for component in base.join(path).components() {
         match component {
             Component::ParentDir => {
                 out.pop();
             }
             Component::Normal(part) => out.push(part),
-            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+            // The drive (Windows) and the root stay: dropping them re-anchors the path on the
+            // process's current drive.
+            Component::RootDir | Component::Prefix(_) => out.push(component.as_os_str()),
+            Component::CurDir => {}
         }
     }
-    out
+    if out.has_root() {
+        out
+    } else {
+        Path::new("/").join(out)
+    }
 }
 
 /// `checkoutRoot(cwd)`: rejects any symlinked component of the requested path, asks git for the
@@ -61,9 +69,12 @@ fn lexical(base: &Path, path: &Path) -> PathBuf {
 /// [`Refused`] wherever the TS throws.
 pub fn checkout_root(cwd: &Path, process_cwd: &Path, env: &Env) -> Result<PathBuf, Refused> {
     let requested = lexical(process_cwd, cwd);
-    let mut current = PathBuf::from("/");
-    for component in requested.components().skip(1) {
+    let mut current = PathBuf::new();
+    for component in requested.components() {
         current.push(component);
+        if !matches!(component, Component::Normal(_)) {
+            continue;
+        }
         let meta = fs::symlink_metadata(&current).map_err(|_| Refused::Other)?;
         if meta.file_type().is_symlink() {
             return Err(Refused::Symlinked);
@@ -82,8 +93,8 @@ pub fn checkout_root(cwd: &Path, process_cwd: &Path, env: &Env) -> Result<PathBu
         return Err(Refused::NotGit);
     }
     let top = String::from_utf8_lossy(&output.stdout);
-    let canonical = fs::canonicalize(js_trim(&top)).map_err(|_| Refused::Other)?;
-    let physical = fs::canonicalize(&requested).map_err(|_| Refused::Other)?;
+    let canonical = canonical_path(Path::new(js_trim(&top))).map_err(|_| Refused::Other)?;
+    let physical = canonical_path(&requested).map_err(|_| Refused::Other)?;
     if physical.starts_with(&canonical) {
         Ok(canonical)
     } else {

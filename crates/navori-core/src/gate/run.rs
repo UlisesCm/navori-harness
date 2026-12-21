@@ -383,7 +383,7 @@ pub fn prepare_foreign(
     if out.is_empty() {
         return not_a_checkout();
     }
-    let Ok(real) = fs::canonicalize(out) else {
+    let Ok(real) = crate::platform::paths::canonical_path(Path::new(out)) else {
         return not_a_checkout();
     };
     let Ok(top) = real.into_os_string().into_string() else {
