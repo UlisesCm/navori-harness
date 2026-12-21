@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:6fc971bc52aeb8e7be136f7b0dd0245ffc7111765db760502d3672bdf659402b impl=sha256:35477b177ba77c89991d9b847f3dc467f255487c1474eed45955636095b43b5d
-# navori:managed start id="pr-publisher-confirm-base" hash="c8b9dd89" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:0878add2b395f73e33234dccaf0f2ed5dadc56221ab5525f8e09b5da5dfb0dfa impl=sha256:4dc72d39f70c359b0fb6e792acb91efb6b70d5346051dbd7c558b0598e020907
+# navori:managed start id="pr-publisher-confirm-base" hash="6263ffef" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -1019,7 +1019,8 @@ EOF
 }
 # Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
 # `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter (`tail`,
-# `head`, `cat`). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the branch
+# `head`, `cat`), or a read-only `gh pr view` (no `--web`/`-w`, no `-R`/`--repo`, no URL, also inside a
+# short-flag cluster). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the branch
 # asks. Same list as the native `companion_ok`.
 navori_pr_companion_ok() {
   nv_w=()
@@ -1035,6 +1036,18 @@ EOF
       esac
       ;;
     tail | head | cat) return 0 ;;
+    gh)
+      [ "${nv_w[1]:-}" = pr ] && [ "${nv_w[2]:-}" = view ] || return 1
+      for nv_a in "${nv_w[@]:3}"; do
+        case "$nv_a" in
+          --web* | --repo*) return 1 ;;
+          --*) ;;
+          -*[wR]*) return 1 ;;
+          *://*) return 1 ;;
+        esac
+      done
+      return 0
+      ;;
   esac
   return 1
 }
