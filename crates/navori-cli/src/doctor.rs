@@ -1555,7 +1555,8 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
                 .iter()
                 .map(|f| {
                     format!(
-                        "  {update} {}",
+                        "  {} {}",
+                        if f.is_info() { "\u{b7}" } else { update },
                         navori_core::diagnose::doctor_local::autonomy::row(f)
                     )
                 })

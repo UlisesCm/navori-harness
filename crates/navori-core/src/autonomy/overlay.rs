@@ -38,7 +38,8 @@ const MERGE: &str = "Bash(navori merge:*)";
 /// file rules alone and Codex never calls the overlay). Accepted limit (spec 0082 R4): a subagent
 /// shares the director's session id, so the only barrier against it is the autonomy guard, which
 /// refuses these commands by `agent_id`; a subagent that evades the hook on purpose is outside the
-/// guarantee. `queue resolve` and `release` keep asking (they also check for a terminal
+/// guarantee, and so is a host that stops sending `agent_id` (doctor only warns when the `claude`
+/// on PATH is older than 2.1.69; other machines and IDE hosts are not checked, issue #2167). `queue resolve` and `release` keep asking (they also check for a terminal
 /// themselves), and `ask` wins over `allow`.
 const DIRECTOR_ALLOW: [&str; 7] = [
     "Bash(navori director status*)",
