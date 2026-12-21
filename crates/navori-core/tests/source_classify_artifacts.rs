@@ -64,7 +64,10 @@ fn shell_partial_agrees_with_classify_path_on_every_corpus_path() {
     // The script goes through stdin, so no quote of it crosses the Windows command line, and the
     // partial is named with forward slashes, which Git bash reads as is.
     let script = "source \"$1\"; shift; for p in \"$@\"; do if navori_is_source \"$p\"; then echo 1; else echo 0; fi; done\n";
-    let mut child = Command::new("bash")
+    // Git for Windows bash, never the WSL launcher a bare `bash` finds in System32.
+    let env: Vec<_> = std::env::vars_os().collect();
+    let bash = navori_core::platform::proc::git_bash(&env, &repo_file("")).expect("Git bash");
+    let mut child = Command::new(bash)
         .args(["-s", "--"])
         .arg(navori_core::platform::paths::to_key(&partial))
         .args(&paths)
