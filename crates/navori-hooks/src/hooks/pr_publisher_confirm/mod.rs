@@ -199,7 +199,7 @@ fn starts_with_cd(cmd: &str) -> bool {
 
 /// Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
 /// `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter
-/// (`tail`, `head`, `cat`). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the
+/// (`tail`, `head`, `cat`), or a read-only `gh pr view` ([`view_ok`]). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the
 /// branch asks. An allowlist: a new way to change the cwd or the repo is denied by default. Same as
 /// the script's `navori_pr_companion_ok`.
 fn companion_ok(segment: &str) -> bool {
@@ -212,7 +212,22 @@ fn companion_ok(segment: &str) -> bool {
         [] | ["git", "add" | "commit" | "status", ..]
             | ["git", "push", "-u", "origin", "HEAD"]
             | ["tail" | "head" | "cat", ..]
-    )
+    ) || matches!(words.as_slice(), ["gh", "pr", "view", rest @ ..] if view_ok(rest))
+}
+
+/// Whether the arguments of a `gh pr view` are read-only and stay in this repo: no browser
+/// (`--web`, `-w`), no other repo (`-R`, `--repo`, `--repo=`, a URL), also inside a short-flag
+/// cluster. Same as the script's `navori_pr_companion_ok` view arm.
+fn view_ok(args: &[&str]) -> bool {
+    args.iter().all(|a| {
+        if a.starts_with("--") {
+            !(a.starts_with("--web") || a.starts_with("--repo"))
+        } else if a.starts_with('-') {
+            !a.contains(['w', 'R'])
+        } else {
+            !a.contains("://")
+        }
+    })
 }
 
 /// Whether `body` is ONE `gh pr create` segment at a segment start plus allowed companions only,

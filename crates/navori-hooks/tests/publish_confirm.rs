@@ -1061,6 +1061,44 @@ fn only_allowed_companion_segments_keep_the_no_dialog_branches() -> TestResult {
     Ok(())
 }
 
+// Covers: issue #2173. A read-only `gh pr view` is a companion of the draft create and the
+// ready/edit chains (also after `cd <worktree> &&`); a browser, another repo or a URL still asks.
+#[test]
+fn a_read_only_pr_view_is_a_companion_but_web_and_repo_forms_ask() -> TestResult {
+    for command in [
+        "gh pr ready && gh pr view --json number,isDraft,state",
+        "gh pr edit 1 --title x && gh pr view 12 --json state | head -3",
+        "gh pr create --draft --base dev --title x && gh pr view --json number",
+        "gh pr ready && gh pr view -c",
+    ] {
+        assert_eq!(verdict("pr", command, false, &FAST)?, "allow", "{command}");
+    }
+    let run =
+        |command: &str| verdict_rendered(rendered_for("pr", "dev")?, command, false, &WorktreeHost);
+    assert_eq!(
+        run("cd /wt/ok && gh pr ready && gh pr view --json number,isDraft,state")?,
+        "allow"
+    );
+    assert_eq!(
+        run("cd /wt/other && gh pr ready && gh pr view --json number")?,
+        "ask"
+    );
+    for command in [
+        "gh pr ready && gh pr view --web",
+        "gh pr ready && gh pr view -w",
+        "gh pr ready && gh pr view -R o/r",
+        "gh pr ready && gh pr view -Ro/r",
+        "gh pr ready && gh pr view 12 --repo o/r",
+        "gh pr ready && gh pr view --repo=o/r",
+        "gh pr ready && gh pr view https://github.com/o/r/pull/1",
+        "gh pr create --draft --base dev --title x && gh pr view --web",
+        "gh pr ready && gh pr merge 1",
+    ] {
+        assert_eq!(verdict("pr", command, false, &FAST)?, "ask", "{command}");
+    }
+    Ok(())
+}
+
 // Covers: spec 0076 R3. An unrendered or foreign PR target never matches an explicit base; an absent
 // base asks too. The facts are read from the rendered script.
 #[test]
