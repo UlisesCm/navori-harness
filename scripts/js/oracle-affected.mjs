@@ -60,10 +60,18 @@ export function modulePath(rel) {
  * @returns {string[]}
  */
 export function expandUse(tree) {
-  const text = tree.replace(/\s+/g, "");
+  const text = tree.trim();
   const open = text.indexOf("{");
-  if (open === -1) return [text.replace(/as[A-Za-z_][A-Za-z0-9_]*$/, "").replace(/::$/, "")];
-  const prefix = text.slice(0, open);
+  if (open === -1) {
+    // The alias goes before whitespace does: `x as y` is an alias, `classify` is not.
+    return [
+      text
+        .replace(/\s+as\s+[A-Za-z_][A-Za-z0-9_]*$/, "")
+        .replace(/\s+/g, "")
+        .replace(/::$/, ""),
+    ];
+  }
+  const prefix = text.slice(0, open).replace(/\s+/g, "");
   const inner = text.slice(open + 1, text.lastIndexOf("}"));
   const items = [];
   let depth = 0;
@@ -73,7 +81,7 @@ export function expandUse(tree) {
     if (ch === "{") depth++;
     else if (ch === "}") depth--;
     else if ((ch === "," && depth === 0) || i === inner.length) {
-      const item = inner.slice(start, i);
+      const item = inner.slice(start, i).trim();
       if (item !== "") items.push(item);
       start = i + 1;
     }
@@ -147,7 +155,7 @@ export function planOracle({ changes, coreSources, tests }) {
   for (const path of changes) {
     const own = path.match(/^crates\/navori-oracle-tests\/tests\/([^/]+)\.(rs|proptest-regressions)$/);
     if (own) {
-      if (own[1] in tests) selected.add(own[1]);
+      if (Object.hasOwn(tests, own[1])) selected.add(own[1]);
       continue;
     }
     if (BINARY_SOURCE.test(path)) binary = true;
@@ -212,7 +220,11 @@ export function parseOracleArgs(argv) {
   return options;
 }
 
-/** The cargo arguments that run a plan. */
+/**
+ * The cargo arguments that run a plan.
+ * @param {{ full: boolean, tests: string[] }} plan
+ * @returns {string[]}
+ */
 export function cargoArgs(plan) {
   return ["test", "-p", "navori-oracle-tests", ...(plan.full ? [] : plan.tests.flatMap((t) => ["--test", t]))];
 }

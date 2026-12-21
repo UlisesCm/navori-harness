@@ -45,6 +45,16 @@ describe("oracle-affected helpers", () => {
       "crate::a::b::Thing",
       "crate::a::x",
     ]);
+    // Identifiers that contain or end in "as" are not aliases (review of #2182).
+    expect(expandUse("crate::plan::{classify, basis as b}")).toEqual([
+      "crate::plan::classify",
+      "crate::plan::basis",
+    ]);
+    expect(expandUse("crate::basis")).toEqual(["crate::basis"]);
+    expect(expandUse("crate::plan::{\n    classify,\n    gate,\n}")).toEqual([
+      "crate::plan::classify",
+      "crate::plan::gate",
+    ]);
   });
 
   it("resolves crate, super and bare child paths to the longest known module", () => {
@@ -53,6 +63,14 @@ describe("oracle-affected helpers", () => {
     expect([...referencedModules("use super::super::c;", "a::b", known)]).toEqual(["c"]);
     expect([...referencedModules("use crate::a::b::Thing;", "c", known)]).toEqual(["a::b"]);
     expect([...referencedModules("use std::fs; use crate::a::b;", null, known)]).toEqual([]);
+    const plan = new Set(["plan", "plan::classify"]);
+    // The braced import reaches the child; the inline `navori_core::plan` prefix adds the parent.
+    expect([...referencedModules("use navori_core::plan::{classify};", null, plan)]).toContain(
+      "plan::classify",
+    );
+    expect([...referencedModules("use navori_core::plan::{classify};", null, plan)]).toEqual([
+      "plan::classify",
+    ]);
   });
 });
 
