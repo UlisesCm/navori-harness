@@ -57,8 +57,6 @@ causes! {
     DoctorConfigShape => "doctor-config-shape",
     /// A config the doctor port does not model (`engines` is not an array of strings).
     DoctorConfigUnmodeled => "doctor-config-unmodeled",
-    /// An active `deliveries` master-plan stage with a `parts.json` (its checks are not ported).
-    DoctorMasterDeliveries => "doctor-master-deliveries",
     /// An enabled plugin the loader does not model (a plugin id or value it cannot load).
     DoctorPluginLoad => "doctor-plugin-load",
     /// The health verdict stopped: a Codex scan that cannot be read, a plugin that declares hooks,
@@ -408,7 +406,6 @@ mod tests {
                 "codex-home-relative",
                 "doctor-config-shape",
                 "doctor-config-unmodeled",
-                "doctor-master-deliveries",
                 "doctor-plugin-load",
                 "doctor-health-verdict",
                 "doctor-managed-scans",

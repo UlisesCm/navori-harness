@@ -152,7 +152,7 @@ pub(super) struct Extras {
     pub(super) obsolete_publisher_keys: Vec<String>,
     /// Native-only (spec 0063): a v1 master-plan stage is open and `navori master migrate` has not
     /// turned it into a plan file, or its registry cannot be read. The text note only: the JSON
-    /// `masterPlan` key is `scanMasterPlan` (`diagnose::master_plan`).
+    /// `masterPlan` key is always `[]` (#1470).
     pub(super) master_migrate: bool,
     /// Native-only (spec 0075 R13): critical paths covering over 25% of tracked files.
     pub(super) critical_coverage: Option<CriticalCoverage>,

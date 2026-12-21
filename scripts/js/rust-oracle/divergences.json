@@ -240,17 +240,21 @@
     }
   },
   {
-    "id": "doctor-json-master-plan-detail",
-    "ref": "#2080",
-    "introducedBy": "231adcf071de1702764488779a728e01c46bca22",
+    "id": "doctor-json-master-plan-removed",
+    "ref": "#1470",
+    "introducedBy": "0119b1f44a9251975fe2e3a0e054fea55d2f134f",
     "kind": "cli",
     "rustOnly": true,
-    "reason": "doctor --json answers a repo with a v1 master-plan registry (specs/_master/index.json) with the scanMasterPlan list in masterPlan; kind, path, repair and the list order match the TS. The free-text detail of invalid-index and invalid-state is the native reader's own message (stage dir prefix kept), not a zod one, and the native reader is tolerant: what only the zod schemas reject (registry fields the migration never reads, a state.json that is JSON but not the schema, a stage folder without entry) raises no diagnostic. checkDeliveryPreparation has no native equivalent: an active deliveries stage with a parts.json stops with exit 69 and {ok:false,error:unmodeled,cause:doctor-master-deliveries}; a deliveries stage without parts.json reports deliveries-pending as the TS does.",
+    "reason": "doctor --json no longer scans a v1 master-plan registry (specs/_master/index.json): the masterPlan key stays, always an empty array, so the invalid-index, invalid-state, missing-raw-gitignore, flag-registry-desync and deliveries-pending diagnostics of the TS scanMasterPlan are never reported, and an active deliveries stage with a parts.json no longer stops with exit 69 (the doctor-master-deliveries cause is gone). A v1 stage still shows the text note that points to navori master migrate (declared: master-doctor-migrate-note).",
     "rustTests": [
-      "crates/navori-cli/src/doctor/json.rs::a_master_plan_registry_is_reported_and_only_a_deliveries_parts_file_stops_the_run"
+      "crates/navori-cli/tests/doctor_json.rs::a_v1_registry_is_no_longer_scanned_and_master_plan_stays_empty",
+      "crates/navori-cli/tests/doctor_json.rs::a_deliveries_stage_with_parts_json_no_longer_exits_69",
+      "crates/navori-cli/tests/doctor_json.rs::an_unreadable_registry_is_not_a_stop_and_master_plan_stays_empty"
     ],
     "cases": {
-      "doctor:json-master-invalid-index": "sha256:80843931690b253b326ce0497b0894d5361e71b153373730cb129afef3d0a285"
+      "doctor:json-master-broken-stage": "sha256:276c725e66b8b53d82b2eb20946f849bfc3fb22cff6d1b517624fb410e1d607d",
+      "doctor:json-master-flag-desync": "sha256:fab59487ddeecc6d8481aa885d95b68ce61b08367e572b0ca37c67d00df205ab",
+      "doctor:json-master-invalid-index": "sha256:d5308c7a97b9470d136f664b603c509906dcbf08a839ba4fcbea4c9c115c99da"
     }
   },
   {

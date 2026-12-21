@@ -209,7 +209,7 @@ LOC del archivo de comando (`packages/cli/src/commands/`, sin tests). Subcomando
 | `plan` | 8 | 974 | 3 | solo con `planTiers` | parcial | opt-in congelado | #1467 |
 | `spec` | 2 | 261 | 0 | no | sí (`specs/`) | conservar | `spec check` es barato; alimenta #1467 |
 | `handoff` | 8 | 343 | 0 | no | sí (535 handoffs) | conservar `check`; congelar `*-parallel`, `attest` y `render` | `check` valida antes de despachar |
-| `master` | 19 | 809 | 6 | solo con `masterPlan` | sí | opt-in congelado | #1470 |
+| `master` | 19 | 809 | 6 | solo con `masterPlan` | sí | borrado del TS; en Rust la v1 solo conserva `master migrate` hasta que jey migre | #1470 |
 | `tools` | 2 | 142 | 1 | sí (SessionStart) | sí (por hook) | conservar | avisos de versión; opt-out con `NAVORI_NO_UPDATE_NOTIFIER=1` o `CI` |
 | `gate` | 0 | 131 | 1 | sí (`quality-gate-pre-commit`) | sí (176 logs en `.navori/state/gate/`) | conservar | ejecuta `qualityGate` |
 
@@ -218,7 +218,7 @@ LOC del archivo de comando (`packages/cli/src/commands/`, sin tests). Subcomando
 | Librería | LOC | Cuándo se ejecuta | ¿jey? | Propuesta | Razón |
 |---|---|---|---|---|---|
 | `lib/audit` | 20,859 | `subagent-stop-handoff` llama `navori audit --capture-child` solo si hay log de sesión armada; SessionStart consume la bandera de `navori audit --arm` | sí (17 handoffs `audit_`) | opt-in congelado | mayor librería del core; inerte sin activación |
-| `lib/master` | 6,426 | solo con `harness.masterPlan` | sí | opt-in congelado | #1470 |
+| `lib/master` | 6,426 | solo con `harness.masterPlan` | sí | borrado del TS; `doctor` ya no escanea registros v1 (T7) | #1470 |
 | `lib/plan` | 3,470 | solo con `harness.planTiers` | parcial | opt-in congelado | #1467 |
 | `lib/codex` | 5,327 | solo con engine `codex` | sí | conservar | engine soportado |
 | `lib/diagnose` | 6,118 | `doctor` y `status`; ningún hook por defecto | no verificado | conservar | diagnóstico |
