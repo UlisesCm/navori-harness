@@ -3475,11 +3475,11 @@
         "packages/cli/src/lib/assets/__tests__/skill-trigger.test.ts",
         "packages/cli/src/lib/gate/__tests__/summary.test.ts",
         "packages/cli/src/lib/primitives/__tests__/shell-escape.test.ts",
-        "packages/cli/src/lib/render/__tests__/frontmatter.test.ts",
-        "packages/cli/src/lib/render/__tests__/hook-includes.test.ts"
+        "packages/cli/src/lib/render/__tests__/frontmatter.test.ts"
       ],
       "rust": [
         "crates/navori-core/src/render/library_skills.rs",
+        "crates/navori-core/tests/library_skills_assets.rs",
         "crates/navori-core/src/render/interpolate.rs",
         "crates/navori-core/src/render/workspace_skills_tests.rs",
         "crates/navori-core/src/gate/summary/tests.rs",
@@ -3500,8 +3500,7 @@
         "packages/cli/src/lib/assets/__tests__/skill-trigger.test.ts",
         "packages/cli/src/lib/gate/__tests__/summary.test.ts",
         "packages/cli/src/lib/primitives/__tests__/shell-escape.test.ts",
-        "packages/cli/src/lib/render/__tests__/frontmatter.test.ts",
-        "packages/cli/src/lib/render/__tests__/hook-includes.test.ts"
+        "packages/cli/src/lib/render/__tests__/frontmatter.test.ts"
       ]
     }
   ],

@@ -99,6 +99,7 @@ export const ASSET_SUITES = [
   "src/lib/__tests__/engram-write-guard.test.ts",
   "src/lib/__tests__/expected-capture.test.ts",
   "src/lib/__tests__/plan-gate-hook.test.ts",
+  "src/lib/render/__tests__/hook-includes.test.ts",
   // Shipped content read as such: docs, the website copy, agent and asset contracts.
   "src/__tests__/doctrine-contracts.test.ts",
   "src/__tests__/primary-document-locales.test.ts",
