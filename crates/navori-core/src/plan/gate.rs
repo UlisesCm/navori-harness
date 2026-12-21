@@ -243,6 +243,11 @@ fn snapshot(path: &Path) -> Result<Option<String>, Unreadable> {
     let mut file = match fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        // Windows refuses to open a directory (access denied) where Unix opens it: it is the same
+        // "not a regular file" state.
+        Err(_) if fs::metadata(path).is_ok_and(|meta| !meta.is_file()) => {
+            return Err(Unreadable::Unsafe);
+        }
         Err(_) => return Err(Unreadable::Other("unreadable plan state")),
     };
     let Ok(meta) = file.metadata() else {
