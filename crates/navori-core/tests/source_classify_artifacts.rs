@@ -3,6 +3,7 @@
 //! path of the `plan_tables` corpus as `classify_path` does. Plus clause (c) of
 //! `count_non_trivial`, pinned directly.
 #![allow(clippy::expect_used, reason = "test assertions")]
+#![allow(clippy::disallowed_methods, reason = "the test writes its corpus list to a temp file")]
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -63,14 +64,23 @@ fn shell_partial_agrees_with_classify_path_on_every_corpus_path() {
     let partial = repo_file("packages/core/core-assets/hooks/_partials/classify-source.sh");
     // The script goes through stdin, so no quote of it crosses the Windows command line, and the
     // partial is named with forward slashes, which Git bash reads as is.
-    let script = "source \"$1\"; shift; for p in \"$@\"; do if navori_is_source \"$p\"; then echo 1; else echo 0; fi; done\n";
+    // The corpus goes through a NUL-separated file: Git bash's runtime re-splits Windows
+    // command-line arguments, and one corpus path carries a newline.
+    let list = std::env::temp_dir().join(format!("navori-corpus-{}.bin", std::process::id()));
+    let mut bytes = Vec::new();
+    for path in &paths {
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.push(0);
+    }
+    std::fs::write(&list, bytes).expect("write the corpus list");
+    let script = "source \"$1\"\nwhile IFS= read -r -d '' p; do if navori_is_source \"$p\"; then echo 1; else echo 0; fi; done < \"$2\"\n";
     // Git for Windows bash, never the WSL launcher a bare `bash` finds in System32.
     let env: Vec<_> = std::env::vars_os().collect();
     let bash = navori_core::platform::proc::git_bash(&env, &repo_file("")).expect("Git bash");
     let mut child = Command::new(bash)
         .args(["-s", "--"])
         .arg(navori_core::platform::paths::to_key(&partial))
-        .args(&paths)
+        .arg(navori_core::platform::paths::to_key(&list))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -83,6 +93,7 @@ fn shell_partial_agrees_with_classify_path_on_every_corpus_path() {
         .write_all(script.as_bytes())
         .expect("write the script");
     let output = child.wait_with_output().expect("wait for bash");
+    let _ = std::fs::remove_file(&list);
     assert!(
         output.status.success(),
         "bash {:?}\nstdout: {}\nstderr: {}",
