@@ -174,6 +174,11 @@ migration branch; the notes on native commands and hooks describe the binary, an
   checked by `rendered_pi_extension_parses_as_typescript` in `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
 - **Checks:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`, `bun run oracle:rust` and `node scripts/js/rust-manifest-check.mjs`.
+- **Oracle tests while iterating:** `bun run oracle:affected` prints the `cargo test -p navori-oracle-tests --test …`
+  targets the branch's diff can reach (`--run` runs them in the foreground, `--json` prints the plan, files as
+  arguments replace the diff). It maps a `navori-core` module to the tests that reference it or one of its direct
+  dependents, so it is a subset, not a gate: run the whole crate once, in the foreground, before signing a receipt.
+  The local gate excludes the crate; CI's `quality` job runs it whole (#2179).
 - **Release guards:** `node scripts/js/dist-assemble.mjs check-release` runs in the `manifest` job of
   `.github/workflows/rust.yml` and in `.github/workflows/rust-release.yml`.
 - **`retired[]` in `scripts/js/test-preservation.config.json`:** each entry names a `rust` test, which

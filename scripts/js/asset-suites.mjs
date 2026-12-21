@@ -161,6 +161,7 @@ export const ASSET_SUITES = [
   "src/__tests__/dist-install-local.test.ts",
   "src/__tests__/frozen-ts.test.ts",
   "src/__tests__/legacy-cut-replay.test.ts",
+  "src/__tests__/oracle-affected.test.ts",
   "src/__tests__/oracle-divergences.test.ts",
   "src/__tests__/run-test-coverage.test.ts",
   "src/__tests__/test-affected.test.ts",
