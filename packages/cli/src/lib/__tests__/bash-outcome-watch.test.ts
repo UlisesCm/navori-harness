@@ -12,8 +12,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { expandHookIncludes } from "../render/hook-includes.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
 import { emptyRepo, type RepoTemplate } from "../../__tests__/helpers/repo-template.ts";
 import { shellSensitive, type HookShell } from "./helpers/shells.ts";
 

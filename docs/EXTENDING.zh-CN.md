@@ -46,7 +46,7 @@ Navori 渲染的每个 skill 都带有 `<!-- navori:user-section -->` 标记。�
 
 如果某个主题值得单独成文，这个选项完全由你管理。
 
-1. 创建 `.claude/skills/<id>/SKILL.md`。宿主发现的是**目录形式**，因此按此结构创建后，skill 就能立即加载（`packages/cli/src/lib/assets/skill-meta.ts`、`resolveLocalSkillPath`）。
+1. 创建 `.claude/skills/<id>/SKILL.md`。宿主发现的是**目录形式**，因此按此结构创建后，skill 就能立即加载（`crates/navori-core/src/diagnose/doctor_local.rs`、`resolve_local_skill_path`）。
 2. 在 frontmatter 中编写 `description`，说明**何时**使用该 skill。这个触发条件让宿主能在合适的时机自动加载它。完整契约（字段、类型和限制）见 [`recipes/skill-authoring.md`](./recipes/skill-authoring.zh-CN.md)。
 3. 在 `navori.config.json` 的 `project.localSkills` 中声明 id。之后 `doctor` 会检查它（缺少 `<id>/SKILL.md` 时发出警告），文本型引擎会在 skill 索引中将其标记为 `project-local`。Claude 宿主只通过 `description` 发现它（`CLAUDE.md` 已不再包含 skill 索引，#1273）。
 

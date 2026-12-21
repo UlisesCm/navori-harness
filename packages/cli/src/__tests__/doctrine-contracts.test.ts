@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { getCoreRoot } from "../lib/render/bundled-assets.ts";
+import { getCoreRoot } from "./helpers/asset-roots.ts";
 import { conditioned as conditionedAsset } from "../lib/__tests__/helpers/conditioned-asset.ts";
 import { renderFresh, renderHarness } from "./helpers/rust-render.ts";
 

@@ -3464,6 +3464,45 @@
         "A2"
       ],
       "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 3, #2183): the last frozen product modules under packages/cli/src/lib are deleted. The asset suites read assets through test helpers (asset-roots, frontmatter, skill-meta, shell-quote, native-manifest) and repo tooling (scripts/js/hook-includes.mjs, packages/cli/scripts/doc-budgets.ts); the unit tests of the deleted logic retire with it. Rust owns that logic and the oracle holds it against the frozen TS.",
+      "paths": [
+        "packages/cli/src/lib/__tests__/bundled-assets-freshness.test.ts",
+        "packages/cli/src/lib/__tests__/cli-version.test.ts",
+        "packages/cli/src/lib/assets/__tests__/library-skills.test.ts",
+        "packages/cli/src/lib/assets/__tests__/local-skill-path.test.ts",
+        "packages/cli/src/lib/assets/__tests__/skill-trigger.test.ts",
+        "packages/cli/src/lib/gate/__tests__/summary.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/shell-escape.test.ts",
+        "packages/cli/src/lib/render/__tests__/frontmatter.test.ts",
+        "packages/cli/src/lib/render/__tests__/hook-includes.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/render/library_skills.rs",
+        "crates/navori-core/src/render/interpolate.rs",
+        "crates/navori-core/src/render/workspace_skills_tests.rs",
+        "crates/navori-core/src/gate/summary/tests.rs",
+        "crates/navori-oracle-tests/tests/render_text_parity.rs",
+        "crates/navori-oracle-tests/tests/render_engines.rs",
+        "crates/navori-oracle-tests/tests/doctor_assets_parity.rs",
+        "crates/navori-oracle-tests/tests/presets_parity.rs"
+      ],
+      "uncovered": [
+        "A1",
+        "R26"
+      ],
+      "wasInCi": [
+        "packages/cli/src/lib/__tests__/bundled-assets-freshness.test.ts",
+        "packages/cli/src/lib/__tests__/cli-version.test.ts",
+        "packages/cli/src/lib/assets/__tests__/library-skills.test.ts",
+        "packages/cli/src/lib/assets/__tests__/local-skill-path.test.ts",
+        "packages/cli/src/lib/assets/__tests__/skill-trigger.test.ts",
+        "packages/cli/src/lib/gate/__tests__/summary.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/shell-escape.test.ts",
+        "packages/cli/src/lib/render/__tests__/frontmatter.test.ts",
+        "packages/cli/src/lib/render/__tests__/hook-includes.test.ts"
+      ]
     }
   ],
   "retiredOracleCases": [

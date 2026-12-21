@@ -3,8 +3,8 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { getCoreRoot } from "../../../lib/render/bundled-assets.ts";
-import { expandHookIncludes } from "../../../lib/render/hook-includes.ts";
+import { getCoreRoot } from "../../../__tests__/helpers/asset-roots.ts";
+import { expandHookIncludes } from "../../../../../../scripts/js/hook-includes.mjs";
 import { acrossShells, type HookShell } from "../../../lib/__tests__/helpers/shells.ts";
 import {
   createExecShims,

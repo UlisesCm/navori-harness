@@ -7,21 +7,19 @@
  * the gate when one exceeds its ceiling, when a budgeted file disappears, or
  * when a managed asset ships with no ceiling at all.
  *
- * WHY THIS LIVES IN `src/lib/` AND NOT IN A JSON UNDER `scripts/` (#917):
- * `packages/cli/package.json` publishes `["dist", "README.md"]`, so anything
- * under `scripts/` is invisible to an installed navori. `doctor` (phase 2 of
- * #917) has to compare a CONSUMER's rendered `CLAUDE.md` against these same
- * ceilings at runtime, which it can only do if they are bundled. One source of
- * truth, two readers: the repo gate (plain Node, type-stripped import — same
- * pattern as `scripts/gen-schemas.mjs`) and the shipped CLI.
- *
- * Being under `src/lib/` is what MAKES that possible, not what achieves it:
- * tsdown bundles from `src/index.ts` and tree-shakes, so these ceilings land
- * in `dist/index.js` the moment phase 2's `doctor` imports them — which it
- * now does (`commands/doctor.ts`, `scanDocBudget`).
+ * Repo tooling, run with Node's type stripping. The product's copy of the
+ * managed-block ceilings is `CEILINGS` in `crates/navori-core/src/render/doc_budget.rs`,
+ * which `render --apply` and `doctor` read; a ceiling change updates both tables.
  */
 
-export { countWords } from "./skill-meta.ts";
+/** Navori markers (`navori:if`, `navori:managed`, their closers): render syntax, not prose. */
+const NAVORI_MARKER = /<!--\s*\/?navori:[\s\S]*?-->/g;
+
+/** Count words the way the ceilings measure them; navori markers are not words (#1520). */
+export function countWords(body: string): number {
+  const trimmed = body.replace(NAVORI_MARKER, " ").trim();
+  return trimmed === "" ? 0 : trimmed.split(/\s+/).length;
+}
 
 /**
  * Ceiling per repo-relative path, in words (`countWords` semantics: whitespace
@@ -38,9 +36,9 @@ export { countWords } from "./skill-meta.ts";
  * arithmetically the same statement as "this file grew since its last
  * recalibration" — it does not measure distance to any external limit,
  * because for `CLAUDE.md` there is none to measure against. The only
- * externally anchored cap in this module is `CODEX_PROJECT_DOC_MAX_BYTES`
- * (below), which is Codex's published `project_doc_max_bytes`, applies to
- * `AGENTS.md`, and is in BYTES. Claude Code publishes no equivalent, so a
+ * externally anchored cap is Codex's published `project_doc_max_bytes` (the
+ * Rust `doctor` reports `AGENTS.md` against it), which is in BYTES. Claude
+ * Code publishes no equivalent, so a
  * raise here spends no real budget — which is exactly why raising cannot be
  * the standing answer: the hard ceiling is the only brake on accretion this
  * module has, and a ceiling that always yields stops braking.
@@ -204,15 +202,6 @@ export const SESSION_CONTEXT_DELIVERY_BUDGET_CHARS = 8000;
 export const PROGRESS_SOFT_CAP_BYTES = SESSION_CONTEXT_DELIVERY_BUDGET_CHARS / 2;
 
 /**
- * Soft cap, in CHARACTERS, of the user-level `~/.claude/CLAUDE.md` (#1270): a
- * quarter of the delivery budget. Claude Code loads that file into EVERY
- * session on top of the repo's context, so a fat one eats the room the repo's
- * own context needs. Past it `doctor` nudges; nothing blocks and the file is
- * never touched.
- */
-export const GLOBAL_CLAUDE_MD_SOFT_CAP_CHARS = SESSION_CONTEXT_DELIVERY_BUDGET_CHARS / 4;
-
-/**
  * Hard ceiling, in BYTES, of the same file: the delivery budget itself, where
  * the file demonstrably stops fitting startup context. The pre-commit hook
  * blocks a commit that leaves the file above it AND larger than at HEAD.
@@ -299,40 +288,6 @@ export function simulateContextDelivery(
   }
   return results;
 }
-
-/**
- * Codex's hard cap on the concatenated project instructions, in BYTES
- * (`project_doc_max_bytes`, default 32 KiB). Verified live against
- * `https://learn.chatgpt.com/docs/agent-configuration/agents-md` on 2026-09-22:
- *
- *   "Codex concatenates files from the root down, joining them with blank
- *    lines. […] Codex skips empty files and stops adding files once the
- *    combined size reaches the limit defined by `project_doc_max_bytes`
- *    (32 KiB by default)."
- *
- * Two things make this unlike every other number in this module. It is in
- * BYTES, not words — a word ceiling, however well calibrated, cannot detect
- * this condition. And its failure mode is SILENT TRUNCATION: Codex stops adding
- * files and says nothing, so the guidance that never arrived looks exactly like
- * guidance the model chose to ignore.
- *
- * The chain also includes files navori does not write — the user's
- * `~/.codex/AGENTS.md` and any nested `AGENTS.md` — so a repo's own share is a
- * LOWER bound on what is consumed. That is precisely why this is REPORTED and
- * never capped: navori knows its own contribution, not the total.
- */
-export const CODEX_PROJECT_DOC_MAX_BYTES = 32768;
-
-/**
- * Share of `CODEX_PROJECT_DOC_MAX_BYTES` at which the report turns the
- * `AGENTS.md` line yellow. Advisory only — it never reaches the health verdict.
- *
- * 80% is a deliberate choice, not a round number picked for looks: navori's own
- * `AGENTS.md` measures 26927 bytes = 82.2% of the cap today, so this repo is the
- * first one the warning fires in. A threshold that spared the author would be a
- * threshold nobody validated.
- */
-export const CODEX_PROJECT_DOC_WARN_RATIO = 0.8;
 
 /** A ceiling that cannot be a constant: `base + perRow · rows`. */
 export interface ComputedBlockFormula {

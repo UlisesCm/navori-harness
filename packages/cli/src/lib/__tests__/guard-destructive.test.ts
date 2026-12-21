@@ -12,9 +12,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { shellSingleQuote } from "../primitives/shell-escape.ts";
-import { expandHookIncludes } from "../render/hook-includes.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { shellSingleQuote } from "../../__tests__/helpers/shell-quote.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
 import { acrossShells, HOOK_SHELLS } from "./helpers/shells.ts";
 import {
   createHookBatch,

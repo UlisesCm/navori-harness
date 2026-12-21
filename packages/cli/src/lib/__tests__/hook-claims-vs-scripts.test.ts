@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { getCoreRoot, getPluginAssetsRoot } from "../render/bundled-assets.ts";
+import { getCoreRoot, getPluginAssetsRoot } from "../../__tests__/helpers/asset-roots.ts";
 import {
   minimalConfig,
   renderedClaudeHooks,

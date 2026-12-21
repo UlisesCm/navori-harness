@@ -215,7 +215,7 @@ All prose navori sends lives in each session's resident context, so it grows cum
 | `.claude/context/*.md` | navori | **Not yet** (#919) | `navori doctor` (reports only) |
 | `AGENTS.md` (engine prose) | navori | **Consumers: No**, reported against the host's cap. **This repo's root `AGENTS.md`: yes**, a whole-file word ceiling | `bun run check:doc-budgets` for the root file; `navori doctor` (yellow warning from 80%) for consumers |
 
-The caps live in one place: `packages/cli/src/lib/assets/doc-budgets.ts`. It is under `src/lib/`, not in a JSON file under `scripts/`, because npm publishes `["dist", "README.md"]`. `doctor` must read the same values inside a consumer's repo, which is possible only if they are in the bundle. Policy: every cap has **at least 5% headroom** above the measured value, and any increase must be justified by the change requesting it. Setting a cap to the exact passing value is how `CLAUDE.md` reached 2548/2550.
+The repo gate reads its caps from `packages/cli/scripts/doc-budgets.ts`. `doctor` and `render` read the managed-block caps from `CEILINGS` in `crates/navori-core/src/render/doc_budget.rs`, compiled into the binary; a cap change updates both tables in the same change. Policy: every cap has **at least 5% headroom** above the measured value, and any increase must be justified by the change requesting it. Setting a cap to the exact passing value is how `CLAUDE.md` reached 2548/2550.
 
 Three decisions may not be obvious:
 
