@@ -34,7 +34,6 @@ refresh::tests::a_monorepo_rehomes_its_workspaces_and_renders_them_natively # (a
 refresh::tests::an_accepted_question_writes_the_config_and_renders # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
 refresh::tests::an_up_to_date_repo_says_so # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
 refresh::tests::yes_applies_without_asking # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
-shell_partial_agrees_with_classify_path_on_every_corpus_path # (a) fixture/port gap from dev after the port: shell partial and classify_path disagree on Windows, #2095
 the_base_branch_carries_the_warning # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 the_codex_variant_of_the_session_file_is_ratcheted # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 the_gate_enters_the_tree_being_committed # (a) fixture: runs the hook through the shell lane; Windows defers (D6)
