@@ -76,12 +76,18 @@ describe("dist-probe", () => {
     // #1933: pnpm and bun take the platform package from the tarball under test, never the
     // registry copy of the same version; npm already dedupes to the tarball
     const pkg = "navori-linux-x64";
+    for (const name of [pkg, "@buleex/navori-win32-x64"]) {
+      // quoted: a YAML key cannot start with `@`
+      expect(probe.installPlan("pnpm", true, tarballs, name).files).toEqual({
+        "pnpm-workspace.yaml": `overrides:\n  "${name}": "file:/d/plat.tgz"\n`,
+      });
+    }
     for (const scripts of [true, false]) {
       expect(probe.installPlan("bun", scripts, tarballs, pkg).manifest).toMatchObject({
         overrides: { [pkg]: "file:/d/plat.tgz" },
       });
       expect(probe.installPlan("pnpm", scripts, tarballs, pkg).files).toEqual({
-        "pnpm-workspace.yaml": `overrides:\n  ${pkg}: "file:/d/plat.tgz"\n`,
+        "pnpm-workspace.yaml": `overrides:\n  "${pkg}": "file:/d/plat.tgz"\n`,
       });
       expect(probe.installPlan("npm", scripts, tarballs, pkg).manifest).not.toHaveProperty(
         "overrides",
