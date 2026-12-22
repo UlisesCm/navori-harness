@@ -42,7 +42,13 @@ impl SystemHost<'_> {
     /// otherwise `dir` alone. A relative or `..` path, and one whose ancestor resolves into the
     /// repository (a link leading out of it included), stays under the repository rule.
     fn scope(&self, dir: &str) -> Result<Scope, Failure> {
-        let repo = RepoRoot::new(self.cwd).map_err(|e| thrown(&e))?;
+        // The hook may run from a subdirectory: the rule covers the whole checkout, `.git` included.
+        let root = self
+            .cwd
+            .ancestors()
+            .find(|a| a.join(".git").exists())
+            .unwrap_or(self.cwd);
+        let repo = RepoRoot::new(root).map_err(|e| thrown(&e))?;
         // Rebuilt from components: a trailing separator would make the link check follow.
         let full: PathBuf = self.path(dir).components().collect();
         if full.components().any(|c| c == Component::ParentDir)
@@ -60,7 +66,13 @@ impl SystemHost<'_> {
         }
         StoreRoot::new(&full, Some(&repo))
             .map(Scope::Store)
-            .map_err(|e| thrown(&e))
+            .map_err(|e| match e.kind() {
+                // The store's own refusal speaks of a backup directory.
+                io::ErrorKind::InvalidInput => Failure(format!(
+                    "node would throw: the scratchpad is not a dedicated directory outside the repository: {dir}"
+                )),
+                _ => thrown(&e),
+            })
     }
 
     fn path(&self, path: &str) -> PathBuf {
@@ -304,6 +316,60 @@ mod tests {
             );
         }
         assert!(!pad.join("g.json").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// From a subdirectory the whole checkout is the repository: its `.git` is refused, by path or
+    /// through a link, and the rest of the checkout is writable.
+    #[test]
+    fn containment_from_a_subdirectory_covers_the_checkout() {
+        let (base, repo) = fixture("subdir");
+        std::fs::create_dir_all(repo.join(".git/y")).expect("git dir");
+        std::fs::create_dir_all(repo.join("sub")).expect("sub");
+        std::os::unix::fs::symlink(repo.join(".git"), base.join("alias")).expect("link");
+        let sub = repo.join("sub");
+        let host = SystemHost {
+            cwd: &sub,
+            shadow: false,
+        };
+        for dir in [repo.join(".git/y"), base.join("alias/y")] {
+            let dir = dir.to_str().expect("utf-8");
+            assert!(
+                host.write_state(dir, &format!("{dir}/f.json"), "{}")
+                    .is_err(),
+                "{dir}"
+            );
+            assert!(host.sentinel(dir, Some(SENTINELS[0])).is_err(), "{dir}");
+        }
+        assert!(
+            std::fs::read_dir(repo.join(".git/y"))
+                .expect("git dir")
+                .next()
+                .is_none(),
+            "nothing landed in .git"
+        );
+        let pad = repo.join("pad");
+        let dir = pad.to_str().expect("utf-8");
+        host.write_state(dir, &format!("{dir}/f.json"), "{}")
+            .expect("state");
+        assert!(pad.join("f.json").is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A scratchpad that contains the repo is refused with a message about the scratchpad.
+    #[test]
+    fn containment_a_scratchpad_around_the_repo_is_refused() {
+        let (base, repo) = fixture("around");
+        let host = SystemHost {
+            cwd: &repo,
+            shadow: false,
+        };
+        let dir = base.to_str().expect("utf-8");
+        let Failure(message) = host
+            .write_state(dir, &format!("{dir}/f.json"), "{}")
+            .expect_err("a scratchpad around the repo");
+        assert!(message.contains("the scratchpad is not"), "{message}");
+        assert!(!base.join("f.json").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 
