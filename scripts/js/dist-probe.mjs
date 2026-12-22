@@ -286,7 +286,7 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
   const bins = join(project, "node_modules", ".bin");
   const env = { ...process.env };
   const ownShim = shim(join(bins, "navori"));
-  const own = spawnSync(ownShim.file, ["--version"], { cwd: project, encoding: "utf8", env, timeout: 60_000, shell: ownShim.shell });
+  const own = spawnSync(ownShim.file, ["--version"], { cwd: project, encoding: "utf8", env, timeout: 60_000, shell: ownShim.shell }); // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- CI probe: the bin it just installed, with a fixed argument
   if (native) {
     if (own.status !== 0 || (own.stdout ?? "").trim().split(/\s+/).at(-1) !== version) {
       failures.push(`navori --version answered ${JSON.stringify((own.stdout ?? "").trim())} (exit ${own.status}), expected ${version}; ${own.error?.message ?? ""}`);
@@ -356,7 +356,7 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
   } else {
     for (const name of ["navori-native-hook", "navori-rust"]) {
       const bin = shim(join(bins, name));
-      const result = spawnSync(bin.file, ["hook"], { cwd: project, input: "", encoding: "utf8", shell: bin.shell });
+      const result = spawnSync(bin.file, ["hook"], { cwd: project, input: "", encoding: "utf8", shell: bin.shell }); // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- CI probe: the bin it just installed, with a fixed argument
       if (result.status !== 127) failures.push(`${name} without a binary exited ${result.status}, expected 127`);
     }
   }
@@ -482,7 +482,7 @@ function main(argv) {
       writeFileSync(join(project, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
       for (const [file, text] of Object.entries(files)) writeFileSync(join(project, file), text);
       const [cmd, ...args] = managerCommand(argv);
-      const install = spawnSync(cmd, args, { cwd: project, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...extraEnv }, shell: process.platform === "win32" });
+      const install = spawnSync(cmd, args, { cwd: project, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...extraEnv }, shell: process.platform === "win32" }); // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- CI probe: package-manager commands written in this file
       const failures = install.status === 0 ? check(project, `${install.stdout}${install.stderr}`) : [`${argv.slice(0, 2).join(" ")} failed (exit ${install.status}): ${(install.stderr || install.stdout || String(install.error ?? "")).trim().slice(-400)}`];
       results.push({ name, failures });
     };
