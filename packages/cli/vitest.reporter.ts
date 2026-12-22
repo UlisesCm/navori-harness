@@ -1,6 +1,22 @@
 import { stripVTControlCharacters } from "node:util";
 import type { Reporter, TestCase, TestModule, TestRunEndReason } from "vitest/node";
-import { truncateMiddle } from "./src/lib/gate/summary.ts";
+
+/**
+ * Clip `text` to `maxBytes` by cutting its middle: head and tail survive around a marker. Same
+ * shape as `truncate_middle` in `crates/navori-core/src/gate/summary.rs`.
+ */
+export function truncateMiddle(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  const marker = "\n… [truncated] …\n";
+  let keep = Math.max(0, maxBytes - Buffer.byteLength(marker));
+  for (;;) {
+    const head = Math.ceil(keep / 2);
+    const tail = Math.floor(keep / 2);
+    const out = `${text.slice(0, head)}${marker}${tail > 0 ? text.slice(-tail) : ""}`;
+    if (Buffer.byteLength(out) <= maxBytes || keep === 0) return out;
+    keep = Math.floor(keep * 0.9);
+  }
+}
 
 /** Failed case names listed before collapsing into `… <k> more failed`. */
 export const MAX_NAMES = 50;

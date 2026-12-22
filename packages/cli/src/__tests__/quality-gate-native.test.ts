@@ -3,9 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { getCoreRoot } from "../lib/render/bundled-assets.ts";
-import { expandHookIncludes } from "../lib/render/hook-includes.ts";
-import { PROGRESS_HARD_CAP_BYTES } from "../lib/assets/doc-budgets.ts";
+import { getCoreRoot } from "./helpers/asset-roots.ts";
+import { expandHookIncludes } from "../../../../scripts/js/hook-includes.mjs";
+import { PROGRESS_HARD_CAP_BYTES } from "../../scripts/doc-budgets.ts";
 import { acrossShells } from "../lib/__tests__/helpers/shells.ts";
 import { minimalConfig, renderedHook } from "./helpers/rust-render.ts";
 

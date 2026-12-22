@@ -16,9 +16,9 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { expandHookIncludes } from "../lib/render/hook-includes.ts";
-import { activeDeps } from "../lib/render/native-hook.ts";
-import { getCoreRoot } from "../lib/render/bundled-assets.ts";
+import { expandHookIncludes } from "../../../../scripts/js/hook-includes.mjs";
+import { activeDeps } from "./helpers/native-manifest.ts";
+import { getCoreRoot } from "./helpers/asset-roots.ts";
 import { emptyRepo, type RepoTemplate } from "./helpers/repo-template.ts";
 import { runHookBatch, runHookIsolated } from "./helpers/hook-batch.ts";
 import {

@@ -3,8 +3,8 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { expandHookIncludes } from "../render/hook-includes.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
 
 // A user section written against the retired audit recorder still calls its functions and reads
 // its variables. Those must stay defined: an undefined call is exit 127 and a `set -u` read is

@@ -12,8 +12,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expandHookIncludes } from "../lib/render/hook-includes.ts";
-import { getCoreRoot, listBundledPluginIds } from "../lib/render/bundled-assets.ts";
+import { expandHookIncludes } from "../../../../scripts/js/hook-includes.mjs";
+import { getCoreRoot, listBundledPluginIds } from "./helpers/asset-roots.ts";
 import { minimalConfig, pluginScriptSource, renderHarness } from "./helpers/rust-render.ts";
 
 /**

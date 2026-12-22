@@ -4,7 +4,7 @@ import { spawnSync, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { shellSingleQuote } from "../primitives/shell-escape.ts";
+import { shellSingleQuote } from "../../__tests__/helpers/shell-quote.ts";
 
 const core = resolve(
   dirname(fileURLToPath(import.meta.url)),

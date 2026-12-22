@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { parseSkillFrontmatter } from "../assets/skill-meta.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { parseSkillFrontmatter } from "../../__tests__/helpers/skill-meta.ts";
 
 /**
  * Shape contract for core skill assets. Skills don't carry the `tools` or

@@ -12,8 +12,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { expandHookIncludes } from "../render/hook-includes.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
 
 /**
  * Behavioral tests for core-assets/hooks/worktree-reclaim.sh (#527).

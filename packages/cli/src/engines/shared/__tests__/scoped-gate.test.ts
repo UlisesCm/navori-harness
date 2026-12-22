@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { getCoreRoot } from "../../../lib/render/bundled-assets.ts";
+import { getCoreRoot } from "../../../__tests__/helpers/asset-roots.ts";
 import { CORE_SKILLS as ROSTER_CORE_SKILLS } from "../../../lib/__tests__/helpers/roster-skills.ts";
 
 const coreAssets = resolve(getCoreRoot(), "core-assets");

@@ -2,7 +2,10 @@ import { describe, it, expect } from "vitest";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { expandHookIncludes, hookPartialsDir } from "../hook-includes.ts";
+import {
+  expandHookIncludes,
+  hookPartialsDir,
+} from "../../../../../../scripts/js/hook-includes.mjs";
 import { acrossShells } from "../../__tests__/helpers/shells.ts";
 
 /** The partial is sourced shell code: `[[ =~ ]]`, word-splitting and heredoc handling differ in zsh (#391). */

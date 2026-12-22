@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { getCoreRoot } from "../render/bundled-assets.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
 import { acrossShells } from "./helpers/shells.ts";
 import { minimalConfig, renderHarness, renderInto } from "../../__tests__/helpers/rust-render.ts";
 

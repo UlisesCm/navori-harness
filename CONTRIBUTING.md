@@ -220,7 +220,7 @@ All prose navori sends lives in each session's resident context, so it grows cum
 | `.claude/context/*.md` | navori | **Not yet** (#919) | `navori doctor` (reports only) |
 | `AGENTS.md` (engine prose) | navori | **Consumers: No**, reported against the host's cap. **This repo's root `AGENTS.md`: yes**, a whole-file word ceiling | `bun run check:doc-budgets` for the root file; `navori doctor` (yellow warning from 80%) for consumers |
 
-The caps live in one place: `packages/cli/src/lib/assets/doc-budgets.ts`. It is under `src/lib/`, not in a JSON file under `scripts/`, because npm publishes `["dist", "README.md"]`. `doctor` must read the same values inside a consumer's repo, which is possible only if they are in the bundle. Policy: every cap has **at least 5% headroom** above the measured value, and any increase must be justified by the change requesting it. Setting a cap to the exact passing value is how `CLAUDE.md` reached 2548/2550.
+The repo gate reads its caps from `packages/cli/scripts/doc-budgets.ts`. `doctor` and `render` read the managed-block caps from `CEILINGS` in `crates/navori-core/src/render/doc_budget.rs`, compiled into the binary; a cap change updates both tables in the same change. Policy: every cap has **at least 5% headroom** above the measured value, and any increase must be justified by the change requesting it. Setting a cap to the exact passing value is how `CLAUDE.md` reached 2548/2550.
 
 Three decisions may not be obvious:
 
@@ -234,7 +234,7 @@ The prose surface (`AGENTS.md`, shared by `codex`, `agents-md`, `cursor`, and `c
 
 This repo's own root `AGENTS.md` is the exception to "not capped": it is a whole file with a word ceiling (`"AGENTS.md"` in `DOC_BUDGETS`), checked by the gate, because it is navori's file, not a consumer's.
 
-**Which layers land where.** The `agents-md` engine writes the shared doctrine plus the orchestrator layer, except when Pi is in `engines`: then the orchestrator layer goes to `.pi/navori/orchestrator.md` (parent-only, see [docs/pi.md](docs/pi.md)). Claude-only doctrine lives in the `claude-apendice` block of `CLAUDE.md`, which the Claude engine always renders, with or without `agents-md`. Ceilings for these files live in `packages/cli/src/lib/assets/doc-budgets.ts`; this document does not repeat their numbers.
+**Which layers land where.** The `agents-md` engine writes the shared doctrine plus the orchestrator layer, except when Pi is in `engines`: then the orchestrator layer goes to `.pi/navori/orchestrator.md` (parent-only, see [docs/pi.md](docs/pi.md)). Claude-only doctrine lives in the `claude-apendice` block of `CLAUDE.md`, which the Claude engine always renders, with or without `agents-md`. Ceilings for these files live in `packages/cli/scripts/doc-budgets.ts`; this document does not repeat their numbers.
 
 The distinction that determines what to do about a warning is: **"your file is large" is not the same as "your file is stale."** A `CLAUDE.md` rendered by an older version can contain blocks that have since shrunk. In `bonum-webapp`, `navori render --apply` removes 1175 words (−37%) without requiring an owner decision. That is why `doctor` reports staleness first: it is the only fix that requires no decision.
 

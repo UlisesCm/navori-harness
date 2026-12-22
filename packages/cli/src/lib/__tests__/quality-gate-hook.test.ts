@@ -11,12 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve, dirname, basename } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { shellSingleQuote } from "../primitives/shell-escape.ts";
-import { expandHookIncludes } from "../render/hook-includes.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { shellSingleQuote } from "../../__tests__/helpers/shell-quote.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
 import { emptyRepo, type RepoTemplate } from "../../__tests__/helpers/repo-template.ts";
 import { acrossShells } from "./helpers/shells.ts";
-import { PROGRESS_HARD_CAP_BYTES } from "../assets/doc-budgets.ts";
+import { PROGRESS_HARD_CAP_BYTES } from "../../../scripts/doc-budgets.ts";
 
 /**
  * Behavioral tests for the quality-gate pre-commit hook (#88). We install the

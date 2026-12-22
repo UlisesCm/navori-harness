@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } fro
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandHookIncludes } from "../../lib/render/hook-includes.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
 import type { HookCase } from "./hook-batch.ts";
 
 /**

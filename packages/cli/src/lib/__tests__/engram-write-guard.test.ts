@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { getFrontmatterField, splitFrontmatter, splitToolList } from "../render/frontmatter.ts";
+import {
+  getFrontmatterField,
+  splitFrontmatter,
+  splitToolList,
+} from "../../__tests__/helpers/frontmatter.ts";
 import { minimalConfig, renderFresh, renderHarness } from "../../__tests__/helpers/rust-render.ts";
 import { acrossShells } from "./helpers/shells.ts";
 

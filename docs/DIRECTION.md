@@ -94,7 +94,7 @@ is the first release that ships it
 [spec 0062](../specs/0062-rust-activacion-corte/requirements.md)). The earlier non-goal "Rust control
 plane" no longer applies. These rules hold after the cutover:
 
-- **The TS in `packages/cli/src` is frozen.** The TS CLI entry, the dist build and the Pi generator are deleted. The product modules that the test-only asset suites still import remain in `packages/cli/src` until a second batch PR removes them. They change only to fix the oracle's reference, reviewed by hand. The Pi extension's single source is `crates/navori-core/assets/pi/extension.ts.in`. navori ends without TypeScript except that source (decided 2026-12-02); each deletion declares the tests it retires under `retired` in `scripts/js/test-preservation.config.json`.
+- **The TS in `packages/cli/src` is frozen.** The TS CLI entry, the dist build and the Pi generator are deleted. No product module remains: the asset suites read the assets through test helpers (`packages/cli/src/__tests__/helpers`) and repo tooling (`scripts/js`, `packages/cli/scripts`) (#2183). The Pi extension's single source is `crates/navori-core/assets/pi/extension.ts.in`. navori ends without TypeScript except that source (decided 2026-12-02); each deletion declares the tests it retires under `retired` in `scripts/js/test-preservation.config.json`.
 - **The TS oracle survives the deletion of dev TS.** It compares Rust against the TS of the pin in
   `packaging/legacy.json`, with the current assets and `crates/ported.json` overlaid. Every post-pin
   divergence is declared in `scripts/js/rust-oracle/divergences.json`, citing the PR that introduced
