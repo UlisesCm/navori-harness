@@ -145,6 +145,37 @@ fn veredictos_del_corpus_por_modo() {
             stderr: "",
         },
         Case {
+            name: "cambio a fable 5.2 sin aviso previo",
+            mode: "claude-post-model-switch",
+            effort: None,
+            payload: br#"{"to_model":"claude-fable-5-2","scratchpad_dir":"/s"}"#,
+            files: &[],
+            advice: None,
+            log: &[
+                r#"state /s/navori-model-advisor.json {"model":"claude-fable-5-2","notified":false}"#,
+                "sentinel none",
+            ],
+            stderr: "",
+        },
+        Case {
+            name: "stop fable 5.2 con effort bajo",
+            mode: "claude-stop",
+            effort: Some("low"),
+            payload: br#"{"scratchpad_dir":"/s","effort":{"level":"low"}}"#,
+            files: &[(
+                "/s/navori-model-advisor.json",
+                r#"{"model":"claude-fable-5-2","notified":false}"#,
+            )],
+            advice: Some("Estás usando `claude-fable-5-2`"),
+            log: &[
+                "test /s/navori-model-advisor.skip",
+                "test /s/navori-model-advisor.effort-gated",
+                r#"state /s/navori-model-advisor.json {"model":"claude-fable-5-2","notified":true}"#,
+                "sentinel navori-model-advisor.skip",
+            ],
+            stderr: "",
+        },
+        Case {
             name: "stop opus high por payload",
             mode: "claude-stop",
             effort: Some("medium"),
