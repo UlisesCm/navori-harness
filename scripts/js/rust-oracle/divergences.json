@@ -652,7 +652,7 @@
     "cases": {
       "init:conflict-markers": "sha256:485cf850b3d9914baff8907cf61f188d44fd05c2386245a0340635d627cd7e2a",
       "refresh:conflict-markers-dry-run": "sha256:a6816564aff87cf9e5d8788568ff72cb63bc9c674089c8ead48233625023f547",
-      "refresh:conflict-markers-yes": "sha256:7239aadaac74b696ea29763691fd3e12a7dc12254e2382e30779848d0798c183"
+      "refresh:conflict-markers-yes": "sha256:3eedf8caf3b535394bc38e7f4450656308b7f0a8142067e40c308fa64eec0014"
     },
     "rustTests": [
       "crates/navori-cli/tests/delegation.rs::init_over_conflict_markers_is_refused_untouched",
