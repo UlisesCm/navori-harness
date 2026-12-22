@@ -13,7 +13,8 @@ import { isMain } from "./is-main.mjs";
  *
  *   <out>/navori/                 `navori`: JS bins, postinstall and `optionalDependencies` on the four
  *                                 platform packages
- *   <out>/navori-<os>-<cpu>/      `navori-<os>-<cpu>`: the binary as `bin/navori`, with `os`/`cpu`
+ *   <out>/navori-<os>-<cpu>/      `navori-<os>-<cpu>` (scoped `@buleex/` on win32): the binary as
+ *                                 `bin/navori`, with `os`/`cpu`
  *
  *   node scripts/js/dist-assemble.mjs --out <dir> --binary linux-x64=<path> [--binary ...] [--pack]
  *
@@ -42,8 +43,8 @@ export const binaryName = launcher.binaryName;
  */
 export const npmOs = (platforms) => [...new Set(platforms.map((p) => p.split("-")[0]))];
 
-/** The npm name of a platform package (D51; Plan B of Q24: unscoped, no `navori` org). */
-export const platformPackage = (platform) => `navori-${platform}`;
+/** The npm name of a platform package (D51; Plan B of Q24: no `navori` org), as the launcher resolves it. */
+export const platformPackage = launcher.packageName;
 
 /** The version the binaries report: the Cargo workspace's, which the postinstall compares. */
 export function workspaceVersion(root = REPO_ROOT) {

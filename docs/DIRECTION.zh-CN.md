@@ -55,7 +55,7 @@ navori **首先服务自己的团队**：每项功能都应回答“它能否帮
 切换之后适用以下规则：
 
 - **`packages/cli/src` 中的 TS 已冻结。** 已删除 TypeScript CLI 入口、dist 构建和 Pi 生成器。已不再保留任何产品模块：资产套件通过测试辅助模块（`packages/cli/src/__tests__/helpers`）和仓库工具（`scripts/js`、`packages/cli/scripts`）读取资产（#2183）。Pi 扩展的唯一源文件是 `crates/navori-core/assets/pi/extension.ts.in`。
-- **npm 只发布 `scripts/js/dist-assemble.mjs` 组装的内容：** `navori` 和六个平台包 `navori-<os>-<cpu>`（Windows 自 0.13.3 起为 beta），不含 TypeScript。无二进制的平台会由启动器报错：请精确固定 `navori@0.13.1`。`packaging/legacy.json` 为 `{ commit, purpose }`，仅供 oracle 使用；所有者在该提交上保留标签 `oracle-ref/0.13.1`。`packages/cli` 是私有的：它是版本号的来源（`STAMP_VERSION`、发布 tag），而不是一个包。
+- **npm 只发布 `scripts/js/dist-assemble.mjs` 组装的内容：** `navori` 和六个平台包 `navori-<os>-<cpu>`（Windows 自 0.13.4 起为 beta），不含 TypeScript。无二进制的平台会由启动器报错：请精确固定 `navori@0.13.1`。`packaging/legacy.json` 为 `{ commit, purpose }`，仅供 oracle 使用；所有者在该提交上保留标签 `oracle-ref/0.13.1`。`packages/cli` 是私有的：它是版本号的来源（`STAMP_VERSION`、发布 tag），而不是一个包。
 - **`crates/ported.json` 决定哪些部分原生运行，** `crates/ported-history.jsonl` 记录每一次移植和激活。
   该历史只能追加（`scripts/js/rust-manifest-check.mjs`）。
 - **修改 `crates/ported.json` 不再因 legacy 强制发布新版本**，因为 `navori-legacy` 已不再发布（spec 0062 D53、D54）。
