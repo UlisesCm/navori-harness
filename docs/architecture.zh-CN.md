@@ -7,7 +7,7 @@
 ## CLI 运行方式（0.13）：Rust 二进制与冻结的 TypeScript
 
 - **CLI 是 `navori-rust`**（[crates/navori-cli](../crates/navori-cli)），以 npm 包 `navori` 发布。
-  当平台二进制（`navori-<os>-<cpu>`）对 `--version` 的回答与包版本一致时，其 postinstall 会用它替换
+  当平台二进制（`navori-<os>-<cpu>`，Windows 为 `@buleex/navori-win32-<cpu>`）对 `--version` 的回答与包版本一致时，其 postinstall 会用它替换
   `navori`、`navori-native-hook` 和 `navori-rust` 这几个 bin
   （[packaging/npm/lib/install.js](../packaging/npm/lib/install.js)）；否则保留 JS bins，由 Node 启动它。
 - **冻结的 TypeScript CLI**（其提交固定于 [packaging/legacy.json](../packaging/legacy.json)）
