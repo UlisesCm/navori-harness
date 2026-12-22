@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="17b00f15b61b0222822deb0fbeb9c52388303d17ffae3f65ace4e25af3c08650" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="dcf2adda57a490c8ed3d355426955ed8bfb4658859a876ff1335ec165c41baf7" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -94,7 +94,7 @@ This project declares `autonomy.mode: orchestrated`. It acts only on Claude Code
 - `scribe` — Use after a producer completes and before its consumer reads the artifact
 - `architect` — Use when the architectural row fires
 
-<!-- navori:managed id="engram-orchestrator-extension" hash="28d488e2" version="0.13.2" source="@navori/plugin-engram" -->
+<!-- navori:managed id="engram-orchestrator-extension" hash="28d488e2" version="0.13.3" source="@navori/plugin-engram" -->
 ## Engram (persistent memory)
 
 - **Session start:** engram's `SessionStart` hook covers `startup`/`clear`/`compact`, not `resume`. Where memory is already injected, `mem_context` only re-fetches it. Where it is NOT — a resumed session or a host with no startup hook (e.g. Codex) — that call IS the memory startup and it's the mandatory first step.
@@ -108,7 +108,7 @@ This project declares `autonomy.mode: orchestrated`. It acts only on Claude Code
 - **Auto Memory vs. engram**: Auto Memory holds personal preferences; engram holds durable knowledge. Never write the same fact to both.
 <!-- /navori:managed id="engram-orchestrator-extension" -->
 
-<!-- navori:managed id="codegraph-access-v2-orchestrator" hash="41084677" version="0.13.2" source="@navori/plugin-codegraph" -->
+<!-- navori:managed id="codegraph-access-v2-orchestrator" hash="41084677" version="0.13.3" source="@navori/plugin-codegraph" -->
 ### Structural discovery access
 
 Apply Code discovery routing from the project instructions. Use the available `codegraph_explore` capability for missing structural evidence, not as a mandatory preflight. Continue with scoped native tools if unavailable.
