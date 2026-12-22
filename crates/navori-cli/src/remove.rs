@@ -304,13 +304,15 @@ fn execute(
     }
     let now = local_now();
     let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
-    match run_render(
-        &view,
-        &disabled,
-        &args.cwd,
-        &render_options(),
-        Some(&mut apply),
-    ) {
+    match navori_core::markers::with_tidy_removal(|| {
+        run_render(
+            &view,
+            &disabled,
+            &args.cwd,
+            &render_options(),
+            Some(&mut apply),
+        )
+    }) {
         Ok(plan) => {
             if let Some(outcome @ (HarnessRecord::NonCanonical | HarnessRecord::Unreadable)) =
                 plan.applied.as_ref().and_then(|a| a.harness.as_ref())

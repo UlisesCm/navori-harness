@@ -11,3 +11,9 @@
 .codex/hooks/** merge=navori-generated
 .codex/scripts/** merge=navori-generated
 .codex/rules/** merge=navori-generated
+
+# Every text file is LF in the index and in the working tree, on every host (Windows port).
+# The two CRLF fixtures are bytes under test, never normalized.
+* text=auto eol=lf
+scripts/js/rust-oracle/fixtures/handoff-legacy/state/impl_crlf.md.fixture -text
+scripts/js/rust-oracle/fixtures/spec-repo/docs/specs/findings/tasks.md.fixture -text

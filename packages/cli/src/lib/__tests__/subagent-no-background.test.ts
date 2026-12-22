@@ -3,8 +3,8 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, chmodSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
-import { expandHookIncludes } from "../render/hook-includes.ts";
-import { getCoreRoot } from "../render/bundled-assets.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
 import { acrossShells } from "./helpers/shells.ts";
 
 /**
@@ -139,6 +139,23 @@ describe("background operators blocked in subagents", () => {
     ["nohup behind env prefix", "FOO=1 nohup bun run check:fast"],
     ["nohup behind sudo", "sudo nohup bun run check:fast"],
     ["nohup in a later chain segment", "cd x && nohup bun run check:fast > out.log"],
+    // 0081: a shell reads the body, or something spawns one on a file the body wrote.
+    ["& in a bash heredoc body", "bash <<'EOF'\nsleep 30 &\nEOF"],
+    ["& in a body written then run with sh", "cat > f <<'EOF'\nsleep 30 &\nEOF\nsh f"],
+    [
+      "& in a body written then run through perl",
+      "cat > f <<'EOF'\nsleep 30 &\nEOF\nperl -e \"system(qq(sh f))\"",
+    ],
+    [
+      "& in a body written then run through python",
+      "cat > f <<'EOF'\nsleep 30 &\nEOF\npython3 -c 'import os; os.system(\"sh f\")'",
+    ],
+    [
+      "& in a body run through os.system(open().read())",
+      "cat > f <<'EOF'\nsleep 30 &\nEOF\npython3 -c 'import os; os.system(open(\"f\").read())'",
+    ],
+    ["& after an interpreter heredoc", "python3 - <<'EOF'\nx\nEOF\nsleep 30 &"],
+    ["nohup after an interpreter heredoc", "python3 - <<'EOF'\nx\nEOF\nnohup job"],
   ];
 
   for (const [label, command] of blocked) {
@@ -168,6 +185,9 @@ describe("background operators blocked in subagents", () => {
     ["& inside single quotes", "echo 'start &'"],
     ["URL query in quotes", "curl 'https://x.test/?a=1&b=2'"],
     ["& in a heredoc body", HEREDOC_AMP],
+    // 0081: a quoted heredoc body fed to a non-shell interpreter is data, apostrophes included.
+    ["&str in a python heredoc body", "python3 - <<'EOF'\nfn f(x: &str) -> &str { it's }\nEOF"],
+    ["& in a node heredoc body", "node - <<'EOF'\nconst s = a && b; foo() &\nEOF"],
     ["& in a commit message", 'git commit -m "fix a & b; nohup is mentioned"'],
     ["nohup as an argument", "grep -rn nohup src"],
     ["plain foreground command", "bun run --cwd packages/cli test src/x.test.ts"],

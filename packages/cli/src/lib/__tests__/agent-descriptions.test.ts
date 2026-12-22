@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { getFrontmatterField, splitFrontmatter } from "../render/frontmatter.ts";
+import { getFrontmatterField, splitFrontmatter } from "../../__tests__/helpers/frontmatter.ts";
 import { minimalConfig, renderHarness } from "../../__tests__/helpers/rust-render.ts";
 import { isInvokable, listAgentAssets, type AgentAsset } from "./helpers/agent-assets.ts";
 

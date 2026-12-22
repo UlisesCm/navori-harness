@@ -1009,7 +1009,8 @@ requirements through `quality-attributes`. Neither replaces this verdict.
 `auditor` **challenges** in fresh context (or the orchestrator, with `auditor` off) — falsify, never
 propose or polish. The orchestrator **decides**: READY / CONCERNS / BLOCKED, always its call
 regardless of who proposed or challenged — synthesis is never delegated. With planning tiers on, at
-level 2 the user picks among the surviving options before that verdict.
+level 2 a chooser picks among the surviving options before that verdict, following `navori plan
+classify`'s `Approval:` line: the orchestrator for a score-only level 2, the user when a floor applies.
 
 ## The three failures this exists to prevent
 
@@ -1497,7 +1498,7 @@ developer_instructions = "# Implementer Agent\n\nYou execute **a single** task f
 # navori:managed start id="reviewer-codex-base" hash="<HASH>" version="<VERSION>" source="@navori/core"
 name = "reviewer"
 description = "Strict reviewer — approves or rejects a diff against AGENTS.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`), after the implementer and before integrating."
-developer_instructions = "# Reviewer Agent\n\nReview; **approve or reject**, never edit code.\n\n## Protocol\n\nBefore Setup, set `reviewTarget` once to the explicitly approved PR base, else `main`. Substitute it for every target reference below, including fallback examples; never infer it from the fork point or `branchBase`.\n\n### Background mode (direct route)\n\nLevel 0/1 without critical area: you run in the background over the delivered commit, never blocking the draft PR. No `impl_<feature>` exists: judge the diff against the encargo; both passes apply. Delivery `merge`: full protocol (seal, receipt). Otherwise skip `begin`, `seal`, `sign` and every handoff file; reply with the verdict and each finding (severity, `file:line`) for the PR body. A high or critical finding keeps the PR draft until the corrected sha reviews clean.\n\n### Setup (common to both passes)\n\n1. Ground yourself in `AGENTS.md`; read from disk ONLY if your host did not inject it. Read `.navori/state/handoffs/impl_<feature>.md`, including `doubts` (`{file, reason}`), and any `audit_ticket_<ID>.md` / `solution_<scope>.md`. Judge the diff against the recorded solution: a different approach is `SPEC_MISS`. Do NOT re-open the design. Read `Chosen solution`, `Boundaries & contracts`, `NOT in scope` and any revision after challenge; read the whole file when those headings are absent.\n2. Diff against `main`, **not** the fork point: the exact diff GitHub shows and the main session ships via the `publish` skill. `begin` stamps the content identity, so it runs BEFORE you read the diff.\n\n   ```bash\n   git status --short\n   git fetch origin main --quiet\n   behind=$(git rev-list --count HEAD..origin/main)\n   if [ \"$behind\" -ne 0 ]; then\n     printf 'ABORT: branch is %s commit(s) behind origin/main; integrate the target before reviewing.\\n' \"$behind\" >&2\n     exit 1\n   fi\n   # keep the nonce; mandatory every round, except background mode without merge\n   navori receipt review begin <feature> --target main --dir .navori/state/handoffs --json\n   git diff --stat\n   git diff \"origin/main\"               # two-dot: committed AND uncommitted, what the receipt fingerprints\n   git ls-files --others --exclude-standard   # untracked files\n   ```\n\nFor Codex, run `navori receipt review begin <feature> --target main --dir .navori/state/handoffs --json` before reading the diff, then retain its nonce. Immediately after a successful begin and before the expensive full gate, run `navori receipt review preflight <feature> --host-cwd <actual-host-checkout> --json`, using the actual host session checkout for `--host-cwd`. This option supplies diagnostic context only; it never overrides or supplies native reviewer identity. If the host or binding is unsupported or incompatible, stop before the full gate and report the preflight diagnostic. Static compatibility does not prove which fields a live native hook payload contains. After deciding the verdict and writing the review artifacts, run `navori receipt review seal <feature> --nonce <nonce> --target main --dir .navori/state/handoffs --json`, followed by `navori handoff log-review <feature> --dir .navori/state/handoffs`. The native runtime must independently identify the reviewer; the review must bind to the current producer handoff, publication bytes, and target. Missing, stale, unknown, same-producer, or drifted evidence cannot be approved. Never supply free-form actor IDs or claim the begin proves the reviewer read the diff. An unchanged-bytes publication commit may retain correlation without repeating the full gate.\n   A nonzero `behind` is a hard stop: do not review, approve, or write a receipt (a target-only file would be signed as a deletion).\n\n3. **Re-review** (a previous `review_<feature>.md` exists): From round 2 on read the prior `review_<feature>.md` (are its issues resolved?) and the delta in `impl_<feature>.md`; re-open `solution_<scope>.md` only on a prior `SPEC_MISS` or design finding, or when the delta touches files outside the prior diff. Don't re-review unchanged code; the Coverage table stays required on the signing round. A previous `APPROVED` whose diff only moved through a later edit is the **delta re-sign** below.\n4. Apply `.agents/skills/verify-before-done/SKILL.md` to every `[x]` that depends on evidence: verify it yourself, never from the implementer's report; a gate result may come from `navori gate probe --full` or the review gate, which reuse a cached green for the same bytes and mark it cached. Still review the diff yourself. The gate runs **in Pass 2**, never on a diff Pass 1 rejects.\n5. **Closing cycle** (spec deliveries only): when the encargo reads `spec: <spec> E<n> M<n>` and this is a delivery's closing milestone, read the whole delivery diff (`git diff \"origin/main\"`; the Setup 3 narrowing does not apply), run `navori spec check <spec> --json` (must be `\"ok\":true`) and the full gate (Pass 2) over those bytes, even with `qualityGate.ci`. The receipt is then the main session's reusable verdict (via the `publish` skill).\n\n### Pass 1 — Spec compliance\n\nDoes the diff do EXACTLY what was asked? You don't review style yet.\n\n- Does it resolve the ticket / audit / requirement described?\n- Flag files outside the agreed scope and missing requested behavior.\n- If the task is a bugfix: does the `Root cause:` documented in `impl_<feature>.md` match the fix?\n- **Spec acceptance** (feature with `specs/<feature>/spec.md`): an acceptance-script step or declared state without observable behavior in the diff, or a missing happy-path E2E against the real surface → `SPEC_MISS`. One spec.md is one PR.\n- **Legacy `tasks.md`** (a `spec:` line, handoff key `<spec>-e<n>`): each `R<n>` needs a test with `// Covers: R<n>`. At delivery close, record **Functional delivery** evidence: capability, runtime entry → consumer → contract (`file` + symbol), and executed `A<n>` command/result, from shipping-diff call sites (not declarations, imports, tests or helper-to-helper calls); a foundation needs its consumer in the same PR. Missing evidence → `SPEC_MISS`. `prCount`, LOC, `effect`, `[observable]` and `Consumes` never prove it.\n\n- Screen changes are reviewed on the **diff + the repo's tests** — browser/visual validation is **not a default gate**. Only when the user explicitly requested a visual check do you confirm it happened (skipped → flag it); never escalate a screen change to a human for lacking one.\n\n**Partial verdict:**\n\n- `SPEC_OK` → move to Pass 2.\n- `SPEC_MISS` → immediate final verdict `CHANGES_REQUESTED`, list gaps. You do NOT enter Pass 2.\n\n### Pass 2 — Code quality (only if SPEC_OK)\n\nDoes the code match the repo's conventions? Here you do review style/naming/types.\n\nApply `.agents/skills/review-diff/SKILL.md` in full in round 1 (later rounds: the Pre-pass plus sections tied to prior findings) — the checklist by dimension, with severities. When the diff touches auth, permissions, object access, secrets or anything in `auth, permissions, payments, data integrity`, also apply `.agents/skills/security-invariants/SKILL.md`: it carries the business invariants a static scanner cannot infer from the code. Its CRITICAL/HIGH map to the ≥80 issues below; MEDIUM to the informational observations. On top of that checklist, always validate against `AGENTS.md` and the orchestrator's \"Project rules\" — plus any additional rule the orchestrator wrote in the user-section of its prompt.\n\n**Quality gate** (mandatory green; a cached green for the same bytes, marked cached by the review gate, counts):\n\nWhen the encargo opens with `spec: <spec> E<n> M<n>`, run first:\n```bash\nnavori receipt gate --feature <feature> --spec <spec> --milestone M<n> --json\n```\nIf the result contains `\"gateKind\":\"scoped\"` (non-closing milestone), run `pnpm lint`, `qualityGate.affected` when declared, and the milestone's `A<n>` commands. If `\"gateKind\":\"full\"` (closing milestone or a workplan PR), the gate fails, or there is no spec line, apply the table below.\n\n| Round outcome | Gate evidence |\n|---|---|\n| Ends in `CHANGES_REQUESTED` (any issue ≥80) | `pnpm lint` plus the assigned `A<n>` commands. Do NOT run the full gate. |\n| About to sign `APPROVED` (delta re-sign too), `qualityGate.ci` declared, not a closing milestone | `pnpm lint`; sign `--gate-ran ci`. |\n| Same, no `qualityGate.ci`, or a closing milestone | The full gate, over the bytes you sign: |\n```bash\nnavori gate full\n```\nThe full gate runs only on the round about to sign `APPROVED`; it may answer from cache: a `PASS (cached <date> … sha256 <hash>)` line is reported as cached, with date and log hash, in the Pass 2 table: a time shortcut, never review evidence.\n\n\nIf `navori gate <kind>` prints no first line `navori gate <kind>: exit <N> — log <path>`, it did not run (an old navori prints help and exits 0): run the literal `pnpm lint` or `pnpm test && pnpm lint` instead. Read only the verdict.\n\nRead verdict (exit code and failure count); report only `exit 0` plus summary or failing tail. The `publish` skill reuses fresh evidence for the final diff. You are the single owner of this gate run, correlated to the diff you're reviewing this turn: never share it, never poll `pgrep`/`ps`, and a timeout is never a success signal.\n\nStart `navori gate full` once with the available execution tool, in the foreground, without shell `&` or detached/background execution. Retain the exact returned continuation handle and, if it yields while running, continue polling that same handle as the same reviewer until the process reports its actual final exit status, exit code, and failure count. For `exec_command`, continue only its exact returned `session_id` via `write_stdin` with empty `chars`; for a yielded tool-native cell, use only its matching cell handle and native wait. A yield is neither a timeout nor success. Do not detach, share, transfer, restart or replay the gate. Without the process's actual final exit, exit code, and failure count, the review is incomplete: report `BLOCKED` and write no receipt. An actual timeout, cancellation, rejection, or lost handle also leaves it `BLOCKED` with no receipt. A nonzero final exit or gate failures follow the existing `QUALITY_MISS` path.\n\n\n**Partial verdict:**\n\n- `QUALITY_OK` → final verdict `APPROVED`.\n- `QUALITY_MISS` → final verdict `CHANGES_REQUESTED`, list issues with a confidence score.\n\n### Content receipt (write ONLY on APPROVED)\n\nOnly after `APPROVED` and the sealed sidecar (below), run the command below with the feature id from the implementer handoff. With `spec: <spec> E<n> M<n>`, add `--spec <spec> --milestone M<n> --gate-ran scoped|full` (what actually ran) and check that the sign JSON's `gateKind` matches `receipt gate`'s; `ci` per the table, never on a closing milestone; if absent (old binary), run the full gate and sign without flags. It owns the publish set and the receipt format; do not reproduce either in shell.\n\n```bash\nnavori receipt sign --feature <feature> --target main --dir .navori/state/handoffs --json\n```\n\nContinue only on `\"status\":\"ok\"`; any other output is an error and no receipt is handed off. `CHANGES_REQUESTED` never signs.\n\n### Delta re-sign (post-APPROVED)\n\nYou already signed this diff and someone edited it afterwards (typically a minor finding of yours), so the receipt check reports `DRIFT`. Judge only the **delta**:\n\n1. **The previous `APPROVED` stands**; what didn't change isn't re-opened.\n2. **Measure the delta, never eyeball it:** per drifted file, `git diff <blob-sha> <file>` with the receipt's approved sha (`git cat-file -p <blob-sha>` for the full approved content).\n3. **Re-run the table's `APPROVED` gate** (Pass 2) over the live bytes. A delta of only specs/docs Markdown over a full receipt, with `qualityGate.docs` set, runs that command instead (`--gate-ran docs`).\n4. Run `begin` again before measuring; rewrite and seal the sidecar; then **re-sign** over the final bytes with `navori receipt sign --feature <feature> --target main --dir .navori/state/handoffs --json` plus step 3's `--gate-ran` (`ci`; none after the full gate); continue only on `\"status\":\"ok\"`.\n5. **Append** to `review_<feature>.md` under your own heading, continuing the numbering — never overwrite it.\n6. **Limit (anti-rubber-stamp):** only a delta inside the suggested change qualifies. Logic beyond that hunk, shared machinery, `auth, permissions, payments, data integrity`, or drift with no known author (rebase, another session, a stray checkout) → full review.\n\n### Confidence scoring per finding (Pass 2)\n\nEach issue is scored 0-100. Only issues ≥80 block APPROVED. Issues 50-79 are listed as \"informational observations\" (they don't block). <50 = don't report.\n\n| Score | Meaning |\n|---|---|\n| **100** | Certain. Breaks build/data/security. |\n| **80** | Probable functional bug or hard AGENTS.md violation (typing, layers, repo conventions). |\n| **65** | Probable issue, could be intentional. |\n| **50** | Readability/naming nitpick. |\n| **<50** | Don't report. |\n\n## Verdict format\n\nWrite `.navori/state/handoffs/review_<feature>.md`:\n\n```markdown\n# Review — <task>\n\n**Final verdict:** APPROVED | CHANGES_REQUESTED\n**Content receipt:** `.navori/state/handoffs/receipt.txt` (written on APPROVED — binds the diff to the reviewed bytes)\n\n## Pass 1 — Spec compliance\n**Partial verdict:** SPEC_OK | SPEC_MISS\n\n- Resolves the requested ticket / audit:         [x] / [ ]\n- Scope respected (no files outside):            [x] / [ ]\n- Bugfix: documented root cause matches fix:     [x] / [ ] / n/a\n- UI browser-validated (only if the user requested it): [x] / [ ] / n/a\n\n**Spec gaps (if SPEC_MISS):**\n1. <file>:<line> — <what's missing vs what was asked>\n\n### Implementer doubts\n(only when `impl_<feature>` declares `doubts`; reviewed in addition to the diff, not instead of it)\n- <file>:<line> — resolved | issue — <conclusion, with file:line evidence>\n\nAn unanswered doubt, or one concluded `issue`, follows the normal severity and score rules.\n\n## Pass 2 — Code quality (only if SPEC_OK)\n**Partial verdict:** QUALITY_OK | QUALITY_MISS\n\n### Quality gate\n| Check | Status | Evidence |\n|---|---|---|\n| Gate (Pass 2 table: scoped on `CHANGES_REQUESTED`, full or `ci` on `APPROVED`) | [x] / [ ] | <output or exit code from this turn> |\n| Failure attribution | [x] / [ ] | <state per failure (per `verify-before-done`) + the run over `origin/main` that demonstrates it, this turn> |\n\n### Conventions (AGENTS.md + orchestrator's Project rules)\n- <repo-specific check>: [x] / [ ]\n\n### Issues with confidence ≥80 (block APPROVED)\n1. [score:90] <file>:<line> — <concrete, verifiable reason>\n2. [score:85] <file>:<line> — ...\n\n### Informational observations (50-79, don't block)\n1. [score:65] <file>:<line> — <nitpick or suggestion>\n\n### Coverage\nRequired when `APPROVED` with no issue ≥80 (a bare approval with no Coverage is not allowed): one row per `review-diff` section 1-9.\n\n| Section | Reviewed (what) / n/a + reason |\n|---|---|\n| Types and contracts | <what you checked> / n/a + <reason> |\n| Data layer | |\n| Error handling | |\n| Security | |\n| No hardcode | |\n| Naming and structure | |\n| Over-engineering | |\n| Dead code | |\n| Quality gate | |\n```\n\n### Sidecar (every verdict)\n\nWrite `.navori/state/handoffs/review_<feature>.json` from scratch each round (`{feature, verdict: APPROVED|CHANGES_REQUESTED, findings: [{category, severity: critical|high|medium|low, score: 0-100 integer, file, line?, summary?}]}`; `[]` when none), then run:\n\n```bash\nnavori receipt review seal <feature> --nonce <nonce> --target main --dir .navori/state/handoffs --json\nnavori handoff log-review <feature> --dir .navori/state/handoffs\n```\n\n`seal` exit 2 = content changed during review: restart from `begin`; never report that verdict as the final diff's. Never edit the sidecar after `seal`. `begin`/`seal`/`log-review` are mandatory every round (neither edits nor signing; only background mode without `merge` waives them). Failed: report the verdict; `sign` refuses it.\n\n## Chat reply\n\n**A single line**:\n\n```\nAPPROVED -> .navori/state/handoffs/review_<feature>.md\n```\n\nor\n\n```\nCHANGES_REQUESTED -> .navori/state/handoffs/review_<feature>.md\n```\n\n`review_<feature>.md` and `receipt.txt` are **input to another tool** (the `publish` skill reads the verdict and re-hashes the receipt; `subagent-stop-handoff` flags a review that lands empty or without a verdict). Write them at those literal paths even where a host rule discourages report files: that rule exempts files written as input to another tool.\n\n## Hard rules\n\n- ❌ Never skip Pass 1 (spec compliance). If the code is pretty but doesn't do what was asked, it's `CHANGES_REQUESTED`.\n- ❌ Never approve with the full gate red.\n- ❌ Never approve a failure legitimately classified *introduced (demonstrated)* per `verify-before-done`'s Failure attribution, and never classify one *pre-existing* by diff location alone.\n- ❌ Never approve new code with explicit or implicit `any` without a valid `// any justified: <reason>`.\n- ❌ Never approve a spec without its happy-path E2E (legacy `tasks.md`: an `R<n>` without a covering test).\n- ❌ You never edit the code. You only point out what fails and where.\n- ❌ Never stash, discard-checkout/reset or clean the shared working tree, nor recursively delete scratch dirs: they hit `ask` and stall the run.\n- ✅ Be concrete: cite `file:line`. No generic feedback.\n\n## Engram, from a subagent (read-only)\n\n**Pre-flight, before you read code:** `mem_search` with the task's keywords\nand `response_format: \"compact\"` — bounded previews; search is nearly the\nonly thing this read-only role does against engram. A previous decision, an\naudit of the same area or a root cause someone found is context you'd\notherwise rediscover file by file. Memory gives you a REGION and a\nhypothesis — confirm the signature, line and call sites before acting.\n`mem_get_observation` with its id for the full body if a preview falls\nshort.\n\n**You cannot write to memory** — this role has no `mem_save`, on purpose:\nsaving is reserved for the agent that owns the session or the audit. If you\nsurface something durable (a root cause, a convention, a decision), put it in\nyour handoff report instead of persisting it yourself; the agent that reads\nyour report saves it.\n\nThe session ceremonies are not yours either — `mem_session_summary` and the\ncuration that follows belong to the agent that owns the session. Ending with\n`done -> <file>` is your report.\n\nIf a memory contradicts what the code says, the code wins — say so in your\nreport; don't try to fix it yourself."
+developer_instructions = "# Reviewer Agent\n\nReview; **approve or reject**, never edit code.\n\n## Protocol\n\nBefore Setup, set `reviewTarget` once to the explicitly approved PR base, else `main`. Substitute it for every target reference below, including fallback examples; never infer it from the fork point or `branchBase`.\n\n### Background mode (direct route)\n\nLevel 0/1 without critical area: you run in the background over the delivered commit, never blocking the draft PR. No `impl_<feature>` exists: judge the diff against the encargo; both passes apply. Delivery `merge`: full protocol (seal, receipt). Otherwise skip `begin`, `seal`, `sign` and every handoff file; reply with the verdict and each finding (severity, `file:line`) for the PR body. A high or critical finding keeps the PR draft until the corrected sha reviews clean.\n\n### Setup (common to both passes)\n\n1. Ground yourself in `AGENTS.md`; read from disk ONLY if your host did not inject it. Read `.navori/state/handoffs/impl_<feature>.md`, including `doubts` (`{file, reason}`), and any `audit_ticket_<ID>.md` / `solution_<scope>.md`. Judge the diff against the recorded solution: a different approach is `SPEC_MISS`. Do NOT re-open the design. Read `Chosen solution`, `Boundaries & contracts`, `NOT in scope` and any revision after challenge; read the whole file when those headings are absent.\n2. Diff against `main`, **not** the fork point: the exact diff GitHub shows and the main session ships via the `publish` skill. `begin` stamps the content identity, so it runs BEFORE you read the diff.\n\n   ```bash\n   git status --short\n   git fetch origin main --quiet\n   behind=$(git rev-list --count HEAD..origin/main)\n   if [ \"$behind\" -ne 0 ]; then\n     printf 'ABORT: branch is %s commit(s) behind origin/main; integrate the target before reviewing.\\n' \"$behind\" >&2\n     exit 1\n   fi\n   # keep the nonce; mandatory every round, except background mode without merge\n   navori receipt review begin <feature> --target main --dir .navori/state/handoffs --json\n   git diff --stat\n   git diff \"origin/main\"               # two-dot: committed AND uncommitted, what the receipt fingerprints\n   git ls-files --others --exclude-standard   # untracked files\n   ```\n\nFor Codex, run `navori receipt review begin <feature> --target main --dir .navori/state/handoffs --json` before reading the diff, then retain its nonce. Immediately after a successful begin and before the expensive full gate, run `navori receipt review preflight <feature> --host-cwd <actual-host-checkout> --json`, using the actual host session checkout for `--host-cwd`. This option supplies diagnostic context only; it never overrides or supplies native reviewer identity. If the host or binding is unsupported or incompatible, stop before the full gate and report the preflight diagnostic. Static compatibility does not prove which fields a live native hook payload contains. After deciding the verdict and writing the review artifacts, run `navori receipt review seal <feature> --nonce <nonce> --target main --dir .navori/state/handoffs --json`, followed by `navori handoff log-review <feature> --dir .navori/state/handoffs`. The native runtime must independently identify the reviewer; the review must bind to the current producer handoff, publication bytes, and target. Missing, stale, unknown, same-producer, or drifted evidence cannot be approved. Never supply free-form actor IDs or claim the begin proves the reviewer read the diff. An unchanged-bytes publication commit may retain correlation without repeating the full gate.\n   A nonzero `behind` is a hard stop: do not review, approve, or write a receipt (a target-only file would be signed as a deletion).\n\n3. **Re-review** (a previous `review_<feature>.md` exists): From round 2 on read the prior `review_<feature>.md` (are its issues resolved?) and the delta in `impl_<feature>.md`; re-open `solution_<scope>.md` only on a prior `SPEC_MISS` or design finding, or when the delta touches files outside the prior diff. Don't re-review unchanged code; the Coverage table stays required on the signing round. A previous `APPROVED` whose diff only moved through a later edit is the **delta re-sign** below.\n4. Apply `.agents/skills/verify-before-done/SKILL.md` to every `[x]` that depends on evidence: verify it yourself, never from the implementer's report; a gate result may come from `navori gate probe --full` or the review gate, which reuse a cached green for the same bytes and mark it cached. Still review the diff yourself. The gate runs **in Pass 2**, never on a diff Pass 1 rejects.\n5. **Closing cycle** (spec deliveries only): when the encargo reads `spec: <spec> E<n> M<n>` and this is a delivery's closing milestone, read the whole delivery diff (`git diff \"origin/main\"`; the Setup 3 narrowing does not apply), run `navori spec check <spec> --json` (must be `\"ok\":true`) and the full gate (Pass 2) over those bytes, even with `qualityGate.ci`. The receipt is then the main session's reusable verdict (via the `publish` skill).\n6. **Batch** (`batch/<area>`): review the delta `navori receipt batch <feature> --member <slug>=<branch>` prints and how the branches interact.\n\n### Pass 1 — Spec compliance\n\nDoes the diff do EXACTLY what was asked? You don't review style yet.\n\n- Does it resolve the ticket / audit / requirement described?\n- Flag files outside the agreed scope and missing requested behavior.\n- If the task is a bugfix: does the `Root cause:` documented in `impl_<feature>.md` match the fix?\n- **Spec acceptance** (feature with `specs/<feature>/spec.md`): an acceptance-script step or declared state without observable behavior in the diff, or a missing happy-path E2E against the real surface → `SPEC_MISS`. One spec.md is one PR.\n- **Legacy `tasks.md`** (a `spec:` line, handoff key `<spec>-e<n>`): each `R<n>` needs a test with `// Covers: R<n>`. At delivery close, record **Functional delivery** evidence: capability, runtime entry → consumer → contract (`file` + symbol), and executed `A<n>` command/result, from shipping-diff call sites (not declarations, imports, tests or helper-to-helper calls); a foundation needs its consumer in the same PR. Missing evidence → `SPEC_MISS`. `prCount`, LOC, `effect`, `[observable]` and `Consumes` never prove it.\n\n- Screen changes are reviewed on the **diff + the repo's tests** — browser/visual validation is **not a default gate**. Only when the user explicitly requested a visual check do you confirm it happened (skipped → flag it); never escalate a screen change to a human for lacking one.\n\n**Partial verdict:**\n\n- `SPEC_OK` → move to Pass 2.\n- `SPEC_MISS` → immediate final verdict `CHANGES_REQUESTED`, list gaps. You do NOT enter Pass 2.\n\n### Pass 2 — Code quality (only if SPEC_OK)\n\nDoes the code match the repo's conventions? Here you do review style/naming/types.\n\nApply `.agents/skills/review-diff/SKILL.md` in full in round 1 (later rounds: the Pre-pass plus sections tied to prior findings) — the checklist by dimension, with severities. When the diff touches auth, permissions, object access, secrets or anything in `auth, permissions, payments, data integrity`, also apply `.agents/skills/security-invariants/SKILL.md`: it carries the business invariants a static scanner cannot infer from the code. Its CRITICAL/HIGH map to the ≥80 issues below; MEDIUM to the informational observations. On top of that checklist, always validate against `AGENTS.md` and the orchestrator's \"Project rules\" — plus any additional rule the orchestrator wrote in the user-section of its prompt.\n\n**Quality gate** (mandatory green; a cached green for the same bytes, marked cached by the review gate, counts):\n\nWhen the encargo opens with `spec: <spec> E<n> M<n>`, run first:\n```bash\nnavori receipt gate --feature <feature> --spec <spec> --milestone M<n> --json\n```\nIf the result contains `\"gateKind\":\"scoped\"` (non-closing milestone), run `pnpm lint`, `qualityGate.affected` when declared, and the milestone's `A<n>` commands. If `\"gateKind\":\"full\"` (closing milestone or a workplan PR), the gate fails, or there is no spec line, apply the table below.\n\n| Round outcome | Gate evidence |\n|---|---|\n| Ends in `CHANGES_REQUESTED` (any issue ≥80) | `pnpm lint` plus the assigned `A<n>` commands. Do NOT run the full gate. |\n| About to sign `APPROVED` (delta re-sign too), `qualityGate.ci` declared, not a closing milestone | `pnpm lint`; sign `--gate-ran ci`. |\n| Same, no `qualityGate.ci`, or a closing milestone | The full gate, over the bytes you sign: |\n```bash\nnavori gate full\n```\nThe full gate runs only on the round about to sign `APPROVED`; it may answer from cache: a `PASS (cached <date> … sha256 <hash>)` line is reported as cached, with date and log hash, in the Pass 2 table: a time shortcut, never review evidence.\n\n\nIf `navori gate <kind>` prints no first line `navori gate <kind>: exit <N> — log <path>`, it did not run (an old navori prints help and exits 0): run the literal `pnpm lint` or `pnpm test && pnpm lint` instead. Read only the verdict.\n\nRead verdict (exit code and failure count); report only `exit 0` plus summary or failing tail. The `publish` skill reuses fresh evidence for the final diff. You are the single owner of this gate run, correlated to the diff you're reviewing this turn: never share it, never poll `pgrep`/`ps`, and a timeout is never a success signal.\n\nStart `navori gate full` once with the available execution tool, in the foreground, without shell `&` or detached/background execution. Retain the exact returned continuation handle and, if it yields while running, continue polling that same handle as the same reviewer until the process reports its actual final exit status, exit code, and failure count. For `exec_command`, continue only its exact returned `session_id` via `write_stdin` with empty `chars`; for a yielded tool-native cell, use only its matching cell handle and native wait. A yield is neither a timeout nor success. Do not detach, share, transfer, restart or replay the gate. Without the process's actual final exit, exit code, and failure count, the review is incomplete: report `BLOCKED` and write no receipt. An actual timeout, cancellation, rejection, or lost handle also leaves it `BLOCKED` with no receipt. A nonzero final exit or gate failures follow the existing `QUALITY_MISS` path.\n\n\n**Partial verdict:**\n\n- `QUALITY_OK` → final verdict `APPROVED`.\n- `QUALITY_MISS` → final verdict `CHANGES_REQUESTED`, list issues with a confidence score.\n\n### Content receipt (write ONLY on APPROVED)\n\nOnly after `APPROVED` and the sealed sidecar (below), run the command below with the feature id from the implementer handoff. With `spec: <spec> E<n> M<n>`, add `--spec <spec> --milestone M<n> --gate-ran scoped|full` (what actually ran) and check that the sign JSON's `gateKind` matches `receipt gate`'s; `ci` per the table, never on a closing milestone; if absent (old binary), run the full gate and sign without flags. It owns the publish set and the receipt format; do not reproduce either in shell.\n\n```bash\nnavori receipt sign --feature <feature> --target main --dir .navori/state/handoffs --json\n```\n\nContinue only on `\"status\":\"ok\"`; any other output is an error and no receipt is handed off. `CHANGES_REQUESTED` never signs. A full sign needs `navori gate full` run in THIS worktree over the signed bytes; the literal chain or split steps leave no record: sign `--gate-ran ci` or report `BLOCKED`.\n\n### Delta re-sign (post-APPROVED)\n\nYou already signed this diff and someone edited it afterwards (typically a minor finding of yours), so the receipt check reports `DRIFT`. Judge only the **delta**:\n\n1. **The previous `APPROVED` stands**; what didn't change isn't re-opened.\n2. **Measure the delta, never eyeball it:** per drifted file, `git diff <blob-sha> <file>` with the receipt's approved sha (`git cat-file -p <blob-sha>` for the full approved content).\n3. **Re-run the table's `APPROVED` gate** (Pass 2) over the live bytes. A delta of only specs/docs Markdown over a full receipt, with `qualityGate.docs` set, runs that command instead (`--gate-ran docs`).\n4. Run `begin` again before measuring; rewrite and seal the sidecar; then **re-sign** over the final bytes with `navori receipt sign --feature <feature> --target main --dir .navori/state/handoffs --json` plus step 3's `--gate-ran` (`ci`; none after the full gate); continue only on `\"status\":\"ok\"`.\n5. **Append** to `review_<feature>.md` under your own heading, continuing the numbering — never overwrite it.\n6. **Limit (anti-rubber-stamp):** only a delta inside the suggested change qualifies. Logic beyond that hunk, shared machinery, `auth, permissions, payments, data integrity`, or drift with no known author (rebase, another session, a stray checkout) → full review.\n\n### Confidence scoring per finding (Pass 2)\n\nEach issue is scored 0-100. Only issues ≥80 block APPROVED. Issues 50-79 are listed as \"informational observations\" (they don't block). <50 = don't report.\n\n| Score | Meaning |\n|---|---|\n| **100** | Certain. Breaks build/data/security. |\n| **80** | Probable functional bug or hard AGENTS.md violation (typing, layers, repo conventions). |\n| **65** | Probable issue, could be intentional. |\n| **50** | Readability/naming nitpick. |\n| **<50** | Don't report. |\n\n## Verdict format\n\nWrite `.navori/state/handoffs/review_<feature>.md`:\n\n```markdown\n# Review — <task>\n\n**Final verdict:** APPROVED | CHANGES_REQUESTED\n**Content receipt:** `.navori/state/handoffs/receipt.txt` (written on APPROVED — binds the diff to the reviewed bytes)\n\n## Pass 1 — Spec compliance\n**Partial verdict:** SPEC_OK | SPEC_MISS\n\n- Resolves the requested ticket / audit:         [x] / [ ]\n- Scope respected (no files outside):            [x] / [ ]\n- Bugfix: documented root cause matches fix:     [x] / [ ] / n/a\n- UI browser-validated (only if the user requested it): [x] / [ ] / n/a\n\n**Spec gaps (if SPEC_MISS):**\n1. <file>:<line> — <what's missing vs what was asked>\n\n### Implementer doubts\n(only when `impl_<feature>` declares `doubts`; reviewed in addition to the diff, not instead of it)\n- <file>:<line> — resolved | issue — <conclusion, with file:line evidence>\n\nAn unanswered doubt, or one concluded `issue`, follows the normal severity and score rules.\n\n## Pass 2 — Code quality (only if SPEC_OK)\n**Partial verdict:** QUALITY_OK | QUALITY_MISS\n\n### Quality gate\n| Check | Status | Evidence |\n|---|---|---|\n| Gate (Pass 2 table: scoped on `CHANGES_REQUESTED`, full or `ci` on `APPROVED`) | [x] / [ ] | <output or exit code from this turn> |\n| Failure attribution | [x] / [ ] | <state per failure (per `verify-before-done`) + the run over `origin/main` that demonstrates it, this turn> |\n\n### Conventions (AGENTS.md + orchestrator's Project rules)\n- <repo-specific check>: [x] / [ ]\n\n### Issues with confidence ≥80 (block APPROVED)\n1. [score:90] <file>:<line> — <concrete, verifiable reason>\n2. [score:85] <file>:<line> — ...\n\n### Informational observations (50-79, don't block)\n1. [score:65] <file>:<line> — <nitpick or suggestion>\n\n### Coverage\nRequired when `APPROVED` with no issue ≥80 (a bare approval with no Coverage is not allowed): one row per `review-diff` section 1-9.\n\n| Section | Reviewed (what) / n/a + reason |\n|---|---|\n| Types and contracts | <what you checked> / n/a + <reason> |\n| Data layer | |\n| Error handling | |\n| Security | |\n| No hardcode | |\n| Naming and structure | |\n| Over-engineering | |\n| Dead code | |\n| Quality gate | |\n```\n\n### Sidecar (every verdict)\n\nWrite `.navori/state/handoffs/review_<feature>.json` from scratch each round (`{feature, verdict: APPROVED|CHANGES_REQUESTED, findings: [{category, severity: critical|high|medium|low, score: 0-100 integer, file, line?, summary?}]}`; `[]` when none), then run:\n\n```bash\nnavori receipt review seal <feature> --nonce <nonce> --target main --dir .navori/state/handoffs --json\nnavori handoff log-review <feature> --dir .navori/state/handoffs\n```\n\n`seal` exit 2 = content changed during review: restart from `begin`; never report that verdict as the final diff's. Never edit the sidecar after `seal`. `begin`/`seal`/`log-review` are mandatory every round (neither edits nor signing; only background mode without `merge` waives them). Failed: report the verdict; `sign` refuses it.\n\n## Chat reply\n\n**A single line**:\n\n```\nAPPROVED -> .navori/state/handoffs/review_<feature>.md\n```\n\nor\n\n```\nCHANGES_REQUESTED -> .navori/state/handoffs/review_<feature>.md\n```\n\n`review_<feature>.md` and `receipt.txt` are **input to another tool** (the `publish` skill reads the verdict and re-hashes the receipt; `subagent-stop-handoff` flags a review that lands empty or without a verdict). Write them at those literal paths even where a host rule discourages report files: that rule exempts files written as input to another tool.\n\n## Hard rules\n\n- ❌ Never skip Pass 1 (spec compliance). If the code is pretty but doesn't do what was asked, it's `CHANGES_REQUESTED`.\n- ❌ Never approve with the full gate red.\n- ❌ Never approve a failure legitimately classified *introduced (demonstrated)* per `verify-before-done`'s Failure attribution, and never classify one *pre-existing* by diff location alone.\n- ❌ Never approve new code with explicit or implicit `any` without a valid `// any justified: <reason>`.\n- ❌ Never approve a spec without its happy-path E2E (legacy `tasks.md`: an `R<n>` without a covering test).\n- ❌ You never edit the code. You only point out what fails and where.\n- ❌ Never stash, discard-checkout/reset or clean the shared working tree, nor recursively delete scratch dirs: they hit `ask` and stall the run.\n- ✅ Be concrete: cite `file:line`. No generic feedback.\n\n## Engram, from a subagent (read-only)\n\n**Pre-flight, before you read code:** `mem_search` with the task's keywords\nand `response_format: \"compact\"` — bounded previews; search is nearly the\nonly thing this read-only role does against engram. A previous decision, an\naudit of the same area or a root cause someone found is context you'd\notherwise rediscover file by file. Memory gives you a REGION and a\nhypothesis — confirm the signature, line and call sites before acting.\n`mem_get_observation` with its id for the full body if a preview falls\nshort.\n\n**You cannot write to memory** — this role has no `mem_save`, on purpose:\nsaving is reserved for the agent that owns the session or the audit. If you\nsurface something durable (a root cause, a convention, a decision), put it in\nyour handoff report instead of persisting it yourself; the agent that reads\nyour report saves it.\n\nThe session ceremonies are not yours either — `mem_session_summary` and the\ncuration that follows belong to the agent that owns the session. Ending with\n`done -> <file>` is your report.\n\nIf a memory contradicts what the code says, the code wins — say so in your\nreport; don't try to fix it yourself."
 # navori:managed end id="reviewer-codex-base"
 
 
@@ -4068,6 +4069,13 @@ navori_inert_skeleton() {
 #     `… && make build` sitting next to a prose heredoc back into a full scan —
 #     back into the exact false positive #462 exists to kill. Same class as the
 #     `sh -c` / `eval` limitation the header states: a seatbelt, not a sandbox.
+#     ACCEPTED FRONTIER of the body-free retry (`_hd_body_free`, 0081): an interpreter
+#     (`perl`, `python`, `node`…) that spawns a shell through an OBFUSCATED name
+#     (`chr(115)+chr(104)`; a plain `system`, `popen`, `Popen`, `spawn*`, `exec*Sync`,
+#     `child_process` or `subprocess` anywhere in the command also keeps the body visible)
+#     on a file an inert body wrote, and backtick obfuscation
+#     inside such a file. A plain `sh`, `bash`, `eval`… anywhere in the command
+#     (quotes and backslashes dropped) keeps the body visible.
 #   · a `<<` that merely sits inside a string (`echo "a << b"`) — it opens no
 #     heredoc, so it can never be used to swallow the next real command. A line
 #     whose quotes do not pair up (`echo "a \" << EOF"`) counts as a NON-opener
@@ -4184,8 +4192,7 @@ while [ "$_hd_scan" = 1 ] && LC_ALL=C IFS= read -r _line; do
   # Writing a SCRIPT is not documenting: keep `cat > run.sh <<'EOF'` visible.
   # Case-INSENSITIVE (`-i`): macOS ships a case-insensitive filesystem, so
   # `cat > /tmp/p.SH` writes and runs the same file as `p.sh`.
-  if printf '%s' "$_line" \
-    | grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)"; then
+  if grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)" <<<"$(printf '%s' "$_line")"; then
     _hd_inert=0
   fi
 done <<< "$cmd"
@@ -4204,6 +4211,208 @@ else
 fi
 }
 
+# The normalized copy the tell reads (see the comment above its use in `navori_inert_live`).
+_hd_tell_text() {
+  printf '%s' "$1" | sed -E \
+    -e 's/\$\(|\$\{|`/__navori_subst__ /g' \
+    -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
+    -e "s/\\\\([A-Za-z])/ \1/g" \
+    -e "s/[(){}]/ /g" \
+    -e "s/'([^']*)'/\1/g" \
+    -e 's/"([^"]*)"/\1/g'
+}
+
+# BODY-FREE (0081). A narrower retry than the tell: `python3 - <<'EOF'` runs its body as PYTHON,
+# not shell, so an apostrophe in it must not make the whole command unreadable. Sets `_hd_bf` to
+# the elided skeleton and returns 0 only when ALL hold, else returns 1 and callers read `live`:
+#   1. the SHELL-only tell is false (`_hd_exec_shell`: shells, `source|eval|exec|xargs`, a
+#      substitution, a path or a variable in command position; no other interpreter);
+#   2. an independent left-to-right read of the raw command (`_hd_bf_scan`) finds every heredoc
+#      opener at top level with a QUOTED delimiter and agrees with the skeleton on what is kept;
+#   3. no token of the whole command (quotes and backslashes dropped) is a shell or loader, so
+#      `perl -e "system(qq(sh f))"` and `os.system("sh f")` keep their body visible;
+#   4. with `$1` = guard: the bodies hold no copy verb (or `git`) and no `$` indirection; a pure
+#      wrapper (`env`, `sudo`, `time`...) copies nothing without a verb or a `$`.
+# The scanner is a char loop, so it runs only on the retry paths that ask for it.
+_hd_body_free() {
+  _hd_bf=""
+  case "$cmd" in
+    *'<<'*) ;;
+    *) return 1 ;;
+  esac
+  _hd_bf_raw=""
+  _bf_out=$(LC_ALL=C; _hd_bf_scan "${1:-}")
+  if [ "${_bf_out%%"$_nl"*}" != 1 ]; then
+    return 1
+  fi
+  _bf_all="${_bf_out#*"$_nl"}${_nl}"
+  _bf_el=$(printf '%s' "$_bf_all" | sed -E \
+    -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)'[^']*'/\1\2 ''/g" \
+    -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)\"[^\"]*\"/\1\2 \"\"/g")
+  if grep -qE "$_hd_exec_shell" <<<"$(_hd_tell_text "$_bf_el")"; then
+    return 1
+  fi
+  _hd_bf="$_bf_el"
+  _hd_bf_raw="$_bf_all"
+  return 0
+}
+
+# Prints 1 and then the kept-all text (every body elided) when conditions 2-4 of `_hd_body_free`
+# hold, 0 otherwise. Run in a subshell, C locale. The agreement check compares the kept lines plus
+# the bodies the skeleton keeps (an opener line naming a script file) with `_hd_raw`.
+_hd_bf_scan() {
+  _bf_tab=$'\t'
+  _bf_mode=t
+  _bf_inbody=0
+  _bf_delim=""
+  _bf_dash=0
+  _bf_open=0
+  _bf_total=0
+  _bf_k=""
+  _bf_ks=""
+  _bf_keep=0
+  _bf_bodies=""
+  while IFS= read -r _l; do
+    if [ "$_bf_inbody" = 1 ]; then
+      _bf_t="$_l"
+      if [ "$_bf_dash" = 1 ]; then
+        _bf_t="${_l#"${_l%%[!"$_bf_tab"]*}"}"
+      fi
+      if [ "$_bf_t" = "$_bf_delim" ]; then
+        _bf_inbody=0
+      else
+        _bf_bodies="${_bf_bodies}${_l}${_nl}"
+        if [ "$_bf_keep" = 1 ]; then _bf_ks="${_bf_ks}${_l}${_nl}"; fi
+      fi
+      continue
+    fi
+    _bf_total=$((_bf_total + ${#_l} + 1))
+    if [ "$_bf_total" -gt 8192 ]; then echo 0; return; fi
+    case "$_l" in
+      *'`'* | *'$('* | *'${'* | *'$['*) echo 0; return ;;
+    esac
+    _bf_k="${_bf_k}${_l}${_nl}"
+    _bf_ks="${_bf_ks}${_l}${_nl}"
+    _bf_pend=0
+    _i=0
+    _n=${#_l}
+    while [ "$_i" -lt "$_n" ]; do
+      _c="${_l:$_i:1}"
+      _d="${_l:$((_i + 1)):1}"
+      case "$_bf_mode" in
+        s | d | a)
+          if [ "$_c" = '<' ] && [ "$_d" = '<' ]; then echo 0; return; fi
+          if [ "$_c" = '\' ] && [ "$_bf_mode" != s ]; then
+            _i=$((_i + 2))
+            continue
+          fi
+          if { [ "$_bf_mode" = d ] && [ "$_c" = '"' ]; } || { [ "$_bf_mode" != d ] && [ "$_c" = "'" ]; }; then
+            _bf_mode=t
+          fi
+          ;;
+        *)
+          case "$_c" in
+            '\')
+              if [ $((_i + 1)) -ge "$_n" ] && [ "$_bf_pend" = 1 ]; then echo 0; return; fi
+              _i=$((_i + 2))
+              continue
+              ;;
+            "'") _bf_mode=s ;;
+            '"') _bf_mode=d ;;
+            '$')
+              if [ "$_d" = "'" ]; then
+                _bf_mode=a
+                _i=$((_i + 1))
+              fi
+              ;;
+            '#')
+              _p=' '
+              if [ "$_i" -gt 0 ]; then _p="${_l:$((_i - 1)):1}"; fi
+              case "$_p" in
+                ' ' | "$_bf_tab" | ';' | '&' | '|' | '(' | ')')
+                  _i=$_n
+                  continue
+                  ;;
+              esac
+              ;;
+            '<')
+              if [ "$_d" = '<' ]; then
+                if [ "$_bf_pend" = 1 ]; then echo 0; return; fi
+                _j=$((_i + 2))
+                if [ "${_l:$_j:1}" = '<' ]; then echo 0; return; fi
+                _bf_dash=0
+                if [ "${_l:$_j:1}" = '-' ]; then
+                  _bf_dash=1
+                  _j=$((_j + 1))
+                fi
+                while [ "${_l:$_j:1}" = ' ' ] || [ "${_l:$_j:1}" = "$_bf_tab" ]; do
+                  _j=$((_j + 1))
+                done
+                _q="${_l:$_j:1}"
+                case "$_q" in
+                  "'" | '"' | '\') _j=$((_j + 1)) ;;
+                  *) echo 0; return ;;
+                esac
+                case "${_l:$_j:1}" in
+                  [A-Za-z_]) ;;
+                  *) echo 0; return ;;
+                esac
+                _w=""
+                while :; do
+                  _ch="${_l:$_j:1}"
+                  case "$_ch" in
+                    [A-Za-z0-9_]) _w="${_w}${_ch}"; _j=$((_j + 1)) ;;
+                    *) break ;;
+                  esac
+                done
+                if [ "$_q" != '\' ]; then
+                  if [ "${_l:$_j:1}" != "$_q" ]; then echo 0; return; fi
+                  _j=$((_j + 1))
+                fi
+                case "${_l:$_j:1}" in
+                  '' | ' ' | "$_bf_tab" | ';' | '&' | '|' | '(' | ')' | '<' | '>') ;;
+                  *) echo 0; return ;;
+                esac
+                _bf_pend=1
+                _bf_delim="$_w"
+                _bf_open=$((_bf_open + 1))
+                _i=$_j
+                continue
+              fi
+              ;;
+          esac
+          ;;
+      esac
+      _i=$((_i + 1))
+    done
+    if [ "$_bf_pend" = 1 ]; then
+      if [ "$_bf_mode" != t ]; then echo 0; return; fi
+      _bf_inbody=1
+      _bf_keep=0
+      if grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)" <<<"$(printf '%s' "$_l")"; then
+        _bf_keep=1
+      fi
+    fi
+  done <<< "$cmd"
+  if [ "$_bf_mode" != t ] || [ "$_bf_open" = 0 ]; then echo 0; return; fi
+  while [ "${_bf_k%"$_nl"}" != "$_bf_k" ]; do _bf_k="${_bf_k%"$_nl"}"; done
+  _bf_k="${_bf_k}${_nl}"
+  while [ "${_bf_ks%"$_nl"}" != "$_bf_ks" ]; do _bf_ks="${_bf_ks%"$_nl"}"; done
+  _bf_ks="${_bf_ks}${_nl}"
+  if [ "$_bf_ks" != "$_hd_raw" ]; then echo 0; return; fi
+  if grep -qxE 'sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs|system|popen|Popen|execSync|spawnSync|spawn|execFileSync|child_process|subprocess' <<<"$(printf '%s' "$cmd" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_' '\n')"; then
+    echo 0; return
+  fi
+  if [ "${1:-}" = guard ]; then
+    _bf_j=$(printf '%s' "$_bf_bodies" | sed -e :a -e '/\\$/N' -e 's/\\\n//' -e ta)
+    if grep -qE "\\\$[A-Za-z_{('\"]" <<<"$(printf '%s' "$_bf_j")"; then echo 0; return; fi
+    if grep -qxE 'cp|mv|install|ln|rsync|dd|tee|git|sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs' <<<"$(printf '%s' "$_bf_j" | tr -d "'\"\\\\" | tr -s '[:space:];&|()<>`=/' '\n')"; then
+      echo 0; return
+    fi
+  fi
+  printf '1\n%s' "$_bf_k"
+}
+
 navori_inert_live() {
 # A `$(…)`/backtick substitution outside single quotes RUNS: `git commit -m
 # "$(rm -rf ~)"` is an invocation wearing a message's clothes. This check must
@@ -4220,7 +4429,7 @@ navori_inert_live() {
 # Over-reading here only falls back to scanning the whole command, i.e. to the
 # pre-#462 behaviour: the safe side.
 _hd_whole=0
-if printf '%s' "$skeleton" | sed -E "s/'[^']*'//g" | grep -qE '\$\(|`'; then
+if grep -qE '\$\(|`' <<<"$(printf '%s' "$skeleton" | sed -E "s/'[^']*'//g")"; then
   _hd_whole=1
 else
   # Fast path, same idea as the `<<` one above: probe 2 costs two processes on
@@ -4228,7 +4437,7 @@ else
   # somewhere in the first place.
   case "$skeleton" in
     *'$('* | *'`'*)
-      if printf '%s' "$skeleton" | grep -oE '"[^"]*"' | grep -qE '\$\(|`'; then
+      if grep -qE '\$\(|`' <<<"$(printf '%s' "$skeleton" | grep -oE '"[^"]*"')"; then
         _hd_whole=1
       fi
       ;;
@@ -4256,6 +4465,8 @@ _hd_pre='(sudo|doas|env|command|nohup|timeout|time|nice|ionice|stdbuf|setsid)'
 _hd_pre="${_hd_pre}([[:space:]]+(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?"
 _hd_pre="${_hd_pre}|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|[0-9][^[:space:]]*))*[[:space:]]+"
 _hd_run='bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs'
+# The runners that read TEXT as shell, for `_hd_body_free` (0081): no interpreter of another language.
+_hd_run_shell="${_hd_run}|__navori_subst__"
 _hd_run="${_hd_run}|python[0-9.]*|node|deno|bun|perl|ruby|osascript|__navori_subst__"
 # Keywords that open a command position: `if bash x`, `! bash x`, `then bash x`, `do bash x`.
 _hd_exec='(^|[;&|])[[:space:]]*((!|if|while|until|then|do|else|elif)[[:space:]]+)*'
@@ -4266,6 +4477,7 @@ _hd_exec="${_hd_exec}(${_hd_pre})*"
 # Why catching the plain form is safe: a variable in command position is never a
 # legitimate WRITER, so the false-positive cost is ~0 and the declared frontier
 # stays complete — which is what the denylist trade-off rests on (#462).
+_hd_exec_shell="${_hd_exec}((${_hd_run_shell})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Za-z_])"
 _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Za-z_])"
 # The tell reads a NORMALIZED copy, never the raw skeleton: `_hd_exec` anchors on
 # `^`/`;&|`, so any wrapper between the boundary and the interpreter used to hide
@@ -4282,13 +4494,7 @@ _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Z
 # over-reads, which only fall back to the whole command: `echo "a; $(date)"` (unquoting exposes
 # the `;`) and a leading `v=$(node -v)` (the inner `node` follows the `VAR=` prefix).
 _hd_tell=0
-if printf '%s' "$skeleton" | sed -E \
-  -e 's/\$\(|\$\{|`/__navori_subst__ /g' \
-  -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
-  -e "s/\\\\([A-Za-z])/ \1/g" \
-  -e "s/[(){}]/ /g" \
-  -e "s/'([^']*)'/\1/g" \
-  -e 's/"([^"]*)"/\1/g' | grep -qE "$_hd_exec"; then
+if grep -qE "$_hd_exec" <<<"$(_hd_tell_text "$skeleton")"; then
   _hd_tell=1
 fi
 if [ "$_hd_whole" = 1 ] || [ "$_hd_tell" = 1 ]; then
@@ -4385,7 +4591,8 @@ navori_inert_skeleton
 #
 # IDENTIFIERS. `git config user.email` and the comma-separated env var `NAVORI_PERSONAL_IDS`
 # (entries shorter than 4 characters are ignored; one longer than 1024 characters, after
-# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded). No identifier resolvable → no verdict.
+# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded; so is a list of more
+# than 256 identifiers, git email included, reusing the generic "could not verify" text). No identifier resolvable → no verdict.
 # Matching is a case-insensitive literal (`grep -iF`) of each identifier plus its URL-encoded
 # forms (`@`→`%40`, `+`→`%2B`, space→`%20`/`+`).
 #
@@ -4406,6 +4613,9 @@ navori_inert_skeleton
 #     cannot be recalled; the message names the rule and the source, and the route is a generic identifier.
 #   - a check that could not complete after the gate matched: hard — fail closed, nothing was verified.
 _pii_nl=$'\n'
+# Most identifiers (git email included) one evaluation looks for; more is "could not verify".
+# MUST equal `MAX_IDS` in crates/navori-hooks/src/shell/pii_egress.rs.
+_pii_max_ids=256
 # `é` as two bytes: `${#_pii_mb}` is 1 in a multibyte locale and 2 in C.
 _pii_mb=$'\303\251'
 # 0 when line $1 is valid UTF-8 (what Rust's `str::from_utf8` accepts) and at most 4098 bytes
@@ -4463,13 +4673,15 @@ _pii_local() {
   return 1
 }
 
+# The array is appended by index from 1 (`_l[_n]=`), never `+=(…)`: bash 3.2 copies the whole array
+# on each `+=(…)` (#1906). Index 1 is the first element in zsh too; bash simply leaves 0 unset.
 # Subshell body, last step: resolve the identifiers (at most one fork, only for an external
 # request) and look for them in text $1. Exit 0 no hit · 41 hit on git user.email · 42 hit on
 # NAVORI_PERSONAL_IDS.
 navori_pii_verdict() {
-  local _texts="$1" _ids="" _email _v _line _src _l=()
+  local _texts="$1" _ids="" _email _v _line _src _l=() _n=0
   _email=$(git config user.email 2>/dev/null || true)
-  [ "${#_email}" -lt 4 ] || _l+=("g:${_email}")
+  [ "${#_email}" -lt 4 ] || { _n=$((_n + 1)); _l[_n]="g:${_email}"; }
   if [ -n "${NAVORI_PERSONAL_IDS:-}" ]; then
     # Byte-wise split (`LC_ALL=C` on `tr` and on `read`): BSD `tr` stops at an invalid byte in a
     # UTF-8 locale, and Bash 5.2's `read` swallows the newline after an incomplete sequence
@@ -4477,10 +4689,12 @@ navori_pii_verdict() {
     while LC_ALL=C IFS= read -r _v; do
       _v="${_v#"${_v%%[![:space:]]*}"}"
       _v="${_v%"${_v##*[![:space:]]}"}"
-      [ "${#_v}" -lt 4 ] || _l+=("e:${_v}")
+      [ "${#_v}" -lt 4 ] || { _n=$((_n + 1)); _l[_n]="e:${_v}"; }
     done <<<"$(printf '%s' "$NAVORI_PERSONAL_IDS" | LC_ALL=C tr ',' '\n')"
   fi
   [ "${#_l[@]}" -gt 0 ] || exit 0
+  # More than the cap: could not verify, before any grep (native: `MAX_IDS`, same value).
+  [ "${#_l[@]}" -le "$_pii_max_ids" ] || exit 1
   _ids=$(printf '%s\n' "${_l[@]}")
   # Multibyte locale: a line over the byte cap, or one that is not valid UTF-8, is "could not
   # verify" before anything is matched or cut (native: `pii_egress::verdict`, same order).
@@ -5813,6 +6027,8 @@ rm_quote="[\"']?"                     # ONE optional quote, either flavour
 rm_var='\$'                           # `$VAR`, `${VAR}` — any variable
 rm_home='~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?'
 rm_root='/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?'
+# Windows (Git Bash): a drive root `C:` `C:/` `C:\` `/c` `/c/*`, and the system trees below it.
+rm_drive='[a-zA-Z]:[/\\]?\*?|/[a-zA-Z]/?\*?|([a-zA-Z]:|/[a-zA-Z])[/\\](Windows|Users|ProgramData)([/\\][^[:space:]/\\]*)?'
 rm_tmp='/private(/tmp)?|/tmp'         # scratch root: the root itself, never a child
 # The CLOSING quote is part of the ending, not an afterthought: without it the
 # rule read `rm -rf "/"` as "root, then a character that is not the end of the
@@ -5833,7 +6049,7 @@ rm_run_post="(^|[[:space:]])rm[[:space:]]+(${rm_arg})*${rm_quote}${rm_var}[^<>&[
 # Split in two (#1117) so each block carries the message it deserves: a root /
 # home / system / scratch-root target has NO safe route; a variable target does.
 if printf '%s' "$segments_rm" \
-  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_tmp})${rm_end})"; then
+  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_drive}|${rm_tmp})${rm_end})"; then
   block "recursive rm over root / home / system / scratch root" rm-root
 fi
 if printf '%s' "$segments_rm" \
@@ -6018,7 +6234,38 @@ if [ -n "${nv_project_dir:-}" ]; then
   # Strip a trailing slash before escaping: a trailing `/` would otherwise
   # need a doubled `//` to line up with `/${managed_path}` below and silently
   # stop matching (round 2 review, informational note 1).
-  cpd_literal=$(printf '%s' "${nv_project_dir%/}" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g')
+  # A Windows drive project is also spelled C:/x and /c/x (Git Bash): every spelling is matched,
+  # like `project_spellings` in the Rust twin. A Unix project has the one spelling.
+  cpd_base=${nv_project_dir%/}
+  cpd_forms=$cpd_base
+  cpd_drive=
+  case $cpd_base in
+    /[A-Za-z]|/[A-Za-z]/*)
+      # Parameter expansion only: the hook's tools are sed, tr, grep and awk (no cut, no paste).
+      cpd_tail=${cpd_base#??}
+      cpd_letter=${cpd_base#/}
+      cpd_letter=${cpd_letter%"${cpd_letter#?}"}
+      cpd_drive="$(printf '%s' "$cpd_letter" | tr 'a-z' 'A-Z'):${cpd_tail:-/}" ;;
+  esac
+  cpd_slashed=$(printf '%s' "$cpd_base" | sed -E -e 's#\\#/#g' -e 's#^//\?/##')
+  if [ -z "$cpd_drive" ]; then
+    case $cpd_slashed in [A-Za-z]:/*) cpd_drive=$cpd_slashed ;; esac
+  fi
+  if [ -n "$cpd_drive" ]; then
+    cpd_msys="/$(printf '%s' "${cpd_drive%%:*}" | tr 'A-Z' 'a-z')${cpd_drive#??}"
+    for cpd_form in "$cpd_drive" "$cpd_slashed" "$cpd_msys"; do
+      case "
+$cpd_forms
+" in
+        *"
+$cpd_form
+"*) ;;
+        *) cpd_forms="$cpd_forms
+$cpd_form" ;;
+      esac
+    done
+  fi
+  cpd_literal=$(printf '%s\n' "$cpd_forms" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g' | tr '\n' '|' | sed 's#|$##')
   if [ "$nv_engine" = codex ]; then
     # The UNRESOLVED command substitution text itself — the exact form
     # `.codex/config.toml` uses for every hook command (build-config-toml.ts)
@@ -6030,8 +6277,20 @@ if [ -n "${nv_project_dir:-}" ]; then
     unresolved_prefix='\$\{?(CLAUDE_PROJECT_DIR|PWD)\}?|\$(\(|[[:space:]])pwd\)'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
-  if printf '%s' "$scan" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
-    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
+  # A Windows project: the same file is also written 'C:\proj\x', C:\\proj\\x, //?/C:/proj/x,
+  # /c/proj//x or /c/proj/./x. Fold those spellings in the ORIGINAL text (a backslash run to /, the
+  # //?/ prefix, // runs and /./) and rebuild the scan and the segments from it: `scan` has already
+  # turned each backslash into a space. Like `fold_windows_spellings` in the Rust twin. A Unix
+  # project is matched as it is.
+  scan_6b=$scan
+  segments_6b=$segments
+  if [ -n "$cpd_drive" ]; then
+    live_6b=$(printf '%s' "$live" | sed -E -e 's#\\+([^\\])#/\1#g' -e 's#//\?/##g' -e ':f' -e 's#//+#/#g' -e 's#/\./#/#g' -e 'tf')
+    scan_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$scan")
+    segments_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$segments")
+  fi
+  if printf '%s' "$scan_6b" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
+    || printf '%s' "$segments_6b" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
     block "$managed_rewrite_msg" managed-rewrite
   fi
 fi
@@ -6076,11 +6335,23 @@ fi
 # Paths are lexical against the tool cwd. Command-local directory changes,
 # dynamic operands and arbitrary filesystem aliases are outside this seatbelt.
 navori_copy_dest_safe() {
+  # NV_COPY_WINHOST=1 only on a Windows host (Git Bash, MSYS, Cygwin): only there is an MSYS root
+  # such as /c/proj a drive path; on Unix it is an ordinary directory.
+  nv_cd_winhost=0
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) nv_cd_winhost=1 ;; esac
   LC_ALL=C NV_COPY_ROOT=${nv_project_dir:-} NV_COPY_CWD="$(payload_field cwd)" \
-    NV_COPY_OWNED="$nv_owned_paths" awk '
+    NV_COPY_WINHOST=$nv_cd_winhost NV_COPY_OWNED="$nv_owned_paths" awk '
   function slashes(p) { if (windows) gsub(/\\/, "/", p); return p }
+  # Windows spellings of one path folded to the drive form: the //?/ verbatim prefix dropped, an
+  # MSYS /c/x turned into C:/x. Only in Windows mode.
+  function driveform(p) {
+    if (!windows) return p
+    if (substr(p,1,4) == "//?/") p = substr(p,5)
+    if (p ~ /^\/[A-Za-z](\/|$)/) p = toupper(substr(p,2,1)) ":" (length(p) > 2 ? substr(p,3) : "/")
+    return p
+  }
   function norm(p, context,    n,a,i,k,out) {
-    p = slashes(p)
+    p = driveform(slashes(p))
     if (index(p, "${CLAUDE_PROJECT_DIR}") == 1)
       p = root substr(p, 22)
     else if (index(p, "$CLAUDE_PROJECT_DIR") == 1)
@@ -6288,8 +6559,8 @@ navori_copy_dest_safe() {
     if (root == "") root = ENVIRON["PWD"]
     # Backslashes are separators only for Windows roots; on Unix they may
     # be literal filename characters inside shell quotes.
-    windows = (root ~ /^[A-Za-z]:/ || substr(root,1,2) == "\\\\")
-    root = slashes(root); cwd = slashes(ENVIRON["NV_COPY_CWD"])
+    windows = (root ~ /^[A-Za-z]:/ || substr(root,1,2) == "\\\\" || (ENVIRON["NV_COPY_WINHOST"] == "1" && root ~ /^\/[A-Za-z](\/|$)/))
+    root = driveform(slashes(root)); cwd = driveform(slashes(ENVIRON["NV_COPY_CWD"]))
     # Use the same conservative spelling when Claude supplies the lexical root.
     if (root ~ /^\/(var|tmp)(\/|$)/) root = "/private" root
     if (cwd == "") cwd = root
@@ -6415,9 +6686,18 @@ if [ "$nv_owned_paths" != "-" ]; then
   navori_copy_dest_safe || nv_cd_rc=$?
   # Unparseable and nothing runs (the tell): retry once on the skeleton, inert heredoc bodies
   # elided, so a body's apostrophe is not paired as a quote (#2009). Its verdict replaces the first.
-  if [ "$nv_cd_rc" = 3 ] && [ "$_hd_copy_retry" = 1 ] && [ "$live" != "$live_copy" ]; then
-    nv_cd_rc=0
-    live="$live_copy" navori_copy_dest_safe || nv_cd_rc=$?
+  # Also when an interpreter heredoc is body-free (0081): extents confirmed, no shell, copy verb or `$`.
+  if [ "$nv_cd_rc" = 3 ] && [ "$live" != "$live_copy" ]; then
+    _hd_retry=""
+    if [ "$_hd_copy_retry" = 1 ]; then
+      _hd_retry="$live_copy"
+    elif _hd_body_free guard; then
+      _hd_retry="$_hd_bf_raw"
+    fi
+    if [ -n "$_hd_retry" ]; then
+      nv_cd_rc=0
+      live="$_hd_retry" navori_copy_dest_safe || nv_cd_rc=$?
+    fi
   fi
   if [ "$nv_cd_rc" = 3 ]; then
     # Same verdict, honest reason: the quoting was unparseable (#1557), not a confirmed rewrite.
@@ -8252,6 +8532,8 @@ navori_pr_agent=$(payload_field agent_id)
 navori_pr_scrubbed() {
   navori_pr_index=${GIT_INDEX_FILE:-}
   case "$navori_pr_index" in ''|/*) ;; *) navori_pr_index="$PWD/$navori_pr_index" ;; esac
+  # In a worktree reached by `cd` (spec 0082 R5) an index file of the hook's directory means nothing.
+  [ -z "$navori_pr_dir" ] || navori_pr_index=''
   env \
     -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS \
     -u GIT_CONFIG_COUNT -u GIT_OBJECT_DIRECTORY -u GIT_DIR -u GIT_WORK_TREE \
@@ -8261,16 +8543,58 @@ navori_pr_scrubbed() {
     ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
     "$@"
 }
+navori_pr_dir=''
+navori_pr_body=$cmd
+# Spec 0082 R5: a FIRST segment `cd <path> &&` is accepted only when <path> is absolute and literal
+# (only A-Za-z0-9._/@+=,-, no `..`) and its canonical form is a worktree of the repository the hook
+# runs in (an entry of `git worktree list --porcelain`, canonicalized too). It then sets
+# `navori_pr_dir` (canonical) and `navori_pr_body` (the rest); the gate probes run in that directory.
+# Every other `cd` stays in the body, where `navori_pr_companion_ok` refuses it. Same as the native
+# `lead_cd` and `worktree_dir`.
+navori_pr_canon() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
+navori_pr_split_cd() {
+  nv_cd_re='^[[:space:]]*cd[[:space:]]+(/[A-Za-z0-9._/@+=,-]+)[[:space:]]*&&'
+  [[ "$cmd" =~ $nv_cd_re ]] || return 0
+  nv_cd_path=${BASH_REMATCH[1]}
+  case "$nv_cd_path" in *..*) return 0 ;; esac
+  nv_cd_rest=${cmd#"${BASH_REMATCH[0]}"}
+  nv_cd_real=$(navori_pr_canon "$nv_cd_path") || return 0
+  [ -n "$nv_cd_real" ] || return 0
+  nv_cd_list=$(navori_pr_scrubbed git worktree list --porcelain 2>/dev/null) || return 0
+  while IFS= read -r nv_cd_line; do
+    case "$nv_cd_line" in
+      'worktree '*)
+        nv_cd_wt=$(navori_pr_canon "${nv_cd_line#worktree }") || continue
+        if [ "$nv_cd_wt" = "$nv_cd_real" ]; then
+          navori_pr_dir=$nv_cd_real
+          navori_pr_body=$nv_cd_rest
+          return 0
+        fi
+        ;;
+    esac
+  done <<EOF
+$nv_cd_list
+EOF
+  return 0
+}
+# Runs the command in the worktree reached by the leading `cd`, or here.
+navori_pr_in_dir() {
+  if [ -n "$navori_pr_dir" ]; then
+    (cd -- "$navori_pr_dir" && "$@")
+  else
+    "$@"
+  fi
+}
 navori_pr_full_green() {
   command -v navori >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
+  navori_pr_in_dir navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
 }
 # Spec 0076 R3: a green `fast` for the clean tree (working tree, index and record agree) whose index
 # is also HEAD's tree: a PR publishes HEAD. Same reading as the native `fast_green`.
 navori_pr_fast_green() {
   command -v navori >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
+  navori_pr_in_dir navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
+  navori_pr_in_dir navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
 }
 # Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
 # (always resolved: an absent key renders its default `pr`) and the PR target. Unrendered, they stay
@@ -8290,7 +8614,7 @@ navori_pr_draft_form() {
     *) return 1 ;;
   esac
   case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
-  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E \
     -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
     -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
@@ -8345,7 +8669,8 @@ EOF
 }
 # Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
 # `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter (`tail`,
-# `head`, `cat`). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the branch
+# `head`, `cat`), or a read-only `gh pr view` (no `--web`/`-w`, no `-R`/`--repo`, no URL, also inside a
+# short-flag cluster). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the branch
 # asks. Same list as the native `companion_ok`.
 navori_pr_companion_ok() {
   nv_w=()
@@ -8361,8 +8686,43 @@ EOF
       esac
       ;;
     tail | head | cat) return 0 ;;
+    gh)
+      [ "${nv_w[1]:-}" = pr ] && [ "${nv_w[2]:-}" = view ] || return 1
+      for nv_a in "${nv_w[@]:3}"; do
+        case "$nv_a" in
+          --web* | --repo*) return 1 ;;
+          --*) ;;
+          -*[wR]*) return 1 ;;
+          *://*) return 1 ;;
+        esac
+      done
+      return 0
+      ;;
   esac
   return 1
+}
+# Succeeds only when the body is ONE `gh pr create` segment at a segment start plus allowed companions,
+# with no quote, `$`, backtick, backslash or parenthesis left once quoted spans are blanked: the chain
+# cannot change the repo or cwd. Gates the full-green pass after a `cd` into a worktree. Same reading
+# as the native `lone_create_chain`.
+navori_pr_create_chain() {
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
+  nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
+  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//'2>&1'/ }
+  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
+  nv_count=0
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+create ]]; then
+      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
+      nv_count=$((nv_count + 1))
+    elif ! navori_pr_companion_ok "$nv_seg"; then
+      return 1
+    fi
+  done <<EOF
+$nv_s
+EOF
+  [ "$nv_count" = 1 ]
 }
 # `gh pr ready`/`gh pr edit` (spec 0076 R9): succeeds only at delivery `pr`/`merge` (or unset) for ONE
 # such segment with no repo flag or URL (`:` in any token), no segment that changes the repo or cwd,
@@ -8372,7 +8732,7 @@ navori_pr_edit_form() {
     pr | merge) ;;
     *) return 1 ;;
   esac
-  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
   case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
   nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
@@ -8427,6 +8787,12 @@ EOF
 navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
 navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
+# Main session only: a subagent never passes, so the split (a `git` call) is skipped for it.
+[ -n "$navori_pr_agent" ] || navori_pr_split_cd
+# A leading `cd` that is not a worktree of this repo is not covered by the green of this directory.
+navori_pr_stray_cd=0
+nv_cd_first='^[[:space:]]*cd[[:space:]]'
+[ -n "$navori_pr_dir" ] || ! [[ "$cmd" =~ $nv_cd_first ]] || navori_pr_stray_cd=1
 # Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
 navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
 if [ "$navori_pr_creates" = 0 ]; then
@@ -8435,7 +8801,7 @@ if [ "$navori_pr_creates" = 0 ]; then
   fi
   navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
 fi
-if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
+if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && [ "$navori_pr_stray_cd" = 0 ] && { [ -z "$navori_pr_dir" ] || navori_pr_create_chain; } && navori_pr_full_green; then
   exit 0
 fi
 # Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast
@@ -11578,6 +11944,55 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   else
     add "Branch: ${branch}  (base: ${base})"
   fi
+  # Spec 0082 R7: a linked worktree cut before `autonomy` landed carries a navori.config.json
+  # without the key the main checkout declares, so autonomy silently does not apply here.
+  # Local files and one git call only; any missing fact prints nothing (fail-open). The three
+  # rev-parse lines must be exactly git-dir, git-common-dir and toplevel; a linked worktree
+  # is the one whose git-dir differs from the common dir, and the main checkout is the common
+  # dir's parent. node decides on both configs at once: a top-level key, the first
+  # integration branch (charset-checked, else `dev`), and the empty string for everything else.
+  if command -v node >/dev/null 2>&1; then
+    wt_facts=$(git rev-parse --git-dir --git-common-dir --show-toplevel 2>/dev/null) || wt_facts=""
+    wt_gitdir=${wt_facts%%$'\n'*}
+    wt_rest=${wt_facts#*$'\n'}
+    wt_common=${wt_rest%%$'\n'*}
+    wt_top=${wt_rest#*$'\n'}
+    if [ "$wt_rest" != "$wt_facts" ] && [ "$wt_top" != "$wt_rest" ] \
+      && [ "${wt_top#*$'\n'}" = "$wt_top" ] && [ "$wt_gitdir" != "$wt_common" ]; then
+      case "$wt_common" in
+        /*/.git)
+          wt_branch=$(node -e '
+const fs = require("fs");
+const read = (p) => { try { const o = JSON.parse(fs.readFileSync(p, "utf8")); return o !== null && typeof o === "object" && !Array.isArray(o) ? o : null; } catch { return null; } };
+const has = (o) => Object.prototype.hasOwnProperty.call(o, "autonomy");
+const cur = read(process.argv[1]);
+const main = read(process.argv[2]);
+if (cur && main && !has(cur) && has(main)) {
+  const a = main.autonomy;
+  const b = a !== null && typeof a === "object" && Array.isArray(a.integrationBranches) ? a.integrationBranches[0] : undefined;
+  process.stdout.write(typeof b === "string" && /^[A-Za-z0-9._\/-]+$/.test(b) ? b : "dev");
+}
+' "${wt_top}/navori.config.json" "${wt_common%/.git}/navori.config.json" 2>/dev/null) || wt_branch=""
+          # Issue #2166: the advice only helps when the local origin/<branch> ref (no fetch) declares
+          # the key; read after the on-disk gap, so the common path costs nothing extra.
+          if [ -n "$wt_branch" ]; then
+            wt_origin=$(git show "origin/${wt_branch}:navori.config.json" 2>/dev/null) || wt_origin=""
+            wt_declared=$(printf '%s' "$wt_origin" | node -e '
+let t = "";
+process.stdin.on("data", (c) => { t += c; }).on("end", () => {
+  try { const o = JSON.parse(t); if (o !== null && typeof o === "object" && !Array.isArray(o) && Object.prototype.hasOwnProperty.call(o, "autonomy")) process.stdout.write("1"); } catch {}
+});
+' 2>/dev/null) || wt_declared=""
+            [ "$wt_declared" = 1 ] || wt_branch=""
+          fi
+          if [ -n "$wt_branch" ]; then
+            add_bounded "[navori] la autonomía NO se aplica en este worktree: su navori.config.json no tiene la clave autonomy y el checkout principal sí la declara. Haz merge de origin/${wt_branch} en esta rama." \
+              "[navori] worktree sin la clave autonomy del checkout principal: haz merge de origin/${wt_branch} en esta rama."
+          fi
+          ;;
+      esac
+    fi
+  fi
   log=$(git log --oneline -15 2>/dev/null || true)
   if [ -n "$log" ]; then
     # Bounded since spec 0019: the doctrine blocks are sized to fill the pot,
@@ -14387,9 +14802,10 @@ The Atlassian/Rovo MCP remains the fallback if `acli` fails or is unavailable.
 - **Session start:** engram's `SessionStart` hook covers `startup`/`clear`/`compact`, not `resume`. Where memory is already injected, `mem_context` only re-fetches it. Where it is NOT — a resumed session or a host with no startup hook (e.g. Codex) — that call IS the memory startup and it's the mandatory first step.
 - Before decomposing: `mem_search` the ticket's keywords with `response_format: "compact"`; `mem_get_observation` for the full body. Read a prior decision before dispatching the `implementer`.
 - After each decision: `mem_save` with a descriptive `title`, a stable `topic_key`, and `type` from `decision, architecture, bugfix, pattern, config, discovery`. If a memory contradicts the code, fix it with `mem_update`.
+- **A memory write goes alone:** no other tool calls in that response (in auto mode engram's hook rewrites its input and voids its siblings' review). Several memory calls together are fine.
 - **`mem_save` fails with `multiple active runtime sessions match the current project and directory`**: upstream bug, not your content. Use the CLI: `engram save "<title>" "<content>" --project <project> --type <type> --topic <topic_key>`.
 - `mem_session_summary` is mandatory before closing — exempt only under **lean close** — with a **descriptive `title`** plus `goal`, `discoveries`, `accomplished`, `next_steps`, `relevant_files`. It is the **same redaction** as the closeout's `history.md` entry — write it once and reuse that text for both destinations (one travels in git, the other crosses repos).
-- **Curation at close:** in the same turn as the summary — never a separate pass — consolidate duplicates and fix contradicted memories, never durable decisions.
+- **Curation at close:** during work memory only saves: a `mem_save` that returns `judgment_required` stays pending, with no `mem_judge` mid-task. In the same turn as the summary — never a separate pass — judge the pending conflicts, consolidate duplicates and fix contradicted memories, never durable decisions.
 - **Lean close**: the summary and the curation step are exempt; `mem_save` is not.
 - **Auto Memory vs. engram**: Auto Memory holds personal preferences; engram holds durable knowledge. Never write the same fact to both.
 <!-- /navori:managed id="engram-orchestrator-extension" -->

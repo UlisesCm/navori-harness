@@ -14,8 +14,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { expandHookIncludes } from "../render/hook-includes.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
 import {
   hookRegistration,
   minimalConfig,
@@ -875,7 +875,12 @@ describe.runIf(runsBash)("routing-watch.sh — acceptance evidence lane (spec 00
       chmodSync(join(dir, "run.sh"), 0o755);
       symlinkSync("a.txt", join(dir, "link"));
       execFileSync("git", ["-C", dir, "add", "-A"], { stdio: "ignore" });
-      execFileSync("git", ["-C", dir, "commit", "-qm", "init"], { stdio: "ignore" });
+      // No detached `git maintenance` racing `laneTemplate.copy()` (issue #2148).
+      execFileSync(
+        "git",
+        ["-C", dir, "-c", "maintenance.auto=false", "-c", "gc.auto=0", "commit", "-qm", "init"],
+        { stdio: "ignore" },
+      );
     });
   });
   afterAll(() => laneTemplate.dispose());

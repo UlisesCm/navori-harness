@@ -1003,7 +1003,8 @@ requirements through `quality-attributes`. Neither replaces this verdict.
 `auditor` **challenges** in fresh context (or the orchestrator, with `auditor` off) — falsify, never
 propose or polish. The orchestrator **decides**: READY / CONCERNS / BLOCKED, always its call
 regardless of who proposed or challenged — synthesis is never delegated. With planning tiers on, at
-level 2 the user picks among the surviving options before that verdict.
+level 2 a chooser picks among the surviving options before that verdict, following `navori plan
+classify`'s `Approval:` line: the orchestrator for a score-only level 2, the user when a floor applies.
 
 ## The three failures this exists to prevent
 
@@ -1868,6 +1869,7 @@ Level 0/1 without critical area: you run in the background over the delivered co
 3. **Re-review** (a previous `review_<feature>.md` exists): From round 2 on read the prior `review_<feature>.md` (are its issues resolved?) and the delta in `impl_<feature>.md`; re-open `solution_<scope>.md` only on a prior `SPEC_MISS` or design finding, or when the delta touches files outside the prior diff. Don't re-review unchanged code; the Coverage table stays required on the signing round. A previous `APPROVED` whose diff only moved through a later edit is the **delta re-sign** below.
 4. Apply `.claude/skills/verify-before-done/SKILL.md` to every `[x]` that depends on evidence: verify it yourself, never from the implementer's report; a gate result may come from `navori gate probe --full` or the review gate, which reuse a cached green for the same bytes and mark it cached. Still review the diff yourself. The gate runs **in Pass 2**, never on a diff Pass 1 rejects.
 5. **Closing cycle** (spec deliveries only): when the encargo reads `spec: <spec> E<n> M<n>` and this is a delivery's closing milestone, read the whole delivery diff (`git diff "origin/main"`; the Setup 3 narrowing does not apply), run `navori spec check <spec> --json` (must be `"ok":true`) and the full gate (Pass 2) over those bytes, even with `qualityGate.ci`. The receipt is then the main session's reusable verdict (via the `publish` skill).
+6. **Batch** (`batch/<area>`): review the delta `navori receipt batch <feature> --member <slug>=<branch>` prints and how the branches interact.
 
 ### Pass 1 — Spec compliance
 
@@ -1929,7 +1931,7 @@ Only after `APPROVED` and the sealed sidecar (below), run the command below with
 navori receipt sign --feature <feature> --target main --dir .navori/state/handoffs --json
 ```
 
-Continue only on `"status":"ok"`; any other output is an error and no receipt is handed off. `CHANGES_REQUESTED` never signs.
+Continue only on `"status":"ok"`; any other output is an error and no receipt is handed off. `CHANGES_REQUESTED` never signs. A full sign needs `navori gate full` run in THIS worktree over the signed bytes; the literal chain or split steps leave no record: sign `--gate-ran ci` or report `BLOCKED`.
 
 ### Delta re-sign (post-APPROVED)
 
@@ -2215,9 +2217,9 @@ Never return the report's content in chat. The orchestrator reads it from disk.
 
 
 ===== FILE: .pi/extensions/navori.ts =====
-// navori:managed-file id="pi-extension" hash="<HASH>"
+// navori:managed-file id="pi-extension" hash="7b2e7da78fccb6a53f9f294706a0b0ee15667f33f655f024aa8474d336dda6a5"
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
@@ -2826,6 +2828,37 @@ function holdsFeature(checkout: string, feature: string): boolean {
   return ["workplan_" + feature + ".json", "impl_" + feature + ".json", "impl_" + feature + ".md",
     "review_" + feature + ".json", "review_" + feature + ".md"].some((name) => existsSync(join(checkout, HANDOFF_DIR, name)));
 }
+/** Physical path of the worktree the checkout's impl handoff registers (json "worktree", md "- Worktree:"); undefined when none is readable. */
+function registeredWorktree(checkout: string, feature: string): string | undefined {
+  try {
+    const json = join(checkout, HANDOFF_DIR, "impl_" + feature + ".json");
+    if (existsSync(json)) {
+      const parsed: unknown = JSON.parse(readFileSync(json, "utf8"));
+      return isRecord(parsed) && typeof parsed.worktree === "string" ? realPath(parsed.worktree) : undefined;
+    }
+    const md = join(checkout, HANDOFF_DIR, "impl_" + feature + ".md");
+    if (!existsSync(md)) return undefined;
+    const path = /^- Worktree: (\/[^\n]+)$/m.exec(readFileSync(md, "utf8"))?.[1]?.trim();
+    return path ? realPath(path) : undefined;
+  } catch { return undefined; }
+}
+/**
+ * Moves every <kind>_<feature>.* file of the session checkout's handoff dir into worktree's (#2159). Refuses, moving
+ * nothing, when any of them already exists there; a rename never copies, so no second copy is left behind.
+ */
+function moveFeatureState(checkout: string, worktree: string, feature: string): void {
+  const from = join(checkout, HANDOFF_DIR);
+  const to = join(worktree, HANDOFF_DIR);
+  const own = (name: string): boolean => /^[a-z]+_/.test(name) && name.startsWith(feature + ".", name.indexOf("_") + 1);
+  const names = readdirSync(from).filter((name) => own(name));
+  const clash = names.filter((name) => existsSync(join(to, name)));
+  if (clash.length) {
+    throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree " + worktree
+      + " (" + clash.join(", ") + "); the session checkout's copy is extra: archive it, or start the session in the worktree");
+  }
+  mkdirSync(to, { recursive: true });
+  for (const name of names) renameSync(join(from, name), join(to, name));
+}
 /**
  * Linked worktrees under .claude/worktrees that git itself ties to this checkout's repository, proven by the two-way
  * link it keeps: the worktree's .git file names <root>/.git/worktrees/<id>, whose gitdir names that .git file back.
@@ -2890,6 +2923,13 @@ function featureCheckout(cwd: string, feature: string): string {
     if (owners.length) {
       throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree "
         + owners.join(", ") + "; the session checkout's copy is extra: archive it, or start the session in the worktree");
+    }
+    // #2159: a child working in the registered worktree seals its review there, so the feature's state moves there
+    // once and is created, validated and sealed in that one directory from then on.
+    const registered = registeredWorktree(cwd, feature);
+    if (registered && linkedWorktrees(cwd).includes(registered)) {
+      moveFeatureState(cwd, registered, feature);
+      return registered;
     }
     return cwd;
   }
@@ -6686,6 +6726,13 @@ navori_inert_skeleton() {
 #     `… && make build` sitting next to a prose heredoc back into a full scan —
 #     back into the exact false positive #462 exists to kill. Same class as the
 #     `sh -c` / `eval` limitation the header states: a seatbelt, not a sandbox.
+#     ACCEPTED FRONTIER of the body-free retry (`_hd_body_free`, 0081): an interpreter
+#     (`perl`, `python`, `node`…) that spawns a shell through an OBFUSCATED name
+#     (`chr(115)+chr(104)`; a plain `system`, `popen`, `Popen`, `spawn*`, `exec*Sync`,
+#     `child_process` or `subprocess` anywhere in the command also keeps the body visible)
+#     on a file an inert body wrote, and backtick obfuscation
+#     inside such a file. A plain `sh`, `bash`, `eval`… anywhere in the command
+#     (quotes and backslashes dropped) keeps the body visible.
 #   · a `<<` that merely sits inside a string (`echo "a << b"`) — it opens no
 #     heredoc, so it can never be used to swallow the next real command. A line
 #     whose quotes do not pair up (`echo "a \" << EOF"`) counts as a NON-opener
@@ -6802,8 +6849,7 @@ while [ "$_hd_scan" = 1 ] && LC_ALL=C IFS= read -r _line; do
   # Writing a SCRIPT is not documenting: keep `cat > run.sh <<'EOF'` visible.
   # Case-INSENSITIVE (`-i`): macOS ships a case-insensitive filesystem, so
   # `cat > /tmp/p.SH` writes and runs the same file as `p.sh`.
-  if printf '%s' "$_line" \
-    | grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)"; then
+  if grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)" <<<"$(printf '%s' "$_line")"; then
     _hd_inert=0
   fi
 done <<< "$cmd"
@@ -6822,6 +6868,208 @@ else
 fi
 }
 
+# The normalized copy the tell reads (see the comment above its use in `navori_inert_live`).
+_hd_tell_text() {
+  printf '%s' "$1" | sed -E \
+    -e 's/\$\(|\$\{|`/__navori_subst__ /g' \
+    -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
+    -e "s/\\\\([A-Za-z])/ \1/g" \
+    -e "s/[(){}]/ /g" \
+    -e "s/'([^']*)'/\1/g" \
+    -e 's/"([^"]*)"/\1/g'
+}
+
+# BODY-FREE (0081). A narrower retry than the tell: `python3 - <<'EOF'` runs its body as PYTHON,
+# not shell, so an apostrophe in it must not make the whole command unreadable. Sets `_hd_bf` to
+# the elided skeleton and returns 0 only when ALL hold, else returns 1 and callers read `live`:
+#   1. the SHELL-only tell is false (`_hd_exec_shell`: shells, `source|eval|exec|xargs`, a
+#      substitution, a path or a variable in command position; no other interpreter);
+#   2. an independent left-to-right read of the raw command (`_hd_bf_scan`) finds every heredoc
+#      opener at top level with a QUOTED delimiter and agrees with the skeleton on what is kept;
+#   3. no token of the whole command (quotes and backslashes dropped) is a shell or loader, so
+#      `perl -e "system(qq(sh f))"` and `os.system("sh f")` keep their body visible;
+#   4. with `$1` = guard: the bodies hold no copy verb (or `git`) and no `$` indirection; a pure
+#      wrapper (`env`, `sudo`, `time`...) copies nothing without a verb or a `$`.
+# The scanner is a char loop, so it runs only on the retry paths that ask for it.
+_hd_body_free() {
+  _hd_bf=""
+  case "$cmd" in
+    *'<<'*) ;;
+    *) return 1 ;;
+  esac
+  _hd_bf_raw=""
+  _bf_out=$(LC_ALL=C; _hd_bf_scan "${1:-}")
+  if [ "${_bf_out%%"$_nl"*}" != 1 ]; then
+    return 1
+  fi
+  _bf_all="${_bf_out#*"$_nl"}${_nl}"
+  _bf_el=$(printf '%s' "$_bf_all" | sed -E \
+    -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)'[^']*'/\1\2 ''/g" \
+    -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)\"[^\"]*\"/\1\2 \"\"/g")
+  if grep -qE "$_hd_exec_shell" <<<"$(_hd_tell_text "$_bf_el")"; then
+    return 1
+  fi
+  _hd_bf="$_bf_el"
+  _hd_bf_raw="$_bf_all"
+  return 0
+}
+
+# Prints 1 and then the kept-all text (every body elided) when conditions 2-4 of `_hd_body_free`
+# hold, 0 otherwise. Run in a subshell, C locale. The agreement check compares the kept lines plus
+# the bodies the skeleton keeps (an opener line naming a script file) with `_hd_raw`.
+_hd_bf_scan() {
+  _bf_tab=$'\t'
+  _bf_mode=t
+  _bf_inbody=0
+  _bf_delim=""
+  _bf_dash=0
+  _bf_open=0
+  _bf_total=0
+  _bf_k=""
+  _bf_ks=""
+  _bf_keep=0
+  _bf_bodies=""
+  while IFS= read -r _l; do
+    if [ "$_bf_inbody" = 1 ]; then
+      _bf_t="$_l"
+      if [ "$_bf_dash" = 1 ]; then
+        _bf_t="${_l#"${_l%%[!"$_bf_tab"]*}"}"
+      fi
+      if [ "$_bf_t" = "$_bf_delim" ]; then
+        _bf_inbody=0
+      else
+        _bf_bodies="${_bf_bodies}${_l}${_nl}"
+        if [ "$_bf_keep" = 1 ]; then _bf_ks="${_bf_ks}${_l}${_nl}"; fi
+      fi
+      continue
+    fi
+    _bf_total=$((_bf_total + ${#_l} + 1))
+    if [ "$_bf_total" -gt 8192 ]; then echo 0; return; fi
+    case "$_l" in
+      *'`'* | *'$('* | *'${'* | *'$['*) echo 0; return ;;
+    esac
+    _bf_k="${_bf_k}${_l}${_nl}"
+    _bf_ks="${_bf_ks}${_l}${_nl}"
+    _bf_pend=0
+    _i=0
+    _n=${#_l}
+    while [ "$_i" -lt "$_n" ]; do
+      _c="${_l:$_i:1}"
+      _d="${_l:$((_i + 1)):1}"
+      case "$_bf_mode" in
+        s | d | a)
+          if [ "$_c" = '<' ] && [ "$_d" = '<' ]; then echo 0; return; fi
+          if [ "$_c" = '\' ] && [ "$_bf_mode" != s ]; then
+            _i=$((_i + 2))
+            continue
+          fi
+          if { [ "$_bf_mode" = d ] && [ "$_c" = '"' ]; } || { [ "$_bf_mode" != d ] && [ "$_c" = "'" ]; }; then
+            _bf_mode=t
+          fi
+          ;;
+        *)
+          case "$_c" in
+            '\')
+              if [ $((_i + 1)) -ge "$_n" ] && [ "$_bf_pend" = 1 ]; then echo 0; return; fi
+              _i=$((_i + 2))
+              continue
+              ;;
+            "'") _bf_mode=s ;;
+            '"') _bf_mode=d ;;
+            '$')
+              if [ "$_d" = "'" ]; then
+                _bf_mode=a
+                _i=$((_i + 1))
+              fi
+              ;;
+            '#')
+              _p=' '
+              if [ "$_i" -gt 0 ]; then _p="${_l:$((_i - 1)):1}"; fi
+              case "$_p" in
+                ' ' | "$_bf_tab" | ';' | '&' | '|' | '(' | ')')
+                  _i=$_n
+                  continue
+                  ;;
+              esac
+              ;;
+            '<')
+              if [ "$_d" = '<' ]; then
+                if [ "$_bf_pend" = 1 ]; then echo 0; return; fi
+                _j=$((_i + 2))
+                if [ "${_l:$_j:1}" = '<' ]; then echo 0; return; fi
+                _bf_dash=0
+                if [ "${_l:$_j:1}" = '-' ]; then
+                  _bf_dash=1
+                  _j=$((_j + 1))
+                fi
+                while [ "${_l:$_j:1}" = ' ' ] || [ "${_l:$_j:1}" = "$_bf_tab" ]; do
+                  _j=$((_j + 1))
+                done
+                _q="${_l:$_j:1}"
+                case "$_q" in
+                  "'" | '"' | '\') _j=$((_j + 1)) ;;
+                  *) echo 0; return ;;
+                esac
+                case "${_l:$_j:1}" in
+                  [A-Za-z_]) ;;
+                  *) echo 0; return ;;
+                esac
+                _w=""
+                while :; do
+                  _ch="${_l:$_j:1}"
+                  case "$_ch" in
+                    [A-Za-z0-9_]) _w="${_w}${_ch}"; _j=$((_j + 1)) ;;
+                    *) break ;;
+                  esac
+                done
+                if [ "$_q" != '\' ]; then
+                  if [ "${_l:$_j:1}" != "$_q" ]; then echo 0; return; fi
+                  _j=$((_j + 1))
+                fi
+                case "${_l:$_j:1}" in
+                  '' | ' ' | "$_bf_tab" | ';' | '&' | '|' | '(' | ')' | '<' | '>') ;;
+                  *) echo 0; return ;;
+                esac
+                _bf_pend=1
+                _bf_delim="$_w"
+                _bf_open=$((_bf_open + 1))
+                _i=$_j
+                continue
+              fi
+              ;;
+          esac
+          ;;
+      esac
+      _i=$((_i + 1))
+    done
+    if [ "$_bf_pend" = 1 ]; then
+      if [ "$_bf_mode" != t ]; then echo 0; return; fi
+      _bf_inbody=1
+      _bf_keep=0
+      if grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)" <<<"$(printf '%s' "$_l")"; then
+        _bf_keep=1
+      fi
+    fi
+  done <<< "$cmd"
+  if [ "$_bf_mode" != t ] || [ "$_bf_open" = 0 ]; then echo 0; return; fi
+  while [ "${_bf_k%"$_nl"}" != "$_bf_k" ]; do _bf_k="${_bf_k%"$_nl"}"; done
+  _bf_k="${_bf_k}${_nl}"
+  while [ "${_bf_ks%"$_nl"}" != "$_bf_ks" ]; do _bf_ks="${_bf_ks%"$_nl"}"; done
+  _bf_ks="${_bf_ks}${_nl}"
+  if [ "$_bf_ks" != "$_hd_raw" ]; then echo 0; return; fi
+  if grep -qxE 'sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs|system|popen|Popen|execSync|spawnSync|spawn|execFileSync|child_process|subprocess' <<<"$(printf '%s' "$cmd" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_' '\n')"; then
+    echo 0; return
+  fi
+  if [ "${1:-}" = guard ]; then
+    _bf_j=$(printf '%s' "$_bf_bodies" | sed -e :a -e '/\\$/N' -e 's/\\\n//' -e ta)
+    if grep -qE "\\\$[A-Za-z_{('\"]" <<<"$(printf '%s' "$_bf_j")"; then echo 0; return; fi
+    if grep -qxE 'cp|mv|install|ln|rsync|dd|tee|git|sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs' <<<"$(printf '%s' "$_bf_j" | tr -d "'\"\\\\" | tr -s '[:space:];&|()<>`=/' '\n')"; then
+      echo 0; return
+    fi
+  fi
+  printf '1\n%s' "$_bf_k"
+}
+
 navori_inert_live() {
 # A `$(…)`/backtick substitution outside single quotes RUNS: `git commit -m
 # "$(rm -rf ~)"` is an invocation wearing a message's clothes. This check must
@@ -6838,7 +7086,7 @@ navori_inert_live() {
 # Over-reading here only falls back to scanning the whole command, i.e. to the
 # pre-#462 behaviour: the safe side.
 _hd_whole=0
-if printf '%s' "$skeleton" | sed -E "s/'[^']*'//g" | grep -qE '\$\(|`'; then
+if grep -qE '\$\(|`' <<<"$(printf '%s' "$skeleton" | sed -E "s/'[^']*'//g")"; then
   _hd_whole=1
 else
   # Fast path, same idea as the `<<` one above: probe 2 costs two processes on
@@ -6846,7 +7094,7 @@ else
   # somewhere in the first place.
   case "$skeleton" in
     *'$('* | *'`'*)
-      if printf '%s' "$skeleton" | grep -oE '"[^"]*"' | grep -qE '\$\(|`'; then
+      if grep -qE '\$\(|`' <<<"$(printf '%s' "$skeleton" | grep -oE '"[^"]*"')"; then
         _hd_whole=1
       fi
       ;;
@@ -6874,6 +7122,8 @@ _hd_pre='(sudo|doas|env|command|nohup|timeout|time|nice|ionice|stdbuf|setsid)'
 _hd_pre="${_hd_pre}([[:space:]]+(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?"
 _hd_pre="${_hd_pre}|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|[0-9][^[:space:]]*))*[[:space:]]+"
 _hd_run='bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs'
+# The runners that read TEXT as shell, for `_hd_body_free` (0081): no interpreter of another language.
+_hd_run_shell="${_hd_run}|__navori_subst__"
 _hd_run="${_hd_run}|python[0-9.]*|node|deno|bun|perl|ruby|osascript|__navori_subst__"
 # Keywords that open a command position: `if bash x`, `! bash x`, `then bash x`, `do bash x`.
 _hd_exec='(^|[;&|])[[:space:]]*((!|if|while|until|then|do|else|elif)[[:space:]]+)*'
@@ -6884,6 +7134,7 @@ _hd_exec="${_hd_exec}(${_hd_pre})*"
 # Why catching the plain form is safe: a variable in command position is never a
 # legitimate WRITER, so the false-positive cost is ~0 and the declared frontier
 # stays complete — which is what the denylist trade-off rests on (#462).
+_hd_exec_shell="${_hd_exec}((${_hd_run_shell})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Za-z_])"
 _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Za-z_])"
 # The tell reads a NORMALIZED copy, never the raw skeleton: `_hd_exec` anchors on
 # `^`/`;&|`, so any wrapper between the boundary and the interpreter used to hide
@@ -6900,13 +7151,7 @@ _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Z
 # over-reads, which only fall back to the whole command: `echo "a; $(date)"` (unquoting exposes
 # the `;`) and a leading `v=$(node -v)` (the inner `node` follows the `VAR=` prefix).
 _hd_tell=0
-if printf '%s' "$skeleton" | sed -E \
-  -e 's/\$\(|\$\{|`/__navori_subst__ /g' \
-  -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
-  -e "s/\\\\([A-Za-z])/ \1/g" \
-  -e "s/[(){}]/ /g" \
-  -e "s/'([^']*)'/\1/g" \
-  -e 's/"([^"]*)"/\1/g' | grep -qE "$_hd_exec"; then
+if grep -qE "$_hd_exec" <<<"$(_hd_tell_text "$skeleton")"; then
   _hd_tell=1
 fi
 if [ "$_hd_whole" = 1 ] || [ "$_hd_tell" = 1 ]; then
@@ -7003,7 +7248,8 @@ navori_inert_skeleton
 #
 # IDENTIFIERS. `git config user.email` and the comma-separated env var `NAVORI_PERSONAL_IDS`
 # (entries shorter than 4 characters are ignored; one longer than 1024 characters, after
-# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded). No identifier resolvable → no verdict.
+# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded; so is a list of more
+# than 256 identifiers, git email included, reusing the generic "could not verify" text). No identifier resolvable → no verdict.
 # Matching is a case-insensitive literal (`grep -iF`) of each identifier plus its URL-encoded
 # forms (`@`→`%40`, `+`→`%2B`, space→`%20`/`+`).
 #
@@ -7024,6 +7270,9 @@ navori_inert_skeleton
 #     cannot be recalled; the message names the rule and the source, and the route is a generic identifier.
 #   - a check that could not complete after the gate matched: hard — fail closed, nothing was verified.
 _pii_nl=$'\n'
+# Most identifiers (git email included) one evaluation looks for; more is "could not verify".
+# MUST equal `MAX_IDS` in crates/navori-hooks/src/shell/pii_egress.rs.
+_pii_max_ids=256
 # `é` as two bytes: `${#_pii_mb}` is 1 in a multibyte locale and 2 in C.
 _pii_mb=$'\303\251'
 # 0 when line $1 is valid UTF-8 (what Rust's `str::from_utf8` accepts) and at most 4098 bytes
@@ -7081,13 +7330,15 @@ _pii_local() {
   return 1
 }
 
+# The array is appended by index from 1 (`_l[_n]=`), never `+=(…)`: bash 3.2 copies the whole array
+# on each `+=(…)` (#1906). Index 1 is the first element in zsh too; bash simply leaves 0 unset.
 # Subshell body, last step: resolve the identifiers (at most one fork, only for an external
 # request) and look for them in text $1. Exit 0 no hit · 41 hit on git user.email · 42 hit on
 # NAVORI_PERSONAL_IDS.
 navori_pii_verdict() {
-  local _texts="$1" _ids="" _email _v _line _src _l=()
+  local _texts="$1" _ids="" _email _v _line _src _l=() _n=0
   _email=$(git config user.email 2>/dev/null || true)
-  [ "${#_email}" -lt 4 ] || _l+=("g:${_email}")
+  [ "${#_email}" -lt 4 ] || { _n=$((_n + 1)); _l[_n]="g:${_email}"; }
   if [ -n "${NAVORI_PERSONAL_IDS:-}" ]; then
     # Byte-wise split (`LC_ALL=C` on `tr` and on `read`): BSD `tr` stops at an invalid byte in a
     # UTF-8 locale, and Bash 5.2's `read` swallows the newline after an incomplete sequence
@@ -7095,10 +7346,12 @@ navori_pii_verdict() {
     while LC_ALL=C IFS= read -r _v; do
       _v="${_v#"${_v%%[![:space:]]*}"}"
       _v="${_v%"${_v##*[![:space:]]}"}"
-      [ "${#_v}" -lt 4 ] || _l+=("e:${_v}")
+      [ "${#_v}" -lt 4 ] || { _n=$((_n + 1)); _l[_n]="e:${_v}"; }
     done <<<"$(printf '%s' "$NAVORI_PERSONAL_IDS" | LC_ALL=C tr ',' '\n')"
   fi
   [ "${#_l[@]}" -gt 0 ] || exit 0
+  # More than the cap: could not verify, before any grep (native: `MAX_IDS`, same value).
+  [ "${#_l[@]}" -le "$_pii_max_ids" ] || exit 1
   _ids=$(printf '%s\n' "${_l[@]}")
   # Multibyte locale: a line over the byte cap, or one that is not valid UTF-8, is "could not
   # verify" before anything is matched or cut (native: `pii_egress::verdict`, same order).
@@ -8431,6 +8684,8 @@ rm_quote="[\"']?"                     # ONE optional quote, either flavour
 rm_var='\$'                           # `$VAR`, `${VAR}` — any variable
 rm_home='~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?'
 rm_root='/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?'
+# Windows (Git Bash): a drive root `C:` `C:/` `C:\` `/c` `/c/*`, and the system trees below it.
+rm_drive='[a-zA-Z]:[/\\]?\*?|/[a-zA-Z]/?\*?|([a-zA-Z]:|/[a-zA-Z])[/\\](Windows|Users|ProgramData)([/\\][^[:space:]/\\]*)?'
 rm_tmp='/private(/tmp)?|/tmp'         # scratch root: the root itself, never a child
 # The CLOSING quote is part of the ending, not an afterthought: without it the
 # rule read `rm -rf "/"` as "root, then a character that is not the end of the
@@ -8451,7 +8706,7 @@ rm_run_post="(^|[[:space:]])rm[[:space:]]+(${rm_arg})*${rm_quote}${rm_var}[^<>&[
 # Split in two (#1117) so each block carries the message it deserves: a root /
 # home / system / scratch-root target has NO safe route; a variable target does.
 if printf '%s' "$segments_rm" \
-  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_tmp})${rm_end})"; then
+  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_drive}|${rm_tmp})${rm_end})"; then
   block "recursive rm over root / home / system / scratch root" rm-root
 fi
 if printf '%s' "$segments_rm" \
@@ -8636,7 +8891,38 @@ if [ -n "${nv_project_dir:-}" ]; then
   # Strip a trailing slash before escaping: a trailing `/` would otherwise
   # need a doubled `//` to line up with `/${managed_path}` below and silently
   # stop matching (round 2 review, informational note 1).
-  cpd_literal=$(printf '%s' "${nv_project_dir%/}" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g')
+  # A Windows drive project is also spelled C:/x and /c/x (Git Bash): every spelling is matched,
+  # like `project_spellings` in the Rust twin. A Unix project has the one spelling.
+  cpd_base=${nv_project_dir%/}
+  cpd_forms=$cpd_base
+  cpd_drive=
+  case $cpd_base in
+    /[A-Za-z]|/[A-Za-z]/*)
+      # Parameter expansion only: the hook's tools are sed, tr, grep and awk (no cut, no paste).
+      cpd_tail=${cpd_base#??}
+      cpd_letter=${cpd_base#/}
+      cpd_letter=${cpd_letter%"${cpd_letter#?}"}
+      cpd_drive="$(printf '%s' "$cpd_letter" | tr 'a-z' 'A-Z'):${cpd_tail:-/}" ;;
+  esac
+  cpd_slashed=$(printf '%s' "$cpd_base" | sed -E -e 's#\\#/#g' -e 's#^//\?/##')
+  if [ -z "$cpd_drive" ]; then
+    case $cpd_slashed in [A-Za-z]:/*) cpd_drive=$cpd_slashed ;; esac
+  fi
+  if [ -n "$cpd_drive" ]; then
+    cpd_msys="/$(printf '%s' "${cpd_drive%%:*}" | tr 'A-Z' 'a-z')${cpd_drive#??}"
+    for cpd_form in "$cpd_drive" "$cpd_slashed" "$cpd_msys"; do
+      case "
+$cpd_forms
+" in
+        *"
+$cpd_form
+"*) ;;
+        *) cpd_forms="$cpd_forms
+$cpd_form" ;;
+      esac
+    done
+  fi
+  cpd_literal=$(printf '%s\n' "$cpd_forms" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g' | tr '\n' '|' | sed 's#|$##')
   if [ "$nv_engine" = codex ]; then
     # The UNRESOLVED command substitution text itself — the exact form
     # `.codex/config.toml` uses for every hook command (build-config-toml.ts)
@@ -8648,8 +8934,20 @@ if [ -n "${nv_project_dir:-}" ]; then
     unresolved_prefix='\$\{?(CLAUDE_PROJECT_DIR|PWD)\}?|\$(\(|[[:space:]])pwd\)'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
-  if printf '%s' "$scan" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
-    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
+  # A Windows project: the same file is also written 'C:\proj\x', C:\\proj\\x, //?/C:/proj/x,
+  # /c/proj//x or /c/proj/./x. Fold those spellings in the ORIGINAL text (a backslash run to /, the
+  # //?/ prefix, // runs and /./) and rebuild the scan and the segments from it: `scan` has already
+  # turned each backslash into a space. Like `fold_windows_spellings` in the Rust twin. A Unix
+  # project is matched as it is.
+  scan_6b=$scan
+  segments_6b=$segments
+  if [ -n "$cpd_drive" ]; then
+    live_6b=$(printf '%s' "$live" | sed -E -e 's#\\+([^\\])#/\1#g' -e 's#//\?/##g' -e ':f' -e 's#//+#/#g' -e 's#/\./#/#g' -e 'tf')
+    scan_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$scan")
+    segments_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$segments")
+  fi
+  if printf '%s' "$scan_6b" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
+    || printf '%s' "$segments_6b" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
     block "$managed_rewrite_msg" managed-rewrite
   fi
 fi
@@ -8694,11 +8992,23 @@ fi
 # Paths are lexical against the tool cwd. Command-local directory changes,
 # dynamic operands and arbitrary filesystem aliases are outside this seatbelt.
 navori_copy_dest_safe() {
+  # NV_COPY_WINHOST=1 only on a Windows host (Git Bash, MSYS, Cygwin): only there is an MSYS root
+  # such as /c/proj a drive path; on Unix it is an ordinary directory.
+  nv_cd_winhost=0
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) nv_cd_winhost=1 ;; esac
   LC_ALL=C NV_COPY_ROOT=${nv_project_dir:-} NV_COPY_CWD="$(payload_field cwd)" \
-    NV_COPY_OWNED="$nv_owned_paths" awk '
+    NV_COPY_WINHOST=$nv_cd_winhost NV_COPY_OWNED="$nv_owned_paths" awk '
   function slashes(p) { if (windows) gsub(/\\/, "/", p); return p }
+  # Windows spellings of one path folded to the drive form: the //?/ verbatim prefix dropped, an
+  # MSYS /c/x turned into C:/x. Only in Windows mode.
+  function driveform(p) {
+    if (!windows) return p
+    if (substr(p,1,4) == "//?/") p = substr(p,5)
+    if (p ~ /^\/[A-Za-z](\/|$)/) p = toupper(substr(p,2,1)) ":" (length(p) > 2 ? substr(p,3) : "/")
+    return p
+  }
   function norm(p, context,    n,a,i,k,out) {
-    p = slashes(p)
+    p = driveform(slashes(p))
     if (index(p, "${CLAUDE_PROJECT_DIR}") == 1)
       p = root substr(p, 22)
     else if (index(p, "$CLAUDE_PROJECT_DIR") == 1)
@@ -8906,8 +9216,8 @@ navori_copy_dest_safe() {
     if (root == "") root = ENVIRON["PWD"]
     # Backslashes are separators only for Windows roots; on Unix they may
     # be literal filename characters inside shell quotes.
-    windows = (root ~ /^[A-Za-z]:/ || substr(root,1,2) == "\\\\")
-    root = slashes(root); cwd = slashes(ENVIRON["NV_COPY_CWD"])
+    windows = (root ~ /^[A-Za-z]:/ || substr(root,1,2) == "\\\\" || (ENVIRON["NV_COPY_WINHOST"] == "1" && root ~ /^\/[A-Za-z](\/|$)/))
+    root = driveform(slashes(root)); cwd = driveform(slashes(ENVIRON["NV_COPY_CWD"]))
     # Use the same conservative spelling when Claude supplies the lexical root.
     if (root ~ /^\/(var|tmp)(\/|$)/) root = "/private" root
     if (cwd == "") cwd = root
@@ -9033,9 +9343,18 @@ if [ "$nv_owned_paths" != "-" ]; then
   navori_copy_dest_safe || nv_cd_rc=$?
   # Unparseable and nothing runs (the tell): retry once on the skeleton, inert heredoc bodies
   # elided, so a body's apostrophe is not paired as a quote (#2009). Its verdict replaces the first.
-  if [ "$nv_cd_rc" = 3 ] && [ "$_hd_copy_retry" = 1 ] && [ "$live" != "$live_copy" ]; then
-    nv_cd_rc=0
-    live="$live_copy" navori_copy_dest_safe || nv_cd_rc=$?
+  # Also when an interpreter heredoc is body-free (0081): extents confirmed, no shell, copy verb or `$`.
+  if [ "$nv_cd_rc" = 3 ] && [ "$live" != "$live_copy" ]; then
+    _hd_retry=""
+    if [ "$_hd_copy_retry" = 1 ]; then
+      _hd_retry="$live_copy"
+    elif _hd_body_free guard; then
+      _hd_retry="$_hd_bf_raw"
+    fi
+    if [ -n "$_hd_retry" ]; then
+      nv_cd_rc=0
+      live="$_hd_retry" navori_copy_dest_safe || nv_cd_rc=$?
+    fi
   fi
   if [ "$nv_cd_rc" = 3 ]; then
     # Same verdict, honest reason: the quoting was unparseable (#1557), not a confirmed rewrite.
@@ -10870,6 +11189,8 @@ navori_pr_agent=$(payload_field agent_id)
 navori_pr_scrubbed() {
   navori_pr_index=${GIT_INDEX_FILE:-}
   case "$navori_pr_index" in ''|/*) ;; *) navori_pr_index="$PWD/$navori_pr_index" ;; esac
+  # In a worktree reached by `cd` (spec 0082 R5) an index file of the hook's directory means nothing.
+  [ -z "$navori_pr_dir" ] || navori_pr_index=''
   env \
     -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS \
     -u GIT_CONFIG_COUNT -u GIT_OBJECT_DIRECTORY -u GIT_DIR -u GIT_WORK_TREE \
@@ -10879,16 +11200,58 @@ navori_pr_scrubbed() {
     ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
     "$@"
 }
+navori_pr_dir=''
+navori_pr_body=$cmd
+# Spec 0082 R5: a FIRST segment `cd <path> &&` is accepted only when <path> is absolute and literal
+# (only A-Za-z0-9._/@+=,-, no `..`) and its canonical form is a worktree of the repository the hook
+# runs in (an entry of `git worktree list --porcelain`, canonicalized too). It then sets
+# `navori_pr_dir` (canonical) and `navori_pr_body` (the rest); the gate probes run in that directory.
+# Every other `cd` stays in the body, where `navori_pr_companion_ok` refuses it. Same as the native
+# `lead_cd` and `worktree_dir`.
+navori_pr_canon() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
+navori_pr_split_cd() {
+  nv_cd_re='^[[:space:]]*cd[[:space:]]+(/[A-Za-z0-9._/@+=,-]+)[[:space:]]*&&'
+  [[ "$cmd" =~ $nv_cd_re ]] || return 0
+  nv_cd_path=${BASH_REMATCH[1]}
+  case "$nv_cd_path" in *..*) return 0 ;; esac
+  nv_cd_rest=${cmd#"${BASH_REMATCH[0]}"}
+  nv_cd_real=$(navori_pr_canon "$nv_cd_path") || return 0
+  [ -n "$nv_cd_real" ] || return 0
+  nv_cd_list=$(navori_pr_scrubbed git worktree list --porcelain 2>/dev/null) || return 0
+  while IFS= read -r nv_cd_line; do
+    case "$nv_cd_line" in
+      'worktree '*)
+        nv_cd_wt=$(navori_pr_canon "${nv_cd_line#worktree }") || continue
+        if [ "$nv_cd_wt" = "$nv_cd_real" ]; then
+          navori_pr_dir=$nv_cd_real
+          navori_pr_body=$nv_cd_rest
+          return 0
+        fi
+        ;;
+    esac
+  done <<EOF
+$nv_cd_list
+EOF
+  return 0
+}
+# Runs the command in the worktree reached by the leading `cd`, or here.
+navori_pr_in_dir() {
+  if [ -n "$navori_pr_dir" ]; then
+    (cd -- "$navori_pr_dir" && "$@")
+  else
+    "$@"
+  fi
+}
 navori_pr_full_green() {
   command -v navori >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
+  navori_pr_in_dir navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
 }
 # Spec 0076 R3: a green `fast` for the clean tree (working tree, index and record agree) whose index
 # is also HEAD's tree: a PR publishes HEAD. Same reading as the native `fast_green`.
 navori_pr_fast_green() {
   command -v navori >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
-  navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
+  navori_pr_in_dir navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
+  navori_pr_in_dir navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
 }
 # Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
 # (always resolved: an absent key renders its default `pr`) and the PR target. Unrendered, they stay
@@ -10908,7 +11271,7 @@ navori_pr_draft_form() {
     *) return 1 ;;
   esac
   case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
-  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E \
     -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
     -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
@@ -10963,7 +11326,8 @@ EOF
 }
 # Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
 # `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter (`tail`,
-# `head`, `cat`). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the branch
+# `head`, `cat`), or a read-only `gh pr view` (no `--web`/`-w`, no `-R`/`--repo`, no URL, also inside a
+# short-flag cluster). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the branch
 # asks. Same list as the native `companion_ok`.
 navori_pr_companion_ok() {
   nv_w=()
@@ -10979,8 +11343,43 @@ EOF
       esac
       ;;
     tail | head | cat) return 0 ;;
+    gh)
+      [ "${nv_w[1]:-}" = pr ] && [ "${nv_w[2]:-}" = view ] || return 1
+      for nv_a in "${nv_w[@]:3}"; do
+        case "$nv_a" in
+          --web* | --repo*) return 1 ;;
+          --*) ;;
+          -*[wR]*) return 1 ;;
+          *://*) return 1 ;;
+        esac
+      done
+      return 0
+      ;;
   esac
   return 1
+}
+# Succeeds only when the body is ONE `gh pr create` segment at a segment start plus allowed companions,
+# with no quote, `$`, backtick, backslash or parenthesis left once quoted spans are blanked: the chain
+# cannot change the repo or cwd. Gates the full-green pass after a `cd` into a worktree. Same reading
+# as the native `lone_create_chain`.
+navori_pr_create_chain() {
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
+  nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
+  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//'2>&1'/ }
+  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
+  nv_count=0
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+create ]]; then
+      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
+      nv_count=$((nv_count + 1))
+    elif ! navori_pr_companion_ok "$nv_seg"; then
+      return 1
+    fi
+  done <<EOF
+$nv_s
+EOF
+  [ "$nv_count" = 1 ]
 }
 # `gh pr ready`/`gh pr edit` (spec 0076 R9): succeeds only at delivery `pr`/`merge` (or unset) for ONE
 # such segment with no repo flag or URL (`:` in any token), no segment that changes the repo or cwd,
@@ -10990,7 +11389,7 @@ navori_pr_edit_form() {
     pr | merge) ;;
     *) return 1 ;;
   esac
-  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=${navori_pr_body//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
   case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
   nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
@@ -11045,6 +11444,12 @@ EOF
 navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
 navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
+# Main session only: a subagent never passes, so the split (a `git` call) is skipped for it.
+[ -n "$navori_pr_agent" ] || navori_pr_split_cd
+# A leading `cd` that is not a worktree of this repo is not covered by the green of this directory.
+navori_pr_stray_cd=0
+nv_cd_first='^[[:space:]]*cd[[:space:]]'
+[ -n "$navori_pr_dir" ] || ! [[ "$cmd" =~ $nv_cd_first ]] || navori_pr_stray_cd=1
 # Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
 navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
 if [ "$navori_pr_creates" = 0 ]; then
@@ -11053,7 +11458,7 @@ if [ "$navori_pr_creates" = 0 ]; then
   fi
   navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
 fi
-if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
+if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && [ "$navori_pr_stray_cd" = 0 ] && { [ -z "$navori_pr_dir" ] || navori_pr_create_chain; } && navori_pr_full_green; then
   exit 0
 fi
 # Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast
@@ -12985,6 +13390,13 @@ navori_inert_skeleton() {
 #     `… && make build` sitting next to a prose heredoc back into a full scan —
 #     back into the exact false positive #462 exists to kill. Same class as the
 #     `sh -c` / `eval` limitation the header states: a seatbelt, not a sandbox.
+#     ACCEPTED FRONTIER of the body-free retry (`_hd_body_free`, 0081): an interpreter
+#     (`perl`, `python`, `node`…) that spawns a shell through an OBFUSCATED name
+#     (`chr(115)+chr(104)`; a plain `system`, `popen`, `Popen`, `spawn*`, `exec*Sync`,
+#     `child_process` or `subprocess` anywhere in the command also keeps the body visible)
+#     on a file an inert body wrote, and backtick obfuscation
+#     inside such a file. A plain `sh`, `bash`, `eval`… anywhere in the command
+#     (quotes and backslashes dropped) keeps the body visible.
 #   · a `<<` that merely sits inside a string (`echo "a << b"`) — it opens no
 #     heredoc, so it can never be used to swallow the next real command. A line
 #     whose quotes do not pair up (`echo "a \" << EOF"`) counts as a NON-opener
@@ -13101,8 +13513,7 @@ while [ "$_hd_scan" = 1 ] && LC_ALL=C IFS= read -r _line; do
   # Writing a SCRIPT is not documenting: keep `cat > run.sh <<'EOF'` visible.
   # Case-INSENSITIVE (`-i`): macOS ships a case-insensitive filesystem, so
   # `cat > /tmp/p.SH` writes and runs the same file as `p.sh`.
-  if printf '%s' "$_line" \
-    | grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)"; then
+  if grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)" <<<"$(printf '%s' "$_line")"; then
     _hd_inert=0
   fi
 done <<< "$cmd"
@@ -13121,6 +13532,208 @@ else
 fi
 }
 
+# The normalized copy the tell reads (see the comment above its use in `navori_inert_live`).
+_hd_tell_text() {
+  printf '%s' "$1" | sed -E \
+    -e 's/\$\(|\$\{|`/__navori_subst__ /g' \
+    -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
+    -e "s/\\\\([A-Za-z])/ \1/g" \
+    -e "s/[(){}]/ /g" \
+    -e "s/'([^']*)'/\1/g" \
+    -e 's/"([^"]*)"/\1/g'
+}
+
+# BODY-FREE (0081). A narrower retry than the tell: `python3 - <<'EOF'` runs its body as PYTHON,
+# not shell, so an apostrophe in it must not make the whole command unreadable. Sets `_hd_bf` to
+# the elided skeleton and returns 0 only when ALL hold, else returns 1 and callers read `live`:
+#   1. the SHELL-only tell is false (`_hd_exec_shell`: shells, `source|eval|exec|xargs`, a
+#      substitution, a path or a variable in command position; no other interpreter);
+#   2. an independent left-to-right read of the raw command (`_hd_bf_scan`) finds every heredoc
+#      opener at top level with a QUOTED delimiter and agrees with the skeleton on what is kept;
+#   3. no token of the whole command (quotes and backslashes dropped) is a shell or loader, so
+#      `perl -e "system(qq(sh f))"` and `os.system("sh f")` keep their body visible;
+#   4. with `$1` = guard: the bodies hold no copy verb (or `git`) and no `$` indirection; a pure
+#      wrapper (`env`, `sudo`, `time`...) copies nothing without a verb or a `$`.
+# The scanner is a char loop, so it runs only on the retry paths that ask for it.
+_hd_body_free() {
+  _hd_bf=""
+  case "$cmd" in
+    *'<<'*) ;;
+    *) return 1 ;;
+  esac
+  _hd_bf_raw=""
+  _bf_out=$(LC_ALL=C; _hd_bf_scan "${1:-}")
+  if [ "${_bf_out%%"$_nl"*}" != 1 ]; then
+    return 1
+  fi
+  _bf_all="${_bf_out#*"$_nl"}${_nl}"
+  _bf_el=$(printf '%s' "$_bf_all" | sed -E \
+    -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)'[^']*'/\1\2 ''/g" \
+    -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)\"[^\"]*\"/\1\2 \"\"/g")
+  if grep -qE "$_hd_exec_shell" <<<"$(_hd_tell_text "$_bf_el")"; then
+    return 1
+  fi
+  _hd_bf="$_bf_el"
+  _hd_bf_raw="$_bf_all"
+  return 0
+}
+
+# Prints 1 and then the kept-all text (every body elided) when conditions 2-4 of `_hd_body_free`
+# hold, 0 otherwise. Run in a subshell, C locale. The agreement check compares the kept lines plus
+# the bodies the skeleton keeps (an opener line naming a script file) with `_hd_raw`.
+_hd_bf_scan() {
+  _bf_tab=$'\t'
+  _bf_mode=t
+  _bf_inbody=0
+  _bf_delim=""
+  _bf_dash=0
+  _bf_open=0
+  _bf_total=0
+  _bf_k=""
+  _bf_ks=""
+  _bf_keep=0
+  _bf_bodies=""
+  while IFS= read -r _l; do
+    if [ "$_bf_inbody" = 1 ]; then
+      _bf_t="$_l"
+      if [ "$_bf_dash" = 1 ]; then
+        _bf_t="${_l#"${_l%%[!"$_bf_tab"]*}"}"
+      fi
+      if [ "$_bf_t" = "$_bf_delim" ]; then
+        _bf_inbody=0
+      else
+        _bf_bodies="${_bf_bodies}${_l}${_nl}"
+        if [ "$_bf_keep" = 1 ]; then _bf_ks="${_bf_ks}${_l}${_nl}"; fi
+      fi
+      continue
+    fi
+    _bf_total=$((_bf_total + ${#_l} + 1))
+    if [ "$_bf_total" -gt 8192 ]; then echo 0; return; fi
+    case "$_l" in
+      *'`'* | *'$('* | *'${'* | *'$['*) echo 0; return ;;
+    esac
+    _bf_k="${_bf_k}${_l}${_nl}"
+    _bf_ks="${_bf_ks}${_l}${_nl}"
+    _bf_pend=0
+    _i=0
+    _n=${#_l}
+    while [ "$_i" -lt "$_n" ]; do
+      _c="${_l:$_i:1}"
+      _d="${_l:$((_i + 1)):1}"
+      case "$_bf_mode" in
+        s | d | a)
+          if [ "$_c" = '<' ] && [ "$_d" = '<' ]; then echo 0; return; fi
+          if [ "$_c" = '\' ] && [ "$_bf_mode" != s ]; then
+            _i=$((_i + 2))
+            continue
+          fi
+          if { [ "$_bf_mode" = d ] && [ "$_c" = '"' ]; } || { [ "$_bf_mode" != d ] && [ "$_c" = "'" ]; }; then
+            _bf_mode=t
+          fi
+          ;;
+        *)
+          case "$_c" in
+            '\')
+              if [ $((_i + 1)) -ge "$_n" ] && [ "$_bf_pend" = 1 ]; then echo 0; return; fi
+              _i=$((_i + 2))
+              continue
+              ;;
+            "'") _bf_mode=s ;;
+            '"') _bf_mode=d ;;
+            '$')
+              if [ "$_d" = "'" ]; then
+                _bf_mode=a
+                _i=$((_i + 1))
+              fi
+              ;;
+            '#')
+              _p=' '
+              if [ "$_i" -gt 0 ]; then _p="${_l:$((_i - 1)):1}"; fi
+              case "$_p" in
+                ' ' | "$_bf_tab" | ';' | '&' | '|' | '(' | ')')
+                  _i=$_n
+                  continue
+                  ;;
+              esac
+              ;;
+            '<')
+              if [ "$_d" = '<' ]; then
+                if [ "$_bf_pend" = 1 ]; then echo 0; return; fi
+                _j=$((_i + 2))
+                if [ "${_l:$_j:1}" = '<' ]; then echo 0; return; fi
+                _bf_dash=0
+                if [ "${_l:$_j:1}" = '-' ]; then
+                  _bf_dash=1
+                  _j=$((_j + 1))
+                fi
+                while [ "${_l:$_j:1}" = ' ' ] || [ "${_l:$_j:1}" = "$_bf_tab" ]; do
+                  _j=$((_j + 1))
+                done
+                _q="${_l:$_j:1}"
+                case "$_q" in
+                  "'" | '"' | '\') _j=$((_j + 1)) ;;
+                  *) echo 0; return ;;
+                esac
+                case "${_l:$_j:1}" in
+                  [A-Za-z_]) ;;
+                  *) echo 0; return ;;
+                esac
+                _w=""
+                while :; do
+                  _ch="${_l:$_j:1}"
+                  case "$_ch" in
+                    [A-Za-z0-9_]) _w="${_w}${_ch}"; _j=$((_j + 1)) ;;
+                    *) break ;;
+                  esac
+                done
+                if [ "$_q" != '\' ]; then
+                  if [ "${_l:$_j:1}" != "$_q" ]; then echo 0; return; fi
+                  _j=$((_j + 1))
+                fi
+                case "${_l:$_j:1}" in
+                  '' | ' ' | "$_bf_tab" | ';' | '&' | '|' | '(' | ')' | '<' | '>') ;;
+                  *) echo 0; return ;;
+                esac
+                _bf_pend=1
+                _bf_delim="$_w"
+                _bf_open=$((_bf_open + 1))
+                _i=$_j
+                continue
+              fi
+              ;;
+          esac
+          ;;
+      esac
+      _i=$((_i + 1))
+    done
+    if [ "$_bf_pend" = 1 ]; then
+      if [ "$_bf_mode" != t ]; then echo 0; return; fi
+      _bf_inbody=1
+      _bf_keep=0
+      if grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)" <<<"$(printf '%s' "$_l")"; then
+        _bf_keep=1
+      fi
+    fi
+  done <<< "$cmd"
+  if [ "$_bf_mode" != t ] || [ "$_bf_open" = 0 ]; then echo 0; return; fi
+  while [ "${_bf_k%"$_nl"}" != "$_bf_k" ]; do _bf_k="${_bf_k%"$_nl"}"; done
+  _bf_k="${_bf_k}${_nl}"
+  while [ "${_bf_ks%"$_nl"}" != "$_bf_ks" ]; do _bf_ks="${_bf_ks%"$_nl"}"; done
+  _bf_ks="${_bf_ks}${_nl}"
+  if [ "$_bf_ks" != "$_hd_raw" ]; then echo 0; return; fi
+  if grep -qxE 'sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs|system|popen|Popen|execSync|spawnSync|spawn|execFileSync|child_process|subprocess' <<<"$(printf '%s' "$cmd" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_' '\n')"; then
+    echo 0; return
+  fi
+  if [ "${1:-}" = guard ]; then
+    _bf_j=$(printf '%s' "$_bf_bodies" | sed -e :a -e '/\\$/N' -e 's/\\\n//' -e ta)
+    if grep -qE "\\\$[A-Za-z_{('\"]" <<<"$(printf '%s' "$_bf_j")"; then echo 0; return; fi
+    if grep -qxE 'cp|mv|install|ln|rsync|dd|tee|git|sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs' <<<"$(printf '%s' "$_bf_j" | tr -d "'\"\\\\" | tr -s '[:space:];&|()<>`=/' '\n')"; then
+      echo 0; return
+    fi
+  fi
+  printf '1\n%s' "$_bf_k"
+}
+
 navori_inert_live() {
 # A `$(…)`/backtick substitution outside single quotes RUNS: `git commit -m
 # "$(rm -rf ~)"` is an invocation wearing a message's clothes. This check must
@@ -13137,7 +13750,7 @@ navori_inert_live() {
 # Over-reading here only falls back to scanning the whole command, i.e. to the
 # pre-#462 behaviour: the safe side.
 _hd_whole=0
-if printf '%s' "$skeleton" | sed -E "s/'[^']*'//g" | grep -qE '\$\(|`'; then
+if grep -qE '\$\(|`' <<<"$(printf '%s' "$skeleton" | sed -E "s/'[^']*'//g")"; then
   _hd_whole=1
 else
   # Fast path, same idea as the `<<` one above: probe 2 costs two processes on
@@ -13145,7 +13758,7 @@ else
   # somewhere in the first place.
   case "$skeleton" in
     *'$('* | *'`'*)
-      if printf '%s' "$skeleton" | grep -oE '"[^"]*"' | grep -qE '\$\(|`'; then
+      if grep -qE '\$\(|`' <<<"$(printf '%s' "$skeleton" | grep -oE '"[^"]*"')"; then
         _hd_whole=1
       fi
       ;;
@@ -13173,6 +13786,8 @@ _hd_pre='(sudo|doas|env|command|nohup|timeout|time|nice|ionice|stdbuf|setsid)'
 _hd_pre="${_hd_pre}([[:space:]]+(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?"
 _hd_pre="${_hd_pre}|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|[0-9][^[:space:]]*))*[[:space:]]+"
 _hd_run='bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs'
+# The runners that read TEXT as shell, for `_hd_body_free` (0081): no interpreter of another language.
+_hd_run_shell="${_hd_run}|__navori_subst__"
 _hd_run="${_hd_run}|python[0-9.]*|node|deno|bun|perl|ruby|osascript|__navori_subst__"
 # Keywords that open a command position: `if bash x`, `! bash x`, `then bash x`, `do bash x`.
 _hd_exec='(^|[;&|])[[:space:]]*((!|if|while|until|then|do|else|elif)[[:space:]]+)*'
@@ -13183,6 +13798,7 @@ _hd_exec="${_hd_exec}(${_hd_pre})*"
 # Why catching the plain form is safe: a variable in command position is never a
 # legitimate WRITER, so the false-positive cost is ~0 and the declared frontier
 # stays complete — which is what the denylist trade-off rests on (#462).
+_hd_exec_shell="${_hd_exec}((${_hd_run_shell})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Za-z_])"
 _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Za-z_])"
 # The tell reads a NORMALIZED copy, never the raw skeleton: `_hd_exec` anchors on
 # `^`/`;&|`, so any wrapper between the boundary and the interpreter used to hide
@@ -13199,13 +13815,7 @@ _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Z
 # over-reads, which only fall back to the whole command: `echo "a; $(date)"` (unquoting exposes
 # the `;`) and a leading `v=$(node -v)` (the inner `node` follows the `VAR=` prefix).
 _hd_tell=0
-if printf '%s' "$skeleton" | sed -E \
-  -e 's/\$\(|\$\{|`/__navori_subst__ /g' \
-  -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
-  -e "s/\\\\([A-Za-z])/ \1/g" \
-  -e "s/[(){}]/ /g" \
-  -e "s/'([^']*)'/\1/g" \
-  -e 's/"([^"]*)"/\1/g' | grep -qE "$_hd_exec"; then
+if grep -qE "$_hd_exec" <<<"$(_hd_tell_text "$skeleton")"; then
   _hd_tell=1
 fi
 if [ "$_hd_whole" = 1 ] || [ "$_hd_tell" = 1 ]; then
@@ -13364,6 +13974,11 @@ if [ -n "$cmd" ]; then
   # `|` or an escaping backslash. `2>&1`, `&>`, `|&`, `&&` all have such a
   # neighbour; a trailing `&` and `a & b` do not.
   _flat=$(printf '%s' "$live" | tr '\n' ' ' | sed -E -e "s/'[^']*'//g" -e 's/"[^"]*"//g')
+  # A body-free skeleton (0081: an interpreter heredoc no shell reads) replaces `live` for THIS rule
+  # only; the nohup/setsid/disown rule below keeps reading the whole `live`/`segments`.
+  if printf '%s' "$_flat" | grep -qE '(^|[^&>|<\\])&([^&>]|$)' && _hd_body_free; then
+    _flat=$(printf '%s' "$_hd_bf" | tr '\n' ' ' | sed -E -e "s/'[^']*'//g" -e 's/"[^"]*"//g')
+  fi
   if printf '%s' "$_flat" | grep -qE '(^|[^&>|<\\])&([^&>]|$)'; then
     block "operador de shell & (segundo plano) dentro de un subagente"
   fi
@@ -14073,9 +14688,10 @@ On Claude, a `SessionStart` hook injects the live context — branch, recent com
 - **Session start:** engram's `SessionStart` hook covers `startup`/`clear`/`compact`, not `resume`. Where memory is already injected, `mem_context` only re-fetches it. Where it is NOT — a resumed session or a host with no startup hook (e.g. Codex) — that call IS the memory startup and it's the mandatory first step.
 - Before decomposing: `mem_search` the ticket's keywords with `response_format: "compact"`; `mem_get_observation` for the full body. Read a prior decision before dispatching the `implementer`.
 - After each decision: `mem_save` with a descriptive `title`, a stable `topic_key`, and `type` from `decision, architecture, bugfix, pattern, config, discovery`. If a memory contradicts the code, fix it with `mem_update`.
+- **A memory write goes alone:** no other tool calls in that response (in auto mode engram's hook rewrites its input and voids its siblings' review). Several memory calls together are fine.
 - **`mem_save` fails with `multiple active runtime sessions match the current project and directory`**: upstream bug, not your content. Use the CLI: `engram save "<title>" "<content>" --project <project> --type <type> --topic <topic_key>`.
 - `mem_session_summary` is mandatory before closing — exempt only under **lean close** — with a **descriptive `title`** plus `goal`, `discoveries`, `accomplished`, `next_steps`, `relevant_files`. It is the **same redaction** as the closeout's `history.md` entry — write it once and reuse that text for both destinations (one travels in git, the other crosses repos).
-- **Curation at close:** in the same turn as the summary — never a separate pass — consolidate duplicates and fix contradicted memories, never durable decisions.
+- **Curation at close:** during work memory only saves: a `mem_save` that returns `judgment_required` stays pending, with no `mem_judge` mid-task. In the same turn as the summary — never a separate pass — judge the pending conflicts, consolidate duplicates and fix contradicted memories, never durable decisions.
 - **Lean close**: the summary and the curation step are exempt; `mem_save` is not.
 - **Auto Memory vs. engram**: Auto Memory holds personal preferences; engram holds durable knowledge. Never write the same fact to both.
 <!-- /navori:managed id="engram-orchestrator-extension" -->

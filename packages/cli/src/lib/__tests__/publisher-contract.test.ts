@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { getCoreRoot } from "../render/bundled-assets.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
 import { pluginManifest } from "../../__tests__/helpers/rust-render.ts";
 
 /** The `skills[]` entry of plugin `id` that injects into `target`, with its absolute path. */

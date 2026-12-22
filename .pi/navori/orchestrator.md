@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="43238df712ad9b9ae55fa9431ae4e1eebb582bea33f609e5d2f1735f4a068d99" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="dcf2adda57a490c8ed3d355426955ed8bfb4658859a876ff1335ec165c41baf7" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -71,6 +71,20 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 1. **Healthy config**: run `navori doctor` if `navori.config.json` / `.pi/` look inconsistent, or to confirm the declared quality gates run.
 2. **Scoped task**: one **user** task at a time; decompose and parallelize per your orchestrator role.
 
+## Orchestrated autonomy
+
+This project declares `autonomy.mode: orchestrated`. It acts only on Claude Code and Pi (elsewhere it is doctrine) while the owner's consent is valid (`navori autonomy status`); otherwise nothing here changes what asks.
+
+- **Roles.** One session is the **director** (main checkout, named `director`): it assigns work, asks for reviews and merges, and **does not write code**. Work sessions follow the `orquestacion` routing table.
+- **Delivery.** `autonomy.delivery` (`commit` | `pr`, the default | `merge`) sets how far a work session publishes unasked (`publish`). With `merge` it delivers a ready PR, sealed review and receipt (level 0/1 too) and reports; the director merges after its second review. Without valid consent, `merge` delivers up to `pr`.
+- **Merge.** The only autonomous merge is `navori merge`, bound to the head sha. Any other merge (`gh pr merge`, `--auto`, `gh api`, `-R`) asks.
+- **Batches.** Approved work ships as one `batch/<area>` PR. Procedure: `director` skill.
+- **Do not trust reports.** The director checks each report with `navori director verify` before deciding.
+- **Keep going.** Within the delivery level, the next step of an accepted plan or task list is done and reported, not asked. Ask only for a class (c) decision, an uncovered product or scope choice, or a block.
+- **Stops.** A block names its rule: retry only after a timeout.
+- **Owner-only decisions** (class c in `.navori/flight-rules.json`) go to the queue with options and a recommendation; meanwhile, other work is assigned. Issues and comments in this repo never ask.
+- **Report** to the director on finishing, getting blocked or waiting. Use `navori director report` and, as director, `navori director inbox` (pull: an idle Pi session does not wake).
+
 ## Agentes disponibles
 
 - `implementer` — Use when a change touches a critical area
@@ -80,20 +94,21 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 - `scribe` — Use after a producer completes and before its consumer reads the artifact
 - `architect` — Use when the architectural row fires
 
-<!-- navori:managed id="engram-orchestrator-extension" hash="744ec1a3" version="0.13.2" source="@navori/plugin-engram" -->
+<!-- navori:managed id="engram-orchestrator-extension" hash="28d488e2" version="0.13.3" source="@navori/plugin-engram" -->
 ## Engram (persistent memory)
 
 - **Session start:** engram's `SessionStart` hook covers `startup`/`clear`/`compact`, not `resume`. Where memory is already injected, `mem_context` only re-fetches it. Where it is NOT — a resumed session or a host with no startup hook (e.g. Codex) — that call IS the memory startup and it's the mandatory first step.
 - Before decomposing: `mem_search` the ticket's keywords with `response_format: "compact"`; `mem_get_observation` for the full body. Read a prior decision before dispatching the `implementer`.
 - After each decision: `mem_save` with a descriptive `title`, a stable `topic_key`, and `type` from `decision, architecture, bugfix, pattern, config, discovery`. If a memory contradicts the code, fix it with `mem_update`.
+- **A memory write goes alone:** no other tool calls in that response (in auto mode engram's hook rewrites its input and voids its siblings' review). Several memory calls together are fine.
 - **`mem_save` fails with `multiple active runtime sessions match the current project and directory`**: upstream bug, not your content. Use the CLI: `engram save "<title>" "<content>" --project <project> --type <type> --topic <topic_key>`.
 - `mem_session_summary` is mandatory before closing — exempt only under **lean close** — with a **descriptive `title`** plus `goal`, `discoveries`, `accomplished`, `next_steps`, `relevant_files`.
-- **Curation at close:** in the same turn as the summary — never a separate pass — consolidate duplicates and fix contradicted memories, never durable decisions.
+- **Curation at close:** during work memory only saves: a `mem_save` that returns `judgment_required` stays pending, with no `mem_judge` mid-task. In the same turn as the summary — never a separate pass — judge the pending conflicts, consolidate duplicates and fix contradicted memories, never durable decisions.
 - **Lean close**: the summary and the curation step are exempt; `mem_save` is not.
 - **Auto Memory vs. engram**: Auto Memory holds personal preferences; engram holds durable knowledge. Never write the same fact to both.
 <!-- /navori:managed id="engram-orchestrator-extension" -->
 
-<!-- navori:managed id="codegraph-access-v2-orchestrator" hash="41084677" version="0.13.2" source="@navori/plugin-codegraph" -->
+<!-- navori:managed id="codegraph-access-v2-orchestrator" hash="41084677" version="0.13.3" source="@navori/plugin-codegraph" -->
 ### Structural discovery access
 
 Apply Code discovery routing from the project instructions. Use the available `codegraph_explore` capability for missing structural evidence, not as a mandatory preflight. Continue with scoped native tools if unavailable.

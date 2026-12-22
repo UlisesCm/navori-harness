@@ -17,7 +17,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr as _;
 
-use super::consent::{Component, State};
+use super::consent::State;
 use super::github::{CheckState, Pr};
 use super::{Autonomy, KnownRed, MergeMethod, Mode};
 
@@ -28,8 +28,6 @@ pub enum Condition {
     Offline,
     /// No consent, a stale one, or a level below `orchestrated`.
     Consent,
-    /// The `knownReds` of the base are not the consented ones.
-    KnownRedsHash,
     /// Not run from the director checkout.
     Checkout,
     /// No live lease of this session, or another session holds it.
@@ -81,7 +79,6 @@ impl Condition {
         match self {
             Self::Offline => "offline",
             Self::Consent => "consent",
-            Self::KnownRedsHash => "known-reds-hash",
             Self::Checkout => "director-checkout",
             Self::Lease => "director-lease",
             Self::Config => "config",
@@ -305,6 +302,21 @@ pub trait Facts {
         feature: &str,
         base: &str,
     ) -> Result<ReceiptState, Refusal>;
+    /// [`Facts::receipt`] for the receipt of PR `pr`: a `--gate-ran ci` receipt is judged by the
+    /// same evaluation as `navori receipt ci`, not by the PR checks (#2145). The
+    /// default knows no CI evidence.
+    ///
+    /// # Errors
+    /// As [`Facts::receipt`].
+    fn receipt_for_pr(
+        &self,
+        worktree: &Worktree,
+        feature: &str,
+        base: &str,
+        _pr: u64,
+    ) -> Result<ReceiptState, Refusal> {
+        self.receipt(worktree, feature, base)
+    }
     /// Whether the log holds the director's second review of this PR at this sha.
     ///
     /// # Errors
@@ -382,17 +394,18 @@ pub fn check_role(role: &Role) -> Result<(), Refusal> {
             );
             return Err(Refusal::new(Condition::Consent, why));
         }
-        State::Stale(Component::KnownReds) => {
-            return Err(Refusal::new(
-                Condition::KnownRedsHash,
-                "the knownReds of the base are not the consented ones: consent again after reviewing them",
-            ));
-        }
         State::Stale(component) => {
-            let mut message = format!(
-                "the consent is stale ({}) and grants nothing: consent again",
-                component.as_str()
-            );
+            let mut message = if component.deletes() {
+                format!(
+                    "the consent is stale ({}) and was deleted: run `navori autonomy consent` in the main checkout from an interactive terminal",
+                    component.as_str()
+                )
+            } else {
+                format!(
+                    "the consent does not apply here ({}): this checkout or this navori is wider than what was consented, and the stored consent is kept; run `navori autonomy status` to see why, and `navori autonomy consent` in the main checkout from an interactive terminal if you want to grant it",
+                    component.as_str()
+                )
+            };
             if let Some(error) = &role.deletion_error {
                 message.push_str(&format!(" ({error})"));
             }
@@ -603,11 +616,16 @@ fn check_checks(
     }
     let mut tolerated = Vec::new();
     for check in pr.checks.iter().filter(|c| c.state == CheckState::Failed) {
-        let name = format!("{}/{}", check.workflow, check.job);
-        let Some(red) = reds
-            .iter()
-            .find(|r| r.workflow == check.workflow && r.job == check.job)
-        else {
+        let name = if check.workflow.is_empty() {
+            check.job.clone()
+        } else {
+            format!("{}/{}", check.workflow, check.job)
+        };
+        // A check with no workflow (GitHub-app check, commit status) matches only an entry with
+        // no `workflow`, and the other way round.
+        let Some(red) = reds.iter().find(|r| {
+            r.workflow.as_deref().unwrap_or_default() == check.workflow && r.job == check.job
+        }) else {
             return Err(Refusal::new(
                 Condition::RedOutside,
                 format!("{name} is red and is not in the knownReds of the base"),
@@ -656,7 +674,8 @@ pub fn run(facts: &dyn Facts, request: &Request<'_>) -> Result<Merged, Refusal> 
         &facts.review(worktree, request.feature, &pr.base)?,
         &pr.base,
     )?;
-    let receipt_hash = check_receipt(&facts.receipt(worktree, request.feature, &pr.base)?)?;
+    let receipt_hash =
+        check_receipt(&facts.receipt_for_pr(worktree, request.feature, &pr.base, pr.number)?)?;
     if !facts.has_second_review(pr.number, &pr.head_oid)? {
         return Err(Refusal::new(
             Condition::SecondReview,
@@ -744,6 +763,7 @@ pub fn run(facts: &dyn Facts, request: &Request<'_>) -> Result<Merged, Refusal> 
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
+    use super::super::consent::Component;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
 
@@ -760,6 +780,8 @@ mod tests {
         worktrees: Vec<Worktree>,
         review: ReviewState,
         receipt: ReceiptState,
+        /// What the PR-scoped read answers instead of `receipt` (a ci receipt judged by CI).
+        ci_receipt: Option<ReceiptState>,
         second_review: bool,
         policy: Policy,
         reds: Vec<KnownRed>,
@@ -774,7 +796,7 @@ mod tests {
 
     fn red(workflow: &str, job: &str, issue: u64, expires: &str) -> KnownRed {
         KnownRed {
-            workflow: workflow.to_owned(),
+            workflow: (!workflow.is_empty()).then(|| workflow.to_owned()),
             job: job.to_owned(),
             issue,
             expires: expires.to_owned(),
@@ -843,6 +865,7 @@ mod tests {
             receipt: ReceiptState::Ok {
                 hash: "rec-hash".to_owned(),
             },
+            ci_receipt: None,
             second_review: true,
             policy: Policy {
                 flight_rules_touched: false,
@@ -889,6 +912,19 @@ mod tests {
         }
         fn receipt(&self, _: &Worktree, _: &str, _: &str) -> Result<ReceiptState, Refusal> {
             Ok(self.receipt.clone())
+        }
+        fn receipt_for_pr(
+            &self,
+            _: &Worktree,
+            _: &str,
+            _: &str,
+            pr: u64,
+        ) -> Result<ReceiptState, Refusal> {
+            self.calls.borrow_mut().push(format!("receipt-pr:{pr}"));
+            Ok(self
+                .ci_receipt
+                .clone()
+                .unwrap_or_else(|| self.receipt.clone()))
         }
         fn has_second_review(&self, _: u64, _: &str) -> Result<bool, Refusal> {
             Ok(self.second_review)
@@ -981,9 +1017,9 @@ mod tests {
             f.role.state = State::Missing
         });
         refuses(eligible(), Condition::Consent, |f| {
-            f.role.state = State::Stale(Component::Binary);
+            f.role.state = State::Stale(Component::Version);
         });
-        refuses(eligible(), Condition::KnownRedsHash, |f| {
+        refuses(eligible(), Condition::Consent, |f| {
             f.role.state = State::Stale(Component::KnownReds);
         });
         refuses(eligible(), Condition::Consent, |f| {
@@ -1118,6 +1154,42 @@ mod tests {
     }
 
     #[test]
+    fn autonomy_merge_asks_for_the_receipt_of_the_pr_and_takes_a_ci_receipt_backed_by_ci() {
+        let mut fake = eligible();
+        fake.receipt = ReceiptState::Stale(vec!["gate".to_owned()]);
+        fake.ci_receipt = Some(ReceiptState::Ok {
+            hash: "ci-hash".to_owned(),
+        });
+        run(
+            &fake,
+            &Request {
+                pr: 9,
+                feature: "x",
+            },
+        )
+        .expect("a ci receipt backed by a green run merges");
+        assert!(fake.calls.borrow().iter().any(|c| c == "receipt-pr:9"));
+        assert!(merged(&fake));
+    }
+
+    #[test]
+    fn autonomy_merge_refuses_a_ci_receipt_not_backed_by_ci_naming_the_cause() {
+        for cause in [
+            "the diff touches paths CI evidence cannot vouch for: run the local full gate: .github/ci.yml",
+            "the diff touches paths CI evidence cannot vouch for: run the local full gate: navori.config.json (qualityGate changed or unreadable)",
+            "required jobs not green: checks=failure",
+            "no CI run found for this SHA",
+        ] {
+            let why = format!("the ci receipt is not backed by a green CI run: {cause}");
+            let refusal = refuses(eligible(), Condition::Receipt, |f| {
+                f.ci_receipt = Some(ReceiptState::Unavailable(why.clone()));
+            });
+            assert!(refusal.message.contains(cause), "{refusal}");
+            assert!(!refusal.message.contains("stale"), "{refusal}");
+        }
+    }
+
+    #[test]
     fn autonomy_merge_needs_a_second_review_even_when_the_same_session_sealed_the_review() {
         let refusal = refuses(eligible(), Condition::SecondReview, |f| {
             f.second_review = false
@@ -1159,6 +1231,53 @@ mod tests {
             f.pr.checks.push(check("CI", "e2e", CheckState::Failed));
             f.issues.insert(3, false);
         });
+    }
+
+    #[test]
+    fn autonomy_merge_workflowless_reds_match_only_workflowless_checks() {
+        // App check run (empty workflowName) or StatusContext: both reach here with workflow "".
+        let mut fake = eligible();
+        fake.pr
+            .checks
+            .push(check("", "Workers Builds", CheckState::Failed));
+        fake.reds = vec![red("", "Workers Builds", 3, "2999-01-01")];
+        let done = run(
+            &fake,
+            &Request {
+                pr: 9,
+                feature: "x",
+            },
+        )
+        .expect("merges");
+        assert_eq!(done.tolerated, ["Workers Builds#3"]);
+        // The same job name under a real workflow is not tolerated.
+        let refusal = refuses(eligible(), Condition::RedOutside, |f| {
+            f.pr.checks
+                .push(check("CI", "Workers Builds", CheckState::Failed));
+            f.reds = vec![red("", "Workers Builds", 3, "2999-01-01")];
+        });
+        assert!(refusal.message.starts_with("CI/Workers Builds is red"));
+        // An entry with a workflow never tolerates a workflow-less check.
+        let refusal = refuses(eligible(), Condition::RedOutside, |f| {
+            f.pr.checks
+                .push(check("", "Workers Builds", CheckState::Failed));
+            f.reds = vec![red("CI", "Workers Builds", 3, "2999-01-01")];
+        });
+        assert!(refusal.message.starts_with("Workers Builds is red"));
+        // Expiry and issue still apply, and the name drops the empty workflow.
+        let refusal = refuses(eligible(), Condition::RedExpired, |f| {
+            f.pr.checks
+                .push(check("", "Workers Builds", CheckState::Failed));
+            f.reds = vec![red("", "Workers Builds", 3, "2026-12-04")];
+        });
+        assert!(refusal.message.starts_with("Workers Builds is red"));
+        let refusal = refuses(eligible(), Condition::RedClosed, |f| {
+            f.pr.checks
+                .push(check("", "Workers Builds", CheckState::Failed));
+            f.reds = vec![red("", "Workers Builds", 3, "2999-01-01")];
+            f.issues.insert(3, false);
+        });
+        assert!(refusal.message.starts_with("Workers Builds is red"));
     }
 
     #[test]

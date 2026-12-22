@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { getCoreRoot } from "../lib/render/bundled-assets.ts";
+import { getCoreRoot } from "./helpers/asset-roots.ts";
 import { minimalConfig, pluginHookScripts, renderedClaudeHooks } from "./helpers/rust-render.ts";
 
 /**
@@ -576,6 +576,12 @@ describe("el checker rechaza los canales que el evento descarta", () => {
     expect(commandMode('exec bash "$f" native-profile')).toBeUndefined();
     expect(
       commandMode('f="hook.sh"; exec bash "$f" native-profile; echo "hook.sh cannot be parsed"'),
+    ).toBe("native-profile");
+    // #2129: the missing-script clause sits before `exec bash "$f"` and carries no such literal.
+    expect(
+      commandMode(
+        `f="hook.sh"; [ -f "$f" ] || { echo 'navori: hook.sh is missing'; exit 1; }; bash -n "$f" && exec bash "$f" native-profile; echo "hook.sh cannot be parsed"`,
+      ),
     ).toBe("native-profile");
     expect(emittedLiterals(guarded.replace('"$mode"', '"$payload"'), "lifecycle")).toHaveLength(1);
   });

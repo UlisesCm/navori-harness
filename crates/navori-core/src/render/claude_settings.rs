@@ -113,12 +113,51 @@ fn plain_args(args: &str) -> bool {
 
 /// `claudeHookCommand(event, scriptRel, args, native)`: the command `settings.json` registers
 /// for a hook script, with the native runtime arm first when `native` is a ported hook.
+///
+/// A script that does not exist (a worktree of a project whose `.claude/` is gitignored, or a
+/// checkout that was never rendered) gets its own reason instead of the parse-failure one
+/// (#2129). On `PreToolUse` it keeps the fail-safe `ask`; on any other event it exits 1, which
+/// Claude Code treats as non-blocking, the same channel as the parse failure.
 #[must_use]
 pub fn claude_hook_command(
     event: &str,
     script_rel: &str,
     args: Option<&str>,
     native: Option<&Hook>,
+) -> String {
+    claude_hook_command_shape(event, script_rel, args, native, true)
+}
+
+/// [`claude_hook_command`] as navori rendered it before the missing-script clause (<= 0.13.x):
+/// `rewired` still recognizes it, so an old `settings.json` is rewired instead of left alone.
+pub(crate) fn legacy_hook_command(
+    event: &str,
+    script_rel: &str,
+    args: Option<&str>,
+    native: Option<&Hook>,
+) -> String {
+    claude_hook_command_shape(event, script_rel, args, native, false)
+}
+
+/// The reason a missing script is reported with; the path enters the quoted text only when it
+/// holds no quoting character (a plugin path is arbitrary).
+fn missing_reason(script_rel: &str) -> String {
+    let plain = !script_rel.is_empty()
+        && script_rel
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'));
+    let what = if plain { script_rel } else { "hook script" };
+    format!(
+        "navori: {what} is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here"
+    )
+}
+
+fn claude_hook_command_shape(
+    event: &str,
+    script_rel: &str,
+    args: Option<&str>,
+    native: Option<&Hook>,
+    missing_guard: bool,
 ) -> String {
     let args = args.filter(|a| !a.is_empty());
     let native = if args.is_some_and(|a| !plain_args(a)) {
@@ -142,8 +181,29 @@ pub fn claude_hook_command(
             })
         )
     });
+    let missing = if missing_guard {
+        let reason = missing_reason(script_rel);
+        if event == "PreToolUse" {
+            let decision = object(vec![(
+                "hookSpecificOutput",
+                object(vec![
+                    ("hookEventName", JsValue::string("PreToolUse")),
+                    ("permissionDecision", JsValue::string("ask")),
+                    ("permissionDecisionReason", JsValue::string(&reason)),
+                ]),
+            )]);
+            format!(
+                "[ -f \"$f\" ] || {{ printf '%s\\n' '{}'; exit 0; }}; ",
+                key(&decision)
+            )
+        } else {
+            format!("[ -f \"$f\" ] || {{ echo '{reason}' >&2; exit 1; }}; ")
+        }
+    } else {
+        String::new()
+    };
     let run = format!(
-        "f=\"$CLAUDE_PROJECT_DIR/{script_rel}\"; {native_arm}bash -n \"$f\" 2>/dev/null && exec bash \"$f\"{}; ",
+        "f=\"$CLAUDE_PROJECT_DIR/{script_rel}\"; {native_arm}{missing}bash -n \"$f\" 2>/dev/null && exec bash \"$f\"{}; ",
         args.map(|a| format!(" {a}")).unwrap_or_default()
     );
     let reason = format!(
@@ -358,11 +418,35 @@ fn fragment(plugin: &LoadedPlugin) -> Option<&JsObject> {
     }
 }
 
-/// `collectShellPermissionRules`.
+/// `collectShellPermissionRules`, plus the valid `permissions.allow` / `permissions.ask` of the
+/// project (#2129), appended after the gate-derived rules. A rule the check rejects is never
+/// emitted, whichever caller skipped the render refusal.
 ///
 /// # Errors
 /// [`SettingsDelegate`] when the base is unreadable or a merged list is not an array.
 pub fn collect_shell_permission_rules(
+    config: &JsValue,
+    plugins: &[LoadedPlugin],
+) -> Result<ShellPermissionRules, SettingsDelegate> {
+    let mut rules = collect_core_rules(config, plugins)?;
+    let checked = crate::render::project_permissions::check(config, plugins);
+    for (list, extra) in [
+        (&mut rules.allow, checked.allow),
+        (&mut rules.ask, checked.ask),
+    ] {
+        for rule in extra {
+            let value = JsValue::string(&rule);
+            if !list.contains(&value) {
+                list.push(value);
+            }
+        }
+    }
+    Ok(rules)
+}
+
+/// The rules of the base, the plugin fragments and the quality gate: everything but the project's
+/// own `permissions.allow` / `permissions.ask`.
+pub(crate) fn collect_core_rules(
     config: &JsValue,
     plugins: &[LoadedPlugin],
 ) -> Result<ShellPermissionRules, SettingsDelegate> {
@@ -603,6 +687,70 @@ fn plugin_hooks_to_claude_shape(entries: &[JsValue]) -> Result<JsValue, Settings
         out.insert(event, JsValue::Array(list));
     }
     Ok(JsValue::Object(out))
+}
+
+/// Whether an `allow` rule runs any Bash command without asking (a bare `Bash`).
+fn allows_bash_unasked(allow: &[JsValue]) -> bool {
+    allow.iter().any(|item| {
+        matches!(
+            text(Some(item)).as_deref(),
+            Some("Bash" | "Bash(*)" | "Bash(*:*)")
+        )
+    })
+}
+
+/// The Windows shells a Bash command can start besides PowerShell's own tool.
+const WINDOWS_SHELLS: [&str; 6] = [
+    "cmd",
+    "cmd.exe",
+    "pwsh",
+    "pwsh.exe",
+    "powershell",
+    "powershell.exe",
+];
+
+/// Whether `project.platforms` lists `win32` (the opt-in of the Windows harness).
+fn win32_enabled(config: &JsValue) -> bool {
+    matches!(
+        get(config, "project").and_then(|p| get(p, "platforms")),
+        Some(JsValue::Array(items)) if items.iter().any(|i| text(Some(i)).as_deref() == Some("win32"))
+    )
+}
+
+/// Windows: every command hook runs through Git Bash (`"shell": "bash"`) and a hook that fails to
+/// run blocks the call (`"onFailure": "block"`), so a broken guard never lets a call through.
+/// Added only under `win32`; without it the settings are byte-identical to before.
+fn add_win32_hook_fields(settings: &mut JsObject) {
+    let Some(JsValue::Object(events)) = settings.get_mut("hooks") else {
+        return;
+    };
+    let names: Vec<String> = events
+        .entries()
+        .iter()
+        .filter_map(|(name, _)| name.to_rust())
+        .collect();
+    for name in names {
+        let Some(JsValue::Array(buckets)) = events.get_mut(&name) else {
+            continue;
+        };
+        for bucket in buckets {
+            let JsValue::Object(bucket) = bucket else {
+                continue;
+            };
+            let Some(JsValue::Array(hooks)) = bucket.get_mut("hooks") else {
+                continue;
+            };
+            for hook in hooks {
+                let JsValue::Object(hook) = hook else {
+                    continue;
+                };
+                if text(hook.get("type")).as_deref() == Some("command") {
+                    hook.insert("shell", JsValue::string("bash"));
+                    hook.insert("onFailure", JsValue::string("block"));
+                }
+            }
+        }
+    }
 }
 
 const SESSION_SOURCES: &str = "startup|resume|clear|compact|fork";
@@ -992,6 +1140,26 @@ pub fn build_claude_settings(
     // `permissions.denySecretReads`: appended last so its `!` carve-outs follow the `.env*` rules
     // they relax. Claude-only, so it stays out of `collect_shell_permission_rules`.
     let mut deny = rules.deny;
+    let mut ask = rules.ask;
+    let win32 = win32_enabled(config);
+    if win32 {
+        // Windows: PowerShell is a tool the Bash guards do not see, so it always asks and is
+        // never added to `allow`, at any autonomy level.
+        let rule = JsValue::string("PowerShell");
+        if !ask.contains(&rule) {
+            ask.push(rule);
+        }
+        // `cmd` and `pwsh` through the Bash tool skip the PowerShell rule above. Where an `allow`
+        // rule would run them unasked (a bare `Bash`), they are denied; otherwise they ask.
+        let broad = allows_bash_unasked(&rules.allow);
+        for shell in WINDOWS_SHELLS {
+            let rule = JsValue::string(&format!("Bash({shell}:*)"));
+            let target = if broad { &mut deny } else { &mut ask };
+            if !target.contains(&rule) {
+                target.push(rule);
+            }
+        }
+    }
     if flag(config, "permissions", "denySecretReads") {
         deny.extend(SECRET_READ_DENY_RULES.iter().map(|r| JsValue::string(r)));
     }
@@ -1001,12 +1169,17 @@ pub fn build_claude_settings(
             "permissions",
             object(vec![
                 ("allow", JsValue::Array(rules.allow)),
-                ("ask", JsValue::Array(rules.ask)),
+                ("ask", JsValue::Array(ask)),
                 ("deny", JsValue::Array(deny)),
             ]),
         )]),
     );
+    // The core base's own `ask` rules were not in the collected list the overlay saw.
+    crate::autonomy::overlay::remove_merged_asks(config, &mut s);
     coalesce_hook_matchers(&mut s);
+    if win32 {
+        add_win32_hook_fields(&mut s);
+    }
     // `claudePlugins` -> `enabledPlugins`, after the permissions/hooks work so it cannot affect
     // either. Keys sorted by UTF-16 units (like JS `<`); `false` is kept (an explicit disable);
     // absent or empty -> no key. The config replaces any fragment's `enabledPlugins`.
@@ -1031,6 +1204,118 @@ mod tests {
     use crate::js_json::{JsValue, parse};
     use crate::render::harness_files::filter_inventory;
     use crate::render::harness_plan::resolve_harness_plan;
+
+    fn settings_text(text: &str) -> String {
+        let config = effective_config(&parse(text).unwrap_or(JsValue::Null));
+        let plan = filter_inventory(resolve_harness_plan(&config, None, true, Some("claude")));
+        build_claude_settings(&config, &plan, &[])
+            .ok()
+            .and_then(|s| s.stringify(Some(2)))
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn render_win32_adds_shell_on_failure_and_the_powershell_ask() {
+        let plain = settings_text(r#"{"name":"demo"}"#);
+        let win = settings_text(r#"{"name":"demo","project":{"platforms":["win32"]}}"#);
+        assert!(!plain.contains("\"shell\"") && !plain.contains("onFailure"));
+        assert!(!plain.contains("PowerShell"));
+        assert!(win.contains("\"shell\": \"bash\"") && win.contains("\"onFailure\": \"block\""));
+        let allow_end = win.find("\"ask\"").unwrap_or(0);
+        assert!(win[allow_end..].contains("PowerShell"));
+        assert!(!win[..allow_end].contains("PowerShell"), "never in allow");
+    }
+
+    #[test]
+    fn render_win32_cmd_and_pwsh_through_bash_ask_and_are_never_allowed() {
+        let win = settings_text(r#"{"name":"demo","project":{"platforms":["win32"]}}"#);
+        let ask_at = win.find("\"ask\"").unwrap_or(0);
+        let deny_at = win.find("\"deny\"").unwrap_or(win.len());
+        // Named by hand, not from the constant: dropping a name must fail here.
+        for shell in [
+            "cmd",
+            "cmd.exe",
+            "pwsh",
+            "pwsh.exe",
+            "powershell",
+            "powershell.exe",
+        ] {
+            let rule = format!("Bash({shell}:*)");
+            assert!(win[ask_at..].contains(&rule), "{rule} asks");
+            assert!(!win[..ask_at].contains(&rule), "{rule} is never allowed");
+        }
+        assert!(deny_at > 0);
+        let plain = settings_text(r#"{"name":"demo"}"#);
+        assert!(!plain.contains("Bash(cmd:*)"));
+    }
+
+    #[test]
+    fn render_win32_cmd_and_pwsh_are_denied_where_an_allow_would_run_bash_unasked() {
+        use super::allows_bash_unasked;
+        let allow = |rules: &[&str]| -> Vec<JsValue> {
+            rules.iter().map(|rule| JsValue::string(rule)).collect()
+        };
+        for broad in ["Bash", "Bash(*)", "Bash(*:*)"] {
+            assert!(allows_bash_unasked(&allow(&["Read", broad])), "{broad}");
+        }
+        assert!(!allows_bash_unasked(&allow(&[
+            "Bash(git status:*)",
+            "Read"
+        ])));
+        assert!(!allows_bash_unasked(&[]));
+    }
+
+    #[test]
+    fn render_win32_is_absent_for_the_other_platforms() {
+        let plain = settings_text(r#"{"name":"demo"}"#);
+        let linux = settings_text(r#"{"name":"demo","project":{"platforms":["linux","darwin"]}}"#);
+        assert_eq!(plain, linux, "no win32, no change");
+    }
+
+    /// Runs `command` as `sh -c` with `CLAUDE_PROJECT_DIR` at `dir`, the shell implementation.
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    fn run_hook(command: &str, dir: &std::path::Path) -> (Option<i32>, String, String) {
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .env("CLAUDE_PROJECT_DIR", dir)
+            .env("NAVORI_HOOK_IMPL", "shell")
+            .output()
+            .expect("sh");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    #[test]
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    fn a_missing_script_asks_with_its_own_reason() {
+        use super::claude_hook_command;
+        let dir = std::env::temp_dir().join(format!("navori-missing-hook-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".claude/hooks")).expect("dir");
+        let rel = ".claude/hooks/some-hook.sh";
+        let pre = claude_hook_command("PreToolUse", rel, None, None);
+        let (code, stdout, _) = run_hook(&pre, &dir);
+        assert_eq!(code, Some(0));
+        assert!(stdout.contains(r#""permissionDecision":"ask""#), "{stdout}");
+        assert!(stdout.contains("is missing in this checkout"), "{stdout}");
+        assert!(!stdout.contains("merge/rebase"), "{stdout}");
+        let stop = claude_hook_command("Stop", rel, None, None);
+        let (code, _, stderr) = run_hook(&stop, &dir);
+        assert_eq!(code, Some(1));
+        assert!(stderr.contains("is missing in this checkout"), "{stderr}");
+        // A script that is present but cannot be parsed keeps its own reason.
+        std::fs::write(dir.join(rel), "<<<<<<< HEAD\nif then\n").expect("script");
+        let (_, stdout, _) = run_hook(&pre, &dir);
+        assert!(stdout.contains("cannot be parsed"), "{stdout}");
+        // A path with a quoting character never reaches the quoted reason.
+        assert!(super::missing_reason(".claude/hooks/it's.sh").contains("hook script is missing"));
+        assert!(super::missing_reason(rel).contains(rel));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_pr_hook_is_registered_whatever_the_obsolete_publisher_key_says() {

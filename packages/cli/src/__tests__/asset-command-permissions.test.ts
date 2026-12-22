@@ -299,6 +299,14 @@ const EXPECTED_PROMPTS: ReadonlyArray<readonly [string, string]> = [
     "every `gh pr merge` asks by design (autonomy-guard `pr-merge`): the only autonomous merge is `navori merge`, bound to the head sha",
   ],
   [
+    "gh release create",
+    "not an order: autonomy-guard names it as a hard deny target (`release`); it must never be pre-approved, so it stays out of the allowlist",
+  ],
+  [
+    "gh call names a repo other than origin",
+    "not a command: the extractor reads the autonomy-guard `other-repo` ask message as a `gh` citation; there is nothing to pre-approve",
+  ],
+  [
     "git worktree remove",
     "deletes a full checkout; the orchestrator block orders asking the user first, so the prompt IS the intended gate",
   ],

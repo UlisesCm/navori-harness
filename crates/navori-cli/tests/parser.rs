@@ -42,7 +42,7 @@ fn squash(text: &str) -> String {
 /// Roots that exist only in the native binary (spec 0073): the pinned TS lacks them, so the golden
 /// does not list them. The oracle declares the difference (`autonomy-help-roots`); here the actual
 /// help is compared without them.
-const NATIVE_ONLY_ROOTS: &[&str] = &["autonomy", "merge", "director"];
+const NATIVE_ONLY_ROOTS: &[&str] = &["autonomy", "merge", "director", "worktree"];
 
 /// Roots the pinned TS still lists but this binary hides because `navori audit`, `navori ticket` and
 /// `navori registry` are retired (each answers exit 1 before the manifest). The golden is the TS's

@@ -102,7 +102,7 @@ if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
   elif [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: model-advisor native runtime unavailable or deferred' >&2; exit 1; fi
 fi
 # navori:native-runtime end
-bash -n "$f" 2>/dev/null && exec bash "$f" claude-post-model-switch; echo 'navori: .claude/hooks/model-advisor.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1
+[ -f "$f" ] || { echo 'navori: .claude/hooks/model-advisor.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here' >&2; exit 1; }; bash -n "$f" 2>/dev/null && exec bash "$f" claude-post-model-switch; echo 'navori: .claude/hooks/model-advisor.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1
 
 === claude-command PostToolUse Agent|Task ===
 f="$CLAUDE_PROJECT_DIR/.claude/hooks/subagent-stop-handoff.sh"; # navori:native-runtime start
@@ -118,7 +118,7 @@ if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
   elif [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: subagent-stop-handoff native runtime unavailable or deferred' >&2; exit 1; fi
 fi
 # navori:native-runtime end
-bash -n "$f" 2>/dev/null && exec bash "$f"; echo 'navori: .claude/hooks/subagent-stop-handoff.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1
+[ -f "$f" ] || { echo 'navori: .claude/hooks/subagent-stop-handoff.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here' >&2; exit 1; }; bash -n "$f" 2>/dev/null && exec bash "$f"; echo 'navori: .claude/hooks/subagent-stop-handoff.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1
 
 === claude-command SessionStart  ===
 f="$CLAUDE_PROJECT_DIR/.claude/hooks/model-advisor.sh"; # navori:native-runtime start
@@ -134,7 +134,7 @@ if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
   elif [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: model-advisor native runtime unavailable or deferred' >&2; exit 1; fi
 fi
 # navori:native-runtime end
-bash -n "$f" 2>/dev/null && exec bash "$f" claude-session-start; echo 'navori: .claude/hooks/model-advisor.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1
+[ -f "$f" ] || { echo 'navori: .claude/hooks/model-advisor.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here' >&2; exit 1; }; bash -n "$f" 2>/dev/null && exec bash "$f" claude-session-start; echo 'navori: .claude/hooks/model-advisor.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1
 
 === claude-command SessionStart startup|resume|clear|compact|fork ===
 f="$CLAUDE_PROJECT_DIR/.claude/hooks/session-start-context.sh"; # navori:native-runtime start
@@ -150,7 +150,7 @@ if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
   elif [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: session-start-context native runtime unavailable or deferred' >&2; exit 1; fi
 fi
 # navori:native-runtime end
-bash -n "$f" 2>/dev/null && exec bash "$f"; echo 'navori: .claude/hooks/session-start-context.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1
+[ -f "$f" ] || { echo 'navori: .claude/hooks/session-start-context.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here' >&2; exit 1; }; bash -n "$f" 2>/dev/null && exec bash "$f"; echo 'navori: .claude/hooks/session-start-context.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1
 
 === claude-command Stop  ===
 f="$CLAUDE_PROJECT_DIR/.claude/hooks/model-advisor.sh"; # navori:native-runtime start
@@ -166,4 +166,4 @@ if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
   elif [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: model-advisor native runtime unavailable or deferred' >&2; exit 1; fi
 fi
 # navori:native-runtime end
-bash -n "$f" 2>/dev/null && exec bash "$f" claude-stop; echo 'navori: .claude/hooks/model-advisor.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1
+[ -f "$f" ] || { echo 'navori: .claude/hooks/model-advisor.sh is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here' >&2; exit 1; }; bash -n "$f" 2>/dev/null && exec bash "$f" claude-stop; echo 'navori: .claude/hooks/model-advisor.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1

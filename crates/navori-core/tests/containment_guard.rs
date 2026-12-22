@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The raw free functions of `fs_write`.
-const RAW: [&str; 12] = [
+const RAW: [&str; 15] = [
     "write",
     "rename",
     "remove_file",
@@ -25,102 +25,124 @@ const RAW: [&str; 12] = [
     "hard_link",
     "create",
     "create_new",
+    "create_new_transient",
+    "remove_transient",
+    "rename_transient",
 ];
 
-/// Files that may hold raw calls, with the exact count and why none touches a repository.
+/// Files that may hold raw calls, with the exact count and the store each one writes.
 /// Paths are relative to `crates/`.
 const ALLOWED: &[(&str, usize, &str)] = &[
     // The primitive layer itself: the scoped wrappers admit before each raw call.
-    ("navori-core/src/atomic.rs", 1, "primitive layer"),
+    (
+        "navori-core/src/atomic.rs",
+        2,
+        "primitive layer: write_file_atomic and replace_file_checked each open their own exclusive temporary",
+    ),
     ("navori-core/src/fs.rs", 3, "primitive layer"),
-    // State, cache and lock files under the user's state or home directories, never the repo.
+    // Advisory lock files that exist only while their holder runs; never repository content.
+    (
+        "navori-core/src/lockfile.rs",
+        4,
+        "advisory lock files (transient create/rename/remove) beside the state they guard, never repo content",
+    ),
+    // Stores under the user's home or the git common dir, never the work tree.
     (
         "navori-core/src/heavy_lock.rs",
         7,
-        "per-user heavy-work lock",
+        "<git common dir>/navori-heavy.lock and its .tmp/.stale siblings",
     ),
     (
         "navori-core/src/workspace/repo_registry.rs",
         3,
-        "home registry",
-    ),
-    (
-        "navori-core/src/codex_approval.rs",
-        1,
-        "per-user codex approval state",
-    ),
-    (
-        "navori-core/src/plan/gate.rs",
-        3,
-        "plan dispatch claims in the state directory",
+        "~/.navori/registry.json and the ~/.navori directory",
     ),
     (
         "navori-core/src/tools/cache.rs",
         3,
-        "per-user tool cache lock",
-    ),
-    (
-        "navori-core/src/diagnose/receipt.rs",
-        1,
-        "state-directory receipt folder",
-    ),
-    (
-        "navori-core/src/diagnose/receipt_sign.rs",
-        2,
-        "state-directory receipt file",
-    ),
-    (
-        "navori-core/src/autonomy/director.rs",
-        6,
-        "state-directory director channel",
-    ),
-    (
-        "navori-core/src/autonomy/decisions.rs",
-        2,
-        "state-directory decisions log",
+        "`lock` directory inside ~/.navori/tool-versions and ~/.navori/update-notice",
     ),
     (
         "navori-core/src/autonomy/consent.rs",
         2,
-        "state-directory consent files",
+        "~/.navori/autonomy/<repo id>/consent.v2.json (the one deletion helper) and its store directories",
+    ),
+    (
+        "navori-core/src/autonomy/decisions.rs",
+        2,
+        "decisions.jsonl and the store directory of the autonomy store (~/.navori/autonomy)",
+    ),
+    (
+        "navori-cli/src/codex.rs",
+        7,
+        "$CODEX_HOME or ~/.codex/config.toml (temp sibling, rename) and its backup under the navori backup root",
+    ),
+    (
+        "navori-cli/src/facts_cache.rs",
+        4,
+        "<root>/.navori/state/rust-facts/<name>.json (temp file, rename) in the git-ignored state tree",
+    ),
+    (
+        "navori-core/src/platform/fsmeta.rs",
+        3,
+        "create_private (0600) and the unscoped set_mode (its only caller chmods the codex config temp and backup under $CODEX_HOME or the backup root); the third is a unit-test fixture file in a scratch dir. set_mode_scoped goes through Scoped::set_permissions",
+    ),
+    // Git-ignored runtime state under `<state root>/.navori/state/`.
+    (
+        "navori-core/src/codex_approval.rs",
+        1,
+        ".navori/state/handoffs claim file (create_new, 0600) of a codex approval request",
+    ),
+    (
+        "navori-core/src/plan/gate.rs",
+        3,
+        ".navori/state/handoffs `.<file>.claim-<pid>-<ts>-<uuid>`: rename, link back and removal of a workplan dispatch",
+    ),
+    (
+        "navori-core/src/diagnose/receipt.rs",
+        1,
+        "mkdir of the .navori/state directories that hold the receipt",
+    ),
+    (
+        "navori-core/src/diagnose/receipt_sign.rs",
+        2,
+        ".navori/state/receipt.txt.tmp-<pid> (create_new) renamed onto .navori/state/receipt.txt",
+    ),
+    (
+        "navori-core/src/autonomy/director.rs",
+        6,
+        "director store: director.lease, queue/ and the .navori/state/director inbox/outbox/read channel",
     ),
     (
         "navori-core/src/autonomy/flight_rules.rs",
         2,
-        "state-directory flight rules",
+        "the flight-rules file `init` creates once in the checkout (create_new, never overwrites)",
     ),
     (
         "navori-core/src/gate/run.rs",
         5,
-        "gate logs in the state directory",
+        ".navori/state/gate/<kind>-<ts>.log, the foreign fast-<ts>.log private dir, pruning of old log dirs",
     ),
     (
         "navori-core/src/gate/cache.rs",
         4,
-        "gate cache in the state directory",
-    ),
-    (
-        "navori-core/src/platform/fsmeta.rs",
-        1,
-        "private-mode helper without repo callers",
+        ".navori/state/gate/<name> (hidden .tmp-<pid>, then rename) and the gate state directories",
     ),
     (
         "navori-cli/src/plan.rs",
         2,
-        "plan state lock in the state directory",
+        ".navori/state/.plan-update.lock (create_new, removed on drop)",
     ),
-    ("navori-cli/src/subagent_stop.rs", 1, "hook runtime state"),
+    (
+        "navori-cli/src/subagent_stop.rs",
+        1,
+        "hook runtime: a shell redirection `>path` of a hook script, replayed under the hook's cwd",
+    ),
     (
         "navori-cli/src/session_start.rs",
         4,
-        "hook runtime probe and version stamp",
+        "hook runtime: the navori-sc.<rand> writability probe, the version memo and the kept-notice file a hook script names",
     ),
-    (
-        "navori-cli/src/codex.rs",
-        9,
-        "per-user codex configuration under the home directory",
-    ),
-    ("navori-cli/src/facts_cache.rs", 4, "per-user facts cache"),
 ];
 
 /// Number of raw calls in `source`: `fs_write::<raw>` and any `.open_write(`.
@@ -233,6 +255,18 @@ fn containment_guard_detects_a_planted_raw_call() {
     assert_eq!(raw_calls(planted), 1);
     let scoped = "fs_write::scoped(&scope).remove_file(p)?;\n// fs_write::remove_file(p)\n";
     assert_eq!(raw_calls(scoped), 0);
-    let helpers = "fs_write::create_new_transient(p)?;\nfs_write::wrote();\n";
+    let helpers = "fs_write::wrote();\nfs_write::scoped(&scope);\n";
     assert_eq!(raw_calls(helpers), 0);
+    // The lock-file helpers are raw mutators too: a new caller outside lockfile.rs must trip.
+    for name in [
+        "create_new_transient",
+        "remove_transient",
+        "rename_transient",
+    ] {
+        assert_eq!(
+            raw_calls(&format!("crate::fs_write::{name}(p)?;\n")),
+            1,
+            "{name}"
+        );
+    }
 }

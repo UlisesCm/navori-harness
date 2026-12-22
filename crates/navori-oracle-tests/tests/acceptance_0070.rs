@@ -241,6 +241,9 @@ fn steps_4_and_5_a_review_is_begun_bound_to_a_gate_run_and_sealed() {
 fn step_6_a_receipt_is_signed_checked_and_reports_drift() {
     let world = World::new("receipt", "bun run ok");
     world.feature_branch();
+    // A full sign needs a green full gate on these bytes (#2110).
+    let gated = world.run(&["gate", "full"]);
+    assert_eq!(gated.status.code(), Some(0), "{}", text(&gated.stderr));
     let signed = world.run(&["receipt", "sign", "--feature", "feat", "--target", "main"]);
     assert_eq!(signed.status.code(), Some(0), "{}", text(&signed.stderr));
     assert!(world.repo().join(HANDOFFS).join("receipt.txt").is_file());
@@ -377,4 +380,82 @@ fn step_10_a_missing_full_gate_is_the_ts_refusal() {
     let out = world.run(&["gate", "full"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("qualityGate.full is not set in navori.config.json"));
+}
+
+/// What a refused `receipt sign` printed, stdout and stderr together.
+fn refusal(out: &Output) -> String {
+    format!("{}{}", text(&out.stdout), text(&out.stderr))
+}
+
+/// #2110, #2108: `receipt sign` (flagless or `--gate-ran full`) refuses after a red full gate, and
+/// nothing is written.
+// Divergence: receipt-sign-requires-green-full
+#[test]
+fn step_3b_a_red_full_gate_blocks_the_full_sign() {
+    let world = World::new("red-sign", "bun run bad");
+    world.feature_branch();
+    let red = world.run(&["gate", "full"]);
+    assert_eq!(red.status.code(), Some(3));
+    for extra in [&[][..], &["--gate-ran", "full"][..]] {
+        let args = [
+            &["receipt", "sign", "--feature", "feat", "--target", "main"][..],
+            extra,
+        ]
+        .concat();
+        let signed = world.run(&args);
+        assert_eq!(signed.status.code(), Some(1), "{}", refusal(&signed));
+        let report = refusal(&signed);
+        assert!(
+            report.contains(
+                "the last full gate on these bytes exited 3 (log .navori/state/gate/full-"
+            ),
+            "{report}"
+        );
+    }
+    assert!(!world.repo().join(HANDOFFS).join("receipt.txt").exists());
+}
+
+/// #2110: no full run in this checkout, then a green one, then an edit after it.
+#[test]
+fn step_6b_a_full_sign_needs_a_green_full_gate_on_the_same_bytes() {
+    let world = World::new("sign-evidence", "bun run ok");
+    world.feature_branch();
+    let sign = || world.run(&["receipt", "sign", "--feature", "feat", "--target", "main"]);
+    let missing = sign();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(
+        refusal(&missing).contains("no full gate ran in this checkout"),
+        "{}",
+        refusal(&missing)
+    );
+    assert_eq!(world.run(&["gate", "full"]).status.code(), Some(0));
+    let ok = sign();
+    assert_eq!(ok.status.code(), Some(0), "{}", refusal(&ok));
+    fs::write(world.repo().join("src/a.ts"), "export const a = 3;\n").expect("edit");
+    let other = sign();
+    assert_eq!(other.status.code(), Some(1));
+    assert!(
+        refusal(&other).contains("the last full gate ran on other bytes"),
+        "{}",
+        refusal(&other)
+    );
+}
+
+/// #2110: a branch that rewrites its own `qualityGate.full` cannot sign a full receipt.
+#[test]
+fn step_6c_a_branch_cannot_sign_with_its_own_gate() {
+    let world = World::new("sign-gate", "bun run ok");
+    world.feature_branch();
+    let config = fs::read_to_string(world.repo().join("navori.config.json"))
+        .expect("config")
+        .replacen("\"full\":\"bun run ok\"", "\"full\":\"bun run bad\"", 1);
+    fs::write(world.repo().join("navori.config.json"), config).expect("config");
+    world.git(&["commit", "-q", "-am", "chore: own gate"]);
+    let signed = world.run(&["receipt", "sign", "--feature", "feat", "--target", "main"]);
+    assert_eq!(signed.status.code(), Some(1), "{}", refusal(&signed));
+    assert!(
+        refusal(&signed).contains("this branch changes qualityGate.full"),
+        "{}",
+        refusal(&signed)
+    );
 }

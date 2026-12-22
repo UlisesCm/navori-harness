@@ -23,7 +23,7 @@ diff --git a/packages/cli/src/engines/claude/build-settings.ts b/packages/cli/sr
 index ec08772e3..4c2641aa1 100644
 --- a/packages/cli/src/engines/claude/build-settings.ts
 +++ b/packages/cli/src/engines/claude/build-settings.ts
-@@ -103,8 +103,6 @@ const MASTER_PLAN_CONTEXT_HOOK_DEST = ".claude/hooks/master-plan-context.sh";
+@@ -103,8 +103,6 @@
  const MASTER_ACCEPT_CONFIRM_HOOK_DEST = ".claude/hooks/master-accept-confirm.sh";
  const SESSION_START_HOOK_DEST = ".claude/hooks/session-start-context.sh";
  const MODEL_ADVISOR_HOOK_DEST = ".claude/hooks/model-advisor.sh";
@@ -32,10 +32,36 @@ index ec08772e3..4c2641aa1 100644
  const SUBAGENT_STOP_HOOK_DEST = ".claude/hooks/subagent-stop-handoff.sh";
  const MANAGED_DRIFT_HOOK_DEST = ".claude/hooks/managed-drift-watch.sh";
  const ROUTING_WATCH_HOOK_DEST = ".claude/hooks/routing-watch.sh";
-@@ -621,38 +619,6 @@ export function buildClaudeSettings(
-     });
-   }
- 
+@@ -154,7 +152,20 @@
+         args,
+       }) + "\n"
+     : "";
+-  const run = `f="$CLAUDE_PROJECT_DIR/${scriptRel}"; ${nativeArm}bash -n "$f" 2>/dev/null && exec bash "$f"${args ? ` ${args}` : ""}; `;
++  // #2129: a script that does not exist gets its own reason, not the parse-failure one.
++  const missingWhat = /^[A-Za-z0-9._/-]+$/.test(scriptRel) ? scriptRel : "hook script";
++  const missingReason = `navori: ${missingWhat} is missing in this checkout (gitignored .claude/ in a worktree, or not rendered): run navori render --apply here`;
++  const missing =
++    event === "PreToolUse"
++      ? `[ -f "$f" ] || { printf '%s\\n' '${JSON.stringify({
++          hookSpecificOutput: {
++            hookEventName: "PreToolUse",
++            permissionDecision: "ask",
++            permissionDecisionReason: missingReason,
++          },
++        })}'; exit 0; }; `
++      : `[ -f "$f" ] || { echo '${missingReason}' >&2; exit 1; }; `;
++  const run = `f="$CLAUDE_PROJECT_DIR/${scriptRel}"; ${nativeArm}${missing}bash -n "$f" 2>/dev/null && exec bash "$f"${args ? ` ${args}` : ""}; `;
+   const reason = `navori: ${scriptRel} cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply`;
+   if (event === "PreToolUse") {
+     const decision = JSON.stringify({
+@@ -617,38 +628,6 @@
+             ],
+           },
+         ],
+-      },
+-    });
+-  }
+-
 -  // The OTel events environment (#0021, R10/R11) — the third audit source.
 -  //
 -  // Tied to `audit.mode`, not to a per-session flag, because of WHEN the host
@@ -64,14 +90,10 @@ index ec08772e3..4c2641aa1 100644
 -        OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: "http/json",
 -        OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://127.0.0.1:4318/v1/logs",
 -        OTEL_LOGS_EXPORT_INTERVAL: "1000",
--      },
--    });
--  }
--
-   // #530: the drift watcher, the first of the harness's two PostToolUse hooks
-   // (the routing watcher below is the other). The guard
-   // above decides by the SHAPE of the command, so it covers the write verbs
-@@ -661,8 +627,8 @@ export function buildClaudeSettings(
+       },
+     });
+   }
+@@ -661,8 +640,8 @@
    // write, a `perl -i`, or a formatter surfaces too. Unconditional like the
    // guard: the freeze it detects is silent, and a defense that ships off
    // protects nobody. The "a PostToolUse hook would fire thousands of times"
@@ -82,7 +104,7 @@ index ec08772e3..4c2641aa1 100644
    // median of 13,692 recorded runs) unless a managed file actually changed.
    // (It was a find/mtime probe at ~10ms until that proved unreliable in CI and
    // was redesigned — see the COST section of the script's header.)
-@@ -828,60 +794,20 @@ export function buildClaudeSettings(
+@@ -828,60 +807,20 @@
      },
    });
  
@@ -214,7 +236,7 @@ diff --git a/packages/cli/src/engines/pi/extension-source.ts b/packages/cli/src/
 index 777f4cb9f..c74cd8bb8 100644
 --- a/packages/cli/src/engines/pi/extension-source.ts
 +++ b/packages/cli/src/engines/pi/extension-source.ts
-@@ -13,7 +13,7 @@ import {
+@@ -13,7 +13,7 @@
    type PiKnowledgeGrants,
  } from "./knowledge-tools.ts";
  import { mcpServerStates } from "./mcp-diagnosis.ts";
@@ -223,7 +245,68 @@ index 777f4cb9f..c74cd8bb8 100644
  
  /**
   * The knowledge client and its fixed tables, folded into an EXISTING interpolation of the template
-@@ -711,8 +711,7 @@ function runChild(cwd: string, role: RoleSpec, model: string, task: string, pare
+@@ -67,7 +67,7 @@
+   }
+   return String.raw`
+ import { spawn, spawnSync } from "node:child_process";
+-import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
++import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
+ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+ import { fileURLToPath } from "node:url";
+ import { Type } from "@earendil-works/pi-ai";
+@@ -281,6 +281,37 @@
+ function holdsFeature(checkout: string, feature: string): boolean {
+   return ["workplan_" + feature + ".json", "impl_" + feature + ".json", "impl_" + feature + ".md",
+     "review_" + feature + ".json", "review_" + feature + ".md"].some((name) => existsSync(join(checkout, HANDOFF_DIR, name)));
++}
++/** Physical path of the worktree the checkout's impl handoff registers (json "worktree", md "- Worktree:"); undefined when none is readable. */
++function registeredWorktree(checkout: string, feature: string): string | undefined {
++  try {
++    const json = join(checkout, HANDOFF_DIR, "impl_" + feature + ".json");
++    if (existsSync(json)) {
++      const parsed: unknown = JSON.parse(readFileSync(json, "utf8"));
++      return isRecord(parsed) && typeof parsed.worktree === "string" ? realPath(parsed.worktree) : undefined;
++    }
++    const md = join(checkout, HANDOFF_DIR, "impl_" + feature + ".md");
++    if (!existsSync(md)) return undefined;
++    const path = /^- Worktree: (\/[^\n]+)$/m.exec(readFileSync(md, "utf8"))?.[1]?.trim();
++    return path ? realPath(path) : undefined;
++  } catch { return undefined; }
++}
++/**
++ * Moves every <kind>_<feature>.* file of the session checkout's handoff dir into worktree's (#2159). Refuses, moving
++ * nothing, when any of them already exists there; a rename never copies, so no second copy is left behind.
++ */
++function moveFeatureState(checkout: string, worktree: string, feature: string): void {
++  const from = join(checkout, HANDOFF_DIR);
++  const to = join(worktree, HANDOFF_DIR);
++  const own = (name: string): boolean => /^[a-z]+_/.test(name) && name.startsWith(feature + ".", name.indexOf("_") + 1);
++  const names = readdirSync(from).filter((name) => own(name));
++  const clash = names.filter((name) => existsSync(join(to, name)));
++  if (clash.length) {
++    throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree " + worktree
++      + " (" + clash.join(", ") + "); the session checkout's copy is extra: archive it, or start the session in the worktree");
++  }
++  mkdirSync(to, { recursive: true });
++  for (const name of names) renameSync(join(from, name), join(to, name));
+ }
+ /**
+  * Linked worktrees under .claude/worktrees that git itself ties to this checkout's repository, proven by the two-way
+@@ -346,6 +377,13 @@
+     if (owners.length) {
+       throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree "
+         + owners.join(", ") + "; the session checkout's copy is extra: archive it, or start the session in the worktree");
++    }
++    // #2159: a child working in the registered worktree seals its review there, so the feature's state moves there
++    // once and is created, validated and sealed in that one directory from then on.
++    const registered = registeredWorktree(cwd, feature);
++    if (registered && linkedWorktrees(cwd).includes(registered)) {
++      moveFeatureState(cwd, registered, feature);
++      return registered;
+     }
+     return cwd;
+   }
+@@ -711,8 +749,7 @@
    return new Promise<ChildRun>((resolve, reject) => {
      // The "ipc" stdio slot is the D6 relay channel; the child's model-run bash does not inherit it.
      const childEnv: NodeJS.ProcessEnv = { ...process.env, NAVORI_PI_CHILD_DEPTH: "1", NAVORI_PI_CHILD_ROLE: role.name,
@@ -233,7 +316,7 @@ index 777f4cb9f..c74cd8bb8 100644
      // An outer host's identity cannot describe this Pi child. Correlation never grants actor authority.
      delete childEnv.CLAUDE_CODE_SESSION_ID;
      delete childEnv.CLAUDE_CODE_CHILD_SESSION;
-@@ -940,10 +939,10 @@ function piSessionId(ctx: EvidenceContext): string {
+@@ -940,10 +977,10 @@
      ? parentSession : (ctx.sessionManager?.getSessionId?.() ?? "").replace(/[^A-Za-z0-9._-]/g, "");
  }
  /**
@@ -247,7 +330,7 @@ index 777f4cb9f..c74cd8bb8 100644
    return (ctx.sessionManager?.getSessionId?.() ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 256);
  }
  type ToolRegistry = { getAllTools?: () => Array<{ name: string; sourceInfo?: { path?: string; source?: string } }> };
-@@ -1237,46 +1236,20 @@ function registerUnverifiedBlock(pi: ExtensionAPI): void {
+@@ -1237,46 +1274,20 @@
  const SESSION_END_REASONS: Record<string, string> = { quit: "prompt_input_exit", new: "clear" };
  type LifecycleContext = { cwd: string; sessionManager?: { getSessionId?: () => string } };
  
@@ -301,10 +384,12 @@ index 777f4cb9f..c74cd8bb8 100644
  }
  
  /** Session state is on unless the manifest carries controls.sessionState === false; a missing, unreadable or invalid manifest means on. */
-@@ -1287,58 +1260,6 @@ function sessionStateOn(cwd: string): boolean {
+@@ -1285,60 +1296,8 @@
+     const manifest: unknown = JSON.parse(readFileSync(join(cwd, ".pi/navori.json"), "utf8"));
+     return !(isRecord(manifest) && isRecord(manifest.controls) && manifest.controls.sessionState === false);
    } catch { return true; }
- }
- 
+-}
+-
 -/** Optional controls.auditMode === "always" in the manifest; a missing, unreadable or invalid manifest means off. */
 -function auditAlways(cwd: string): boolean {
 -  try {
@@ -330,8 +415,8 @@ index 777f4cb9f..c74cd8bb8 100644
 -    auditNoticeOwed.set(id, "navori: audit-mode ACTIVE from this message on (armed via navori audit --arm; the Pi extension ran --start " + id + ").");
 -  }
 -  return started;
--}
--
+ }
+ 
 -/** audit.mode = always: start the log on the first user prompt of this session id; arm consumption has already been tried. */
 -async function startAuditAlways(ctx: LifecycleContext): Promise<boolean> {
 -  const id = auditSessionId(ctx);
@@ -360,7 +445,7 @@ index 777f4cb9f..c74cd8bb8 100644
  /** The verification reminder as ONE visible custom_message entry; never sets continue, so no extra model request. */
  async function settleReminder(event: { entries?: unknown[] }, ctx: LifecycleContext): Promise<{ entries: unknown[] } | undefined> {
    if (process.env.NAVORI_PI_CHILD_DEPTH) return undefined;
-@@ -1501,9 +1422,8 @@ export default function (pi: ExtensionAPI): void {
+@@ -1501,9 +1460,8 @@
      // The draft is the exact CustomMessageEntryDraft shape; the cast only bridges unknown[] to the Pi entry union.
      try { return (await settleReminder(event, ctx)) as never; } catch { return undefined; }
    });
@@ -371,7 +456,7 @@ index 777f4cb9f..c74cd8bb8 100644
    });
    pi.on("before_agent_start", async (event, ctx) => {
      try { injectOrchestrator(event, ctx); } catch { /* Advisory only; the user's prompt must continue. */ }
-@@ -1517,7 +1437,6 @@ export default function (pi: ExtensionAPI): void {
+@@ -1517,7 +1475,6 @@
          }
        }
      } catch { /* Advisory only; the user's prompt must continue. */ }

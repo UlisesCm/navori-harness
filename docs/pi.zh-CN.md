@@ -243,7 +243,7 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 - `auditor`：`read, grep, find, ls, bash, write`
 - `architect`：`read, grep, find, ls, bash, write`；在 Pi 上无法派发嵌套子代理（`navori:if-not onPi`）
 
-该工具要求提供 `role` 和非空的 `task`；`feature` 可选，但 reviewer 必须显式提供 Navori feature slug 以进行交接检查；`implementer`、`reviewer` 和 `scribe` 都必须提供 `feature`。角色指令和描述都会保留。角色模型来自 `models.piMap`（opus/sonnet/haiku 对应 `provider/id`，例如 `anthropic/claude-sonnet-5-5`、`ollama/llama3`）；没有条目的档位会继承所选 Pi 模型。Pi 不读取 `models.codexMap`。每个角色都有明确的 Pi 工具列表；缺少映射或映射未知时会失败时关闭，而不是启用默认工具。子进程不会获得 MCP 授权（见 `child-mcp-grants`）。
+该工具要求提供 `role` 和非空的 `task`；`feature` 可选，但 reviewer 必须显式提供 Navori feature slug 以进行交接检查；`implementer`、`reviewer` 和 `scribe` 都必须提供 `feature`。角色指令和描述都会保留。角色模型来自 `models.piMap`（opus/sonnet/haiku 对应 `provider/id`，例如 `anthropic/claude-sonnet-5-6`、`ollama/llama3`）；没有条目的档位会继承所选 Pi 模型。Pi 不读取 `models.codexMap`。每个角色都有明确的 Pi 工具列表；缺少映射或映射未知时会失败时关闭，而不是启用默认工具。子进程不会获得 MCP 授权（见 `child-mcp-grants`）。
 
 ### 审批中继
 

@@ -247,16 +247,7 @@ fn status(cwd: &str, json: bool) -> Result<Output, CauseId> {
         load_enabled_plugins(member(Some(&config.data), "plugins")).map_err(|_| CauseId::Status)?;
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let Ok(verdict) = compute_health_verdict(root, &config, &plugins, &RealRunner, &env) else {
-        // Node reads the machine `config.toml` with `smol-toml`; a file this crate's parser
-        // rejects or accepts differently is the one stop of the verdict that names a cause.
-        let codex = navori_core::diagnose::health::configured_engines(&config.data)
-            .is_some_and(|engines| engines.iter().any(|e| e == "codex"));
-        let file = navori_core::render::codex_trust::default_codex_home_config_path();
-        return Err(if codex && file.is_some_and(|path| path.exists()) {
-            CauseId::StatusCodexHomeConfig
-        } else {
-            CauseId::Status
-        });
+        return Err(CauseId::Status);
     };
     status_report(
         cwd,

@@ -94,7 +94,7 @@ is the first release that ships it
 [spec 0062](../specs/0062-rust-activacion-corte/requirements.md)). The earlier non-goal "Rust control
 plane" no longer applies. These rules hold after the cutover:
 
-- **The TS in `packages/cli/src` is frozen.** The TS CLI entry, the dist build and the Pi generator are deleted. The product modules that the test-only asset suites still import remain in `packages/cli/src` until a second batch PR removes them. They change only to fix the oracle's reference, reviewed by hand. The Pi extension's single source is `crates/navori-core/assets/pi/extension.ts.in`. navori ends without TypeScript except that source (decided 2026-12-02); each deletion declares the tests it retires under `retired` in `scripts/js/test-preservation.config.json`.
+- **The TS in `packages/cli/src` is frozen.** The TS CLI entry, the dist build and the Pi generator are deleted. No product module remains: the asset suites read the assets through test helpers (`packages/cli/src/__tests__/helpers`) and repo tooling (`scripts/js`, `packages/cli/scripts`) (#2183). The Pi extension's single source is `crates/navori-core/assets/pi/extension.ts.in`. navori ends without TypeScript except that source (decided 2026-12-02); each deletion declares the tests it retires under `retired` in `scripts/js/test-preservation.config.json`.
 - **The TS oracle survives the deletion of dev TS.** It compares Rust against the TS of the pin in
   `packaging/legacy.json`, with the current assets and `crates/ported.json` overlaid. Every post-pin
   divergence is declared in `scripts/js/rust-oracle/divergences.json`, citing the PR that introduced
@@ -106,7 +106,7 @@ plane" no longer applies. These rules hold after the cutover:
   `packages/cli/src`, a reason and its origin; it expires when the pin moves, a patch that does not
   apply fails the preparation, and its hash rebuilds the reference. The reference commit in
   `packaging/legacy.json` is used only by the oracle.
-- **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori` and the four `navori-<os>-<cpu>` platform packages, with no TypeScript. Platforms without a binary get an error from the launcher: use WSL2 on Windows, or pin `navori@0.13.1` exactly. `packaging/legacy.json` is `{ commit, purpose }`, the oracle's reference commit only; the owner keeps the tag `oracle-ref/0.13.1` on it. `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag), not a package.
+- **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori` and the six `navori-<os>-<cpu>` platform packages (Windows in beta since 0.13.3), with no TypeScript. Platforms without a binary get an error from the launcher: pin `navori@0.13.1` exactly. `packaging/legacy.json` is `{ commit, purpose }`, the oracle's reference commit only; the owner keeps the tag `oracle-ref/0.13.1` on it. `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag), not a package.
 - **`crates/ported.json` decides what runs natively,** and `crates/ported-history.jsonl` records
   every port and activation. The history is append-only (`scripts/js/rust-manifest-check.mjs`).
 - **A change to `crates/ported.json` no longer forces a release because of the legacy,** since navori-legacy is no longer shipped (spec 0062 D53, D54).
@@ -170,16 +170,23 @@ plane" no longer applies. These rules hold after the cutover:
    the project's own repository (opening a PR into a declared integration branch, commenting,
    reviewing without approving, creating an issue), only in the interactive session, only with a
    body file it read, and recording the session before the command runs. Consent lapses when the
-   policy, the installed Pi harness, the host's Pi extensions or the `navori-rust` binary change.
+   policy, the installed Pi harness, the host's Pi extensions or the navori version change.
    Merging and every other publication keep the per-operation decision; with the key present,
    publishing packages, releases, tags, administrator merges and writes to `main` are blocked.
    The project sets its level per project, in `autonomy.mode` of its own `navori.config.json`:
    `off` (the default: no director and no autonomous merge), `routine` or `orchestrated`. The user gives consent once
    with `navori autonomy consent`, only from an interactive terminal and only in the main checkout.
-   The consent is stored outside the tree, bound to the git common directory and the origin
-   remote, and to hashes of `autonomy`, of the `knownReds` read from the integration branches, of
-   `.navori/flight-rules.json` and of the binary. Lowering the level applies at once; raising it or
-   any hash change needs new consent. The flight rules live in `.navori/flight-rules.json`; each
+   The consent is stored outside the tree and asked once per repo and per navori version. It is bound
+   to the git common directory, the origin remote, the main checkout and the navori version, and it
+   records the consented policy as values: the level, the integration branches, the director's flight
+   rules and the text of the owner floor rules, and the `knownReds` read from the integration branches.
+   A checkout is granted only what fits inside that consent: a level above the consented one, wider
+   integration branches, wider director rules or `knownReds` (a new entry or a later expiry), or another
+   navori version need new consent. Changes that do not widen do not. A checkout that widens grants
+   nothing for itself and does not delete the shared consent. Lowering the level applies at once and,
+   in the director checkout, deletes the consent; `navori autonomy revoke` deletes it explicitly.
+   Accepted risk: any build carrying the same version (a dev or branch build, `NAVORI_RUST_BIN`)
+   inherits the consent, because it binds the version and not the bytes. The flight rules live in `.navori/flight-rules.json`; each
    rule carries a dated origin and a class: (a) for the director or (c) for the repository owner. The class (c)
    floor (`main`, `npm`, `tags`, `releases`, `accept-spec`, `change-invariant`, `level2-design`,
    `escalation-reset`, `irreversible-or-scope`) cannot be removed or downgraded. Editing the flight

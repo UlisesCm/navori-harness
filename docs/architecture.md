@@ -29,7 +29,7 @@
   a specific message are: codex plugin hooks; a codex plugin script navori does not own; an invalid
   `~/.codex/config.toml` in `doctor`/`status`; and a `__proto__` key in `navori.config.json`. The title and
   workspace ordering uses an ICU-root approximation (divergence `scan-locale-collation`).
-- **`doctor --json` is native.** It never delegates to the TypeScript CLI. Its report keeps the 70 top-level keys of the TS `doctor` report, in the TS order, and the run is decided before its first byte, so it never prints a partial document. A refusal prints a JSON body and exits 1: an invalid config (`config-invalid`, without the TS `issues` array) and a relative `CODEX_HOME` on a Codex repo whose registration is rendered (`codex-home-relative`). A case the port does not model exits 69 with `{"ok":false,"error":"unmodeled","cause":"<id>"}`, where `<id>` is one of the kebab-case `CauseId`s of [crates/navori-cli/src/cause.rs](../crates/navori-cli/src/cause.rs) (for example a master plan registry, or a plugin that declares hooks). Otherwise the exit code is 0, 1 (`--strict` with drift) or 2 (unhealthy). `provenance` describes the running binary: `invokedCli`, `resolvedCli` and `entrypointSha256` describe the file that answered, and `host` carries no `node` or `bun`.
+- **`doctor --json` is native.** It never delegates to the TypeScript CLI. Its report keeps the 70 top-level keys of the TS `doctor` report, in the TS order, and the run is decided before its first byte, so it never prints a partial document. A refusal prints a JSON body and exits 1: an invalid config (`config-invalid`, without the TS `issues` array) and a relative `CODEX_HOME` on a Codex repo whose registration is rendered (`codex-home-relative`). A case the port does not model exits 69 with `{"ok":false,"error":"unmodeled","cause":"<id>"}`, where `<id>` is one of the kebab-case `CauseId`s of [crates/navori-cli/src/cause.rs](../crates/navori-cli/src/cause.rs) (for example a plugin that declares hooks). `masterPlan` is always an empty array: v1 registries are no longer scanned, and an open v1 stage only gets the `navori master migrate` hint. Otherwise the exit code is 0, 1 (`--strict` with drift) or 2 (unhealthy). `provenance` describes the running binary: `invokedCli`, `resolvedCli` and `entrypointSha256` describe the file that answered, and `host` carries no `node` or `bun`.
 - **Native hooks.** A hook rendered for a native implementation starts with a signed header,
   `# navori:native-hook v=1 file=sha256:<rendered script> impl=sha256:<implementation>`, where `impl`
   hashes the hook's sources under [crates/navori-hooks/src](../crates/navori-hooks/src). The
@@ -268,6 +268,19 @@ PII egress (#1445). The rule "never send the user's personal data to an external
 - **Thinner `AGENTS.md`:** Codex omits the skills index (it lists skills natively), reduces the agent roster to one clause, and includes `qualityGate.full` only once, in `orquestacion.md`.
 - **No model downgrade with an old catalog:** a catalog written by an older Codex client does not lower the model already rendered. A `previous` from the same family with a higher version than the catalog is preserved.
 - **Engram write guard for subagents:** `engram-write-guard` applies a role policy. `auditor` reads and saves (`mem_save`); `implementer`, `reviewer`, and `scout` only read; `architect` and `scribe` have no access; all others are read-only. Denied access exits with `exit 2`. Without `jq` or `node`, the hook also blocks; in repositories without engram it is inert.
+
+### 6.3 Windows (win32)
+
+- **Opt-in and floor.** `win32` must be listed in `project.platforms`. `render --apply`, `init` and `sync --apply` exit 69 before any write when a Windows host does not list it, or when it is listed and Claude Code is missing or older than 2.1.295.
+- **Shell lane.** Command hooks run through Git Bash (`"shell": "bash"`) with `"onFailure": "block"`, so a hook that fails to run blocks the call.
+- **Native hook defers (D6).** On Windows the facts probe is off, so the native hook defers and the shell guard `guard-destructive.sh` decides. The Rust twin is tested for parity with the shell.
+- **Drive-path spellings.** `C:\`, `C:/`, `/c/` and `\\?\C:\` fold to one form in the copy-destination check (on Windows hosts) and in rule 6b, redirect or `tee` onto managed paths (when the project root is a drive path), in both the shell and Rust. Rule 6b also matches quoted single-backslash spellings.
+- **PowerShell and cmd.** The PowerShell tool gets an `ask` rule. `cmd`, `pwsh` and `powershell` invoked through Bash are asked, and denied where an `allow` would run them unasked.
+- **`.gitattributes` block.** Rendered only under win32; user lines are kept. Removing the block when win32 is dropped is not implemented yet.
+- **Declared limits.**
+  - Rule `rm_drive` also blocks `rm` targets such as `a:` or `C:\Windows` on Unix, because the pattern is shared.
+  - Rules `rm_root` and `rm_home` do not cover drive roots such as `C:/`. Widening them needs the shell and Rust rules changed together.
+  - Rule 6b's Rust branch has no end-to-end test of its own. Its fold is tested against the hook's live `sed` line; the end-to-end test is Unix-only and needs `jq`.
 
 ## 7. Retiring plugins
 

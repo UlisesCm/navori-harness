@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative } from "node:path";
-import { shellSingleQuote } from "../../lib/primitives/shell-escape.ts";
+import { shellSingleQuote } from "./shell-quote.ts";
 import type { HookShell } from "../../lib/__tests__/helpers/shells.ts";
 import { helperSpawn, recordHookCase } from "./hook-corpus.ts";
 

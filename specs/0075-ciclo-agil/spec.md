@@ -29,6 +29,7 @@ Entorno: Mac, Claude Code, navori del paquete construido. Repo fabricado en GitH
 - R2 — El verde cubre los archivos versionados y los nuevos no ignorados, más las herramientas. No cubre archivos ignorados, variables de entorno ni servicios externos; si el gate depende de ellos, el proyecto lo declara y el verde no se reutiliza.
 - R3 — El verde reutilizado ahorra la ejecución; no es evidencia de revisión (invariante 11 sin cambios).
 - R4 — `doctor` amplía su revisión de hooks de git propios: avisa cuando uno repite la cadena del gate, en commit o en push, y propone que llame a navori para reutilizar el verde.
+  - #1990 revierte la decisión de que navori nunca edita ese hook: `navori doctor --fix` ofrece, hook por hook y solo en una terminal, reemplazar las líneas repetidas del gate por un bloque marcado `navori:gate-reuse`, con diff, confirmación y respaldo, y conserva los demás comandos.
 - R5 — El gate completo corre una vez por PR sobre el contenido final. `doctor` avisa si el rápido incluye pruebas de navegador o build de producción.
 - R6 — La tabla de ruteo es la única fuente. Las descripciones de agentes, los bloques de doctrina, las skills y los mensajes de los hooks no exigen un paso que la tabla no pida.
 - R7 — Nivel 0 o 1 sin área crítica: la sesión principal implementa, revisa su diff una vez y publica. Sin `implementer`, `reviewer`, receipt ni archivos de handoff; la evidencia va en el cuerpo del PR. Ese PR no es elegible para `navori merge` (0073 R4).

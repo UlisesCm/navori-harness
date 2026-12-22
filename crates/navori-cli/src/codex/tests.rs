@@ -1,8 +1,17 @@
 //! `navori codex trust` with temp `CODEX_HOME`, `HOME` and backup root, and a fake `codex` on an
 //! injected `PATH`: nothing here reads or writes the machine's real `~/.codex`, and no test
 //! mutates the process environment.
+#![cfg_attr(
+    not(unix),
+    allow(
+        unused_imports,
+        dead_code,
+        reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+    )
+)]
 #![allow(clippy::expect_used, reason = "test assertions")]
 
+#[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::Instant;
 
@@ -23,6 +32,7 @@ struct World {
     bin: PathBuf,
 }
 
+#[cfg(unix)]
 /// `body` at `path` as an executable that this process never held open for writing: parallel
 /// tests fork, and a write descriptor open at that moment would make the exec fail with ETXTBSY.
 fn install_executable(path: &Path, body: &str) {
@@ -192,6 +202,7 @@ fn no_prompt() -> Scripted {
     Scripted::new(vec![])
 }
 
+#[cfg(unix)]
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).expect("meta").permissions().mode() & 0o777
 }
@@ -212,6 +223,7 @@ impl Ask for Meanwhile {
 
 // --- approval --------------------------------------------------------------------------------
 
+#[cfg(unix)]
 #[test]
 fn codex_trust_yes_flag_approves_backs_up_nothing_new_and_creates_0600() {
     let world = World::new("yesflag", CONFIG);
@@ -299,6 +311,7 @@ fn codex_trust_second_run_is_nothing_to_do_without_backup() {
     assert_eq!(world.backups().len(), backups);
 }
 
+#[cfg(unix)]
 #[test]
 fn codex_trust_keeps_foreign_bytes_comments_crlf_and_the_mode() {
     let world = World::new("foreign", CONFIG);
@@ -578,6 +591,7 @@ fn codex_trust_plugin_hooks_that_cannot_be_planned_abort() {
 // --- global file ------------------------------------------------------------------------------
 
 // Divergence: codex-trust-symlinked-global-written-through
+#[cfg(unix)]
 #[test]
 fn codex_trust_a_symlinked_global_is_written_through_and_stays_a_symlink() {
     let world = World::new("symlink", CONFIG);
@@ -606,6 +620,7 @@ fn codex_trust_a_symlinked_global_is_written_through_and_stays_a_symlink() {
     assert_eq!(world.backups().len(), 1);
 }
 
+#[cfg(unix)]
 #[test]
 fn codex_trust_dangling_directory_and_unreadable_globals_abort_before_the_prompt() {
     // Dangling symlink.
@@ -671,6 +686,7 @@ fn codex_trust_monorepo_approves_every_workspace_hook() {
 
 // --- probe ------------------------------------------------------------------------------------
 
+#[cfg(unix)]
 fn fake_codex(world: &World, body: &str) {
     install_executable(&world.bin.join("codex"), &format!("#!/bin/sh\n{body}\n"));
 }
@@ -689,6 +705,7 @@ fn codex_trust_probe_missing_binary_is_skipped_and_exit_stays_0() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn codex_trust_probe_confirms_trusted_hooks() {
     let world = World::new("probe-ok", CONFIG);
@@ -712,6 +729,7 @@ fn codex_trust_probe_confirms_trusted_hooks() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn codex_trust_probe_untrusted_hooks_warn_without_changing_the_exit_code() {
     let world = World::new("probe-untrusted", CONFIG);
@@ -735,6 +753,7 @@ fn codex_trust_probe_untrusted_hooks_warn_without_changing_the_exit_code() {
     )));
 }
 
+#[cfg(unix)]
 #[test]
 fn codex_trust_probe_garbage_answers_are_skipped() {
     let world = World::new("probe-garbage", CONFIG);
@@ -747,6 +766,7 @@ fn codex_trust_probe_garbage_answers_are_skipped() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn codex_trust_probe_that_hangs_is_killed_at_the_deadline() {
     let world = World::new("probe-hung", CONFIG);
@@ -794,6 +814,7 @@ fn codex_trust_probe_reads_entries_at_any_depth_and_trusted_flag() {
     assert_eq!(flat, [("a", true), ("b", true), ("c", false)]);
 }
 
+#[cfg(unix)]
 #[test]
 fn codex_trust_probe_ignores_a_directory_named_codex_and_non_executables() {
     let world = World::new("probe-notexec", CONFIG);

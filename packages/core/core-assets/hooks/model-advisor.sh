@@ -120,10 +120,12 @@ const writeSentinel = (name) => {
   }
   if (name) fs.writeFileSync(path.join(scratchpadDir, name), "");
 };
+/** Any Claude Fable version, which qualifies at any effort. */
+const isFableModel = (model) => /fable/i.test(model);
 /** The verdict the shell can apply on its own for this model. */
 const sentinelFor = (model, notified) => {
   if (notified) return SKIP;
-  if (model === "claude-fable-5") return null;
+  if (isFableModel(model)) return null;
   return /opus/i.test(model) ? GATED : SKIP;
 };
 
@@ -145,7 +147,7 @@ if (!state || state.notified) process.exit(0);
 const envEffort = process.env.CLAUDE_EFFORT || null;
 const effort =
   payload.effort && typeof payload.effort.level === "string" ? payload.effort.level : envEffort;
-const isFable = state.model === "claude-fable-5";
+const isFable = isFableModel(state.model);
 const isHighOpus = /opus/i.test(state.model) && ["high", "xhigh", "max"].includes(effort);
 if (!isFable && !isHighOpus) process.exit(0);
 writeState({ ...state, notified: true });

@@ -27,7 +27,7 @@ use crate::config::{Config, HarnessRecord, effective_config, record_harness_vers
 use crate::fs::{Fs, FsError, Syscall, node_message, write_file_atomic};
 use crate::i18n;
 use crate::js_json::{JsObject, JsValue};
-use crate::markers::InjectStatus;
+use crate::markers::{InjectStatus, tidy_removal_active};
 use crate::render::block_plan::PlanOptions;
 use crate::render::claude::{ClaudeEnginePlan, plan_claude_engine, plan_claude_skills};
 use crate::render::claude_skill::compose_fresh_claude_skill;
@@ -47,7 +47,8 @@ use crate::render::harness_plan::{
     CORE_SKILLS, PlannedUnit, WORKFLOW_SKILLS, resolve_harness_plan,
 };
 use crate::render::ignore_files::{
-    IgnoreFile, plan_gitignore, plan_prettierignore, scan_orphaned_engine_outputs,
+    IgnoreFile, plan_gitattributes, plan_gitignore, plan_prettierignore,
+    scan_orphaned_engine_outputs,
 };
 use crate::render::local_skill_pointer::{config_local_skill_ids, local_skill_source_rel};
 use crate::render::monorepo::{
@@ -318,6 +319,8 @@ pub struct RenderPlan {
     pub navori_gitignore: Option<IgnoreResult>,
     /// `.prettierignore`; `None` without prettier.
     pub prettierignore: Option<IgnoreResult>,
+    /// The managed `.gitattributes` block of `win32`; `None` without it (and nothing to remove).
+    pub gitattributes: Option<IgnoreResult>,
     /// `scanOrphanedEngineOutputs`: `(engine, paths)`.
     pub orphaned_engine_outputs: Vec<(String, Vec<String>)>,
     /// `--prune` ran and the orphan scan found something: the file-by-file verdict.
@@ -448,13 +451,14 @@ impl RenderPlan {
     }
 
     /// The ignore files in the order the TS reports and counts them.
-    fn ignore_files(&self) -> [Option<&IgnoreResult>; 5] {
+    fn ignore_files(&self) -> [Option<&IgnoreResult>; 6] {
         [
             self.gitignore.as_ref(),
             self.claude_gitignore.as_ref(),
             self.codex_gitignore.as_ref(),
             self.navori_gitignore.as_ref(),
             self.prettierignore.as_ref(),
+            self.gitattributes.as_ref(),
         ]
     }
 
@@ -1462,6 +1466,41 @@ fn report_blocked_hoists(
     }
 }
 
+/// Drops the `scripts/` directory of an engine once the plugin script navori just removed from it
+/// leaves it empty (#2102). Only a direct parent of a removed file is tried, and a directory with
+/// anything left in it stays.
+fn sweep_emptied_script_dirs(
+    apply: &mut Apply<'_>,
+    repo_root: &Path,
+    removals: &[PendingRemoval],
+) -> Result<(), RenderError> {
+    if !tidy_removal_active() {
+        return Ok(());
+    }
+    let mut dirs: Vec<&str> = Vec::new();
+    for removal in removals.iter().filter(|r| !r.recursive) {
+        let Some((dir, file)) = removal.rel_path.rsplit_once('/') else {
+            continue;
+        };
+        if !file.is_empty()
+            && matches!(
+                dir,
+                ".claude/scripts" | ".codex/scripts" | ".pi/navori/scripts"
+            )
+            && !dirs.contains(&dir)
+        {
+            dirs.push(dir);
+        }
+    }
+    for dir in dirs {
+        apply
+            .repo
+            .remove_empty_dir(&repo_root.join(dir))
+            .map_err(|e| RenderError::Thrown(e.to_string()))?;
+    }
+    Ok(())
+}
+
 /// The target's `commit()`: Claude, then each other engine in config order, each with its own
 /// backup (left in its [`ExtraEngine::backup_path`]). Returns Claude's backup and the real
 /// writes across every engine.
@@ -1476,13 +1515,25 @@ pub fn commit_target(
 ) -> Result<(Option<String>, usize), RenderError> {
     let repo_root = scope.cwd;
     let (backup_path, mut real_writes) = match target.claude.as_mut() {
-        Some(claude) => commit_claude(apply, repo_root, claude, lang)?,
+        Some(claude) => {
+            let committed = commit_claude(apply, repo_root, claude, lang)?;
+            sweep_emptied_script_dirs(apply, repo_root, &claude.removals)?;
+            committed
+        }
         None => (None, 0),
     };
     for engine in &mut target.extra_engines {
         let (backup, writes) = match (engine.codex.as_mut(), engine.pi.as_mut()) {
-            (Some(codex), _) => commit_codex(apply, repo_root, codex, lang)?,
-            (_, Some(pi)) => commit_pi(apply, repo_root, pi, lang)?,
+            (Some(codex), _) => {
+                let committed = commit_codex(apply, repo_root, codex, lang)?;
+                sweep_emptied_script_dirs(apply, repo_root, &codex.removals)?;
+                committed
+            }
+            (_, Some(pi)) => {
+                let committed = commit_pi(apply, repo_root, pi, lang)?;
+                sweep_emptied_script_dirs(apply, repo_root, &pi.removals)?;
+                committed
+            }
             _ => commit_prose(apply, repo_root, &engine.plan, lang)?,
         };
         engine.backup_path = backup;
@@ -1642,6 +1693,31 @@ fn commit_prune(
     Ok(committed.real_writes)
 }
 
+/// The verdict on the project's `permissions.allow` / `permissions.ask` (#2129), over the enabled
+/// plugins; shared by render, the preview and doctor so none can disagree.
+#[must_use]
+pub fn checked_permission_rules(config: &JsValue) -> crate::render::project_permissions::Checked {
+    let plugins = match config {
+        JsValue::Object(object) => object.get("plugins").cloned(),
+        _ => None,
+    };
+    let enabled = load_enabled_plugins(plugins.as_ref())
+        .map(|loaded| loaded.loaded)
+        .unwrap_or_default();
+    crate::render::project_permissions::check(config, &enabled)
+}
+
+/// The refusal lines for the project's `permissions.allow` / `permissions.ask`; empty when all
+/// are valid.
+#[must_use]
+pub fn rejected_permission_rules(config: &JsValue, lang: Lang) -> Vec<String> {
+    checked_permission_rules(config)
+        .errors
+        .iter()
+        .map(|finding| crate::render::project_permissions::message(finding, lang))
+        .collect()
+}
+
 /// `runRender(cwd, { dryRun: apply.is_none() })` on the root at `repo_root`, read through
 /// `view`, which must show the disk `apply` writes to.
 ///
@@ -1657,6 +1733,14 @@ pub fn run_render(
     let lang = config.lang();
     let floor = config.harness_version();
     let force = options.force;
+    // #2129: a project permission rule that clashes with the autonomy doctrine or a core deny
+    // stops an apply before anything is written; a preview reports it through the CLI.
+    if apply.is_some() {
+        let errors = rejected_permission_rules(&config.data, lang);
+        if !errors.is_empty() {
+            return Err(RenderError::Thrown(errors.join("\n")));
+        }
+    }
     // Containment preflight over the whole plan (root, workspaces, prune, the config record):
     // one refused path stops the run before its first backup or write, so nothing is half done.
     // It runs the same read-only planning pass a preview runs.
@@ -1999,6 +2083,14 @@ pub fn run_render(
             .map(IgnoreResult::from_ignore_file)
     };
     let prettierignore = ignore(prettierignore, &mut applied)?;
+    let gitattributes = if only.is_some() {
+        None
+    } else {
+        plan_gitattributes(view, &config.data, force, lang, floor)
+            .map_err(|_| RenderError::Delegate)?
+            .map(IgnoreResult::from_ignore_file)
+    };
+    let gitattributes = ignore(gitattributes, &mut applied)?;
     let orphaned_engine_outputs = if only.is_some() {
         Vec::new()
     } else {
@@ -2059,6 +2151,7 @@ pub fn run_render(
         codex_gitignore,
         navori_gitignore,
         prettierignore,
+        gitattributes,
         orphaned_engine_outputs,
         pruned,
         applied,
@@ -2403,6 +2496,9 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
             lang,
         ));
     }
+    if let Some(file) = &plan.gitattributes {
+        out.push_str(&ignore_section(clack, ".gitattributes", file, false, lang));
+    }
     if let Some(pruned) = &plan.pruned {
         out.push_str(&prune_section(clack, pruned, plan.applied.is_none(), lang));
     } else if !plan.orphaned_engine_outputs.is_empty() {
@@ -2668,7 +2764,7 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
             .map(|(status, n)| (status, number(n)))
             .collect(),
     );
-    object(vec![
+    let mut json = object(vec![
         ("command", JsValue::string("render")),
         ("ok", JsValue::Bool(true)),
         (
@@ -2742,7 +2838,12 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
         ("downgrades", downgrades),
         ("summary", summary),
         ("pending", JsValue::Bool(plan.has_pending_writes())),
-    ])
+    ]);
+    // Only under `win32`: without it the report is exactly what it was.
+    if let (JsValue::Object(object), Some(file)) = (&mut json, plan.gitattributes.as_ref()) {
+        object.insert("gitattributes", ignore_json(Some(file), false));
+    }
+    json
 }
 
 #[cfg(test)]

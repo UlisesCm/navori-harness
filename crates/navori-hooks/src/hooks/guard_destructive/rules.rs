@@ -299,10 +299,11 @@ impl Patterns {
         self.re(&self.cells.rm_root, || {
             let rm_home = r"~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?";
             let rm_root = r"/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?";
+            let rm_drive = r"[a-zA-Z]:[/\\]?\*?|/[a-zA-Z]/?\*?|([a-zA-Z]:|/[a-zA-Z])[/\\](Windows|Users|ProgramData)([/\\][^[:space:]/\\]*)?";
             let rm_tmp = r"/private(/tmp)?|/tmp";
             let rm_end = format!(r"/?{RM_QUOTE}([[:space:])&`]|$)");
             format!(
-                r"{}{RM_QUOTE}(({rm_home}|{rm_root}|{rm_tmp}){rm_end})",
+                r"{}{RM_QUOTE}(({rm_home}|{rm_root}|{rm_drive}|{rm_tmp}){rm_end})",
                 rm_run()
             )
         })
@@ -737,9 +738,9 @@ pub(super) fn evaluate(
             Ok(s)
         })
         .collect::<Result<_, String>>()?;
-    // `rm_root` needs `/` or `~` (every alternative starts with one); `rm_var` and
+    // `rm_root` needs `/`, `~` or a drive colon (every alternative holds one); `rm_var` and
     // `rm_var_post` need `$`.
-    if any_contains_any(&rm_segments, &['/', '~']) && any(&rm_segments, patterns.rm_root()?) {
+    if any_contains_any(&rm_segments, &['/', '~', ':']) && any(&rm_segments, patterns.rm_root()?) {
         return Ok(block(
             "recursive rm over root / home / system / scratch root",
             "rm-root",
@@ -806,7 +807,11 @@ pub(super) fn evaluate(
         };
         let absolute = format!(
             r#"["']?({}|{unresolved})["']?/{}["']?"#,
-            regex::escape(project),
+            project_spellings(project)
+                .iter()
+                .map(|form| regex::escape(form))
+                .collect::<Vec<_>>()
+                .join("|"),
             managed_path(engine == Engine::Pi)
         );
         let compile = |pattern: String| {
@@ -814,11 +819,23 @@ pub(super) fn evaluate(
                 .ere(&pattern)
                 .map_err(|e| format!("guard-destructive pattern: {e}"))
         };
+        // A Windows project: fold its path spellings in the ORIGINAL text and rebuild the scan and
+        // the segments from it, as the shell does (`live_6b`). A Unix project is matched as it is.
+        let windows_project = project_spellings(project).len() > 1;
+        let folded_scan;
+        let folded_segments;
+        let (scan_6b, segments_6b): (&str, &[String]) = if windows_project {
+            folded_scan = inert::scan(&fold_windows_spellings(&live), rules)?;
+            folded_segments = inert::segments(&folded_scan, rules)?;
+            (&folded_scan, &folded_segments)
+        } else {
+            (&scan, &segments)
+        };
         if scan_has_redirect {
             let redirect = compile(format!(
                 r"(?i)(^|[^>])>(\||&)?[[:space:]]*{absolute}{MANAGED_END}"
             ))?;
-            if any_line(&scan, &redirect) {
+            if any_line(scan_6b, &redirect) {
                 return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
             }
         }
@@ -826,7 +843,7 @@ pub(super) fn evaluate(
             let tee = compile(format!(
                 r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?{absolute}{MANAGED_END}"
             ))?;
-            if any(&segments, &tee) {
+            if any(segments_6b, &tee) {
                 return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
             }
         }
@@ -834,18 +851,27 @@ pub(super) fn evaluate(
     // 6d. Copy/move/install/link onto exact render-owned paths. The walk reads `live`. Only when
     // it cannot parse the quoting (an apostrophe in an inert heredoc body that `live` holds
     // because of a `$(`) and nothing runs (the tell: no body is what an interpreter executes) does
-    // it retry once on the skeleton, bodies elided; that verdict replaces the first (#2009).
+    // it retry once on the skeleton, bodies elided; that verdict replaces the first (#2009). The
+    // retry also runs when an interpreter heredoc qualifies as body-free (0081): the extents of
+    // its bodies are confirmed by a second read and no shell, copy verb or `$` is in play.
     if rendered.owned_paths != "-" && copy_dest_possible(&live) {
         let inputs = Inputs {
             root: project.get(),
             cwd: &host.cwd,
             pwd: &host.pwd,
             owned: &rendered.owned_paths,
+            windows_host: navori_core::platform::host::is_windows(),
         };
         let mut verdict = copy_dest::verdict(&live, &inputs);
-        if verdict == CopyDest::Unparsed && live != skeleton && !inert::executes(&skeleton, rules)?
-        {
-            verdict = copy_dest::verdict(&skeleton, &inputs);
+        if verdict == CopyDest::Unparsed && live != skeleton {
+            let retry = if inert::executes(&skeleton, rules)? {
+                inert::body_free_guard(cmd, &skeleton, rules)?
+            } else {
+                Some(skeleton.clone())
+            };
+            if let Some(text) = retry {
+                verdict = copy_dest::verdict(&text, &inputs);
+            }
         }
         match verdict {
             CopyDest::Safe => {}
@@ -890,9 +916,265 @@ pub(super) fn evaluate(
     Ok(Outcome::Allow { copy_only, ask })
 }
 
+/// The text of a Windows project's rule 6b with its path spellings folded: a run of backslashes
+/// before another character becomes `/`, the `//?/` verbatim prefix is dropped, runs of `/` collapse
+/// and `/./` is removed (the sed of `live_6b`). A trailing backslash (a line continuation) stays.
+fn fold_windows_spellings(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let mut run = 1;
+            while chars.peek() == Some(&'\\') {
+                chars.next();
+                run += 1;
+            }
+            // A run before another character is a separator; at the end of a line (sed works
+            // line by line) it stays as it is.
+            match chars.peek() {
+                Some(next) if *next != '\n' => out.push('/'),
+                _ => out.push_str(&"\\".repeat(run)),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    let out = out.replace("//?/", "");
+    let mut out = out;
+    loop {
+        let mut next = String::with_capacity(out.len());
+        let mut previous_slash = false;
+        for c in out.chars() {
+            if c == '/' && previous_slash {
+                continue;
+            }
+            previous_slash = c == '/';
+            next.push(c);
+        }
+        let next = next.replace("/./", "/");
+        if next == out {
+            return out;
+        }
+        out = next;
+    }
+}
+
+/// The ways a shell can spell the project directory (A10). A Unix path has one. A Windows drive
+/// path also reads `C:/x` and, under Git Bash, `/c/x`; every spelling must be caught alike, so the
+/// guard decides the same whichever one a command uses.
+fn project_spellings(project: &str) -> Vec<String> {
+    use navori_core::platform::paths::{from_msys, windows_key};
+    let slashed = windows_key(project);
+    let drive = if let Some(drive) = from_msys(project) {
+        Some(drive)
+    } else if slashed.as_bytes().get(1) == Some(&b':') && slashed.as_bytes().get(2) == Some(&b'/') {
+        Some(slashed.clone())
+    } else {
+        None
+    };
+    let Some(drive) = drive else {
+        return vec![project.to_owned()];
+    };
+    let letter = drive[..1].to_ascii_lowercase();
+    let msys = format!("/{letter}{}", &drive[2..]);
+    let mut forms = vec![project.to_owned()];
+    for form in [drive, slashed, msys] {
+        if !forms.contains(&form) {
+            forms.push(form);
+        }
+    }
+    forms
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deny_parity_the_project_has_one_spelling_on_unix_and_three_on_a_drive() {
+        assert_eq!(project_spellings("/proj"), ["/proj"]);
+        for root in [r"C:\proj", "C:/proj", "/c/proj"] {
+            let forms = project_spellings(root);
+            for expected in ["C:/proj", "/c/proj"] {
+                assert!(forms.iter().any(|f| f == expected), "{root}: {forms:?}");
+            }
+            assert_eq!(forms[0], root);
+        }
+    }
+
+    /// A10 (rule 6b): the shell computes the same set of project spellings as `project_spellings`,
+    /// by running the real lines of the hook that build `cpd_literal`.
+    #[cfg(unix)]
+    #[test]
+    fn deny_parity_6b_spellings_match_the_shell_for_every_path_form() {
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/core/core-assets/hooks/guard-destructive.sh");
+        let source = std::fs::read_to_string(asset).unwrap_or_default();
+        let lines: Vec<&str> = source.lines().collect();
+        let Some(start) = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("cpd_base="))
+        else {
+            panic!("cpd_base= not found in the hook");
+        };
+        let Some(end) = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("cpd_literal="))
+        else {
+            panic!("cpd_literal= not found in the hook");
+        };
+        let snippet = lines[start..=end].join("\n");
+        for root in [
+            "/proj",
+            "/proj/",
+            r"C:\proj",
+            "C:/proj",
+            "/c/proj",
+            "/c",
+            r"\\?\C:\proj",
+            "/home/me/app",
+        ] {
+            let script = format!("{snippet}\nprintf '%s' \"$cpd_literal\"");
+            let output = std::process::Command::new("bash")
+                .args(["-c", &script, "bash"])
+                .env("nv_project_dir", root)
+                .output();
+            let Ok(output) = output else {
+                panic!("bash runs");
+            };
+            let text = String::from_utf8_lossy(&output.stdout).into_owned();
+            // `\X` escapes the shell added: drop them to compare the spellings themselves.
+            let mut shell: Vec<String> = text
+                .split('|')
+                .map(|form| {
+                    let mut plain = String::new();
+                    let mut chars = form.chars();
+                    while let Some(c) = chars.next() {
+                        if c == '\\' {
+                            if let Some(next) = chars.next() {
+                                plain.push(next);
+                            }
+                        } else {
+                            plain.push(c);
+                        }
+                    }
+                    plain
+                })
+                .collect();
+            let mut rust = project_spellings(root.strip_suffix('/').unwrap_or(root));
+            shell.sort();
+            rust.sort();
+            assert_eq!(shell, rust, "{root}");
+        }
+    }
+
+    /// A10 (rule 6b): the sed that folds Windows spellings in the shell gives the same text as
+    /// `fold_windows_spellings`, by running the real `scan_6b=` line of the hook.
+    #[cfg(unix)]
+    #[test]
+    fn deny_parity_6b_fold_matches_the_shell_sed() {
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/core/core-assets/hooks/guard-destructive.sh");
+        let source = std::fs::read_to_string(asset).unwrap_or_default();
+        let Some(line) = source
+            .lines()
+            .find(|l| l.trim_start().starts_with("live_6b=$(printf"))
+        else {
+            panic!("live_6b line not found in the hook");
+        };
+        let script = format!(
+            "live=\"$NV_IN\"\n{}\nprintf '%s' \"$live_6b\"",
+            line.trim_start()
+        );
+        for input in [
+            r"echo x > 'C:\proj\CLAUDE.md'",
+            r"echo x > C:\\proj\\CLAUDE.md",
+            "echo x \\\necho y > C:/proj/CLAUDE.md",
+            "echo x \\\\\ngrep a b",
+            "echo x > //?/C:/proj/CLAUDE.md",
+            "echo x > /c/proj//CLAUDE.md",
+            "echo x > /c/proj/./CLAUDE.md",
+            "echo x > /c/proj/././a//b/./CLAUDE.md",
+            "echo x > /plain/path/CLAUDE.md",
+        ] {
+            let Ok(output) = std::process::Command::new("bash")
+                .args(["-c", &script])
+                .env("NV_IN", input)
+                .output()
+            else {
+                panic!("bash runs");
+            };
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                fold_windows_spellings(input),
+                "{input}"
+            );
+        }
+    }
+
+    /// A10: the `rm` root pattern of the shell hook and its Rust twin decide alike on drive roots
+    /// (`C:`, `C:/`, `C:\\`, `/c`, `/c/Windows`), on Unix roots and on harmless targets.
+    #[cfg(unix)]
+    #[test]
+    fn deny_parity_rm_root_matches_the_shell_pattern_on_drive_forms() {
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/core/core-assets/hooks/guard-destructive.sh");
+        let source = std::fs::read_to_string(asset).unwrap_or_default();
+        let assignments: Vec<&str> = source
+            .lines()
+            .filter(|l| {
+                [
+                    "rm_arg=",
+                    "rm_kill=",
+                    "rm_run=",
+                    "rm_quote=",
+                    "rm_home=",
+                    "rm_root=",
+                    "rm_drive=",
+                    "rm_tmp=",
+                    "rm_end=",
+                ]
+                .iter()
+                .any(|name| l.starts_with(name))
+            })
+            .collect();
+        assert_eq!(assignments.len(), 9, "{assignments:?}");
+        let cases = [
+            ("rm -rf /", true),
+            ("rm -rf /usr", true),
+            ("rm -rf C:", true),
+            ("rm -rf C:/", true),
+            ("rm -rf 'C:\\'", true),
+            ("rm -rf /c", true),
+            ("rm -rf /c/", true),
+            ("rm -rf /c/*", true),
+            ("rm -rf C:/Windows", true),
+            ("rm -rf /c/Windows/System32", true),
+            ("rm -rf /d/Users/me", true),
+            ("rm -rf C:/proj/build", false),
+            ("rm -rf /c/proj/build", false),
+            ("rm -rf node_modules", false),
+            ("rm -rf ./dist", false),
+            ("rm -f C:/proj/a.txt", false),
+        ];
+        let patterns = Patterns::get(Locale::Utf8);
+        let Ok(rust) = patterns.rm_root() else {
+            panic!("rm_root compiles");
+        };
+        for (command, expected) in cases {
+            let script = format!(
+                "{}\nprintf '%s' \"$1\" | grep -qE \"${{rm_run}}${{rm_quote}}((${{rm_home}}|${{rm_root}}|${{rm_drive}}|${{rm_tmp}})${{rm_end}})\"",
+                assignments.join("\n")
+            );
+            let shell = std::process::Command::new("bash")
+                .args(["-c", &script, "bash", command])
+                .status()
+                .is_ok_and(|s| s.success());
+            let ours = any(&[command.to_owned()], rust);
+            assert_eq!(shell, expected, "shell: {command}");
+            assert_eq!(ours, expected, "rust: {command}");
+        }
+    }
 
     /// Patterns compile on first use, so nothing at runtime proves they are all valid: this does.
     #[test]

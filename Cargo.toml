@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.13.2"
+version = "0.13.3"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -26,6 +26,9 @@ toml = { version = "=1.1.8", default-features = false, features = ["std", "parse
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # SIGINT/SIGTERM relay of the gate chain runner (spec 0070 A1); its safe iterator API only.
 signal-hook = "=0.4.6"
+# Windows only: OS randomness and the liveness probe of a pid (both already in Cargo.lock).
+getrandom = "=0.4.3"
+windows-sys = { version = "=0.61.2", default-features = false, features = ["Win32_Foundation", "Win32_System_Threading"] }
 # Terminal layer of the native prompts (spec 0067): raw key reads and cursor control only; no
 # `unicode-width` nor `ansi-parsing`, and no prompt library on top of it.
 console = { version = "=0.16.6", default-features = false, features = ["std"] }

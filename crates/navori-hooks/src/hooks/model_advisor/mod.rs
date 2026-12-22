@@ -112,6 +112,11 @@ fn opus(model: &str) -> bool {
     model.to_ascii_lowercase().contains("opus")
 }
 
+/// `/fable/i`, any Claude Fable version.
+fn is_fable(model: &str) -> bool {
+    model.to_ascii_lowercase().contains("fable")
+}
+
 /// `path.join(dir, name)`.
 fn join(dir: &str, name: &str) -> String {
     normalize(&format!("{dir}/{name}"))
@@ -152,7 +157,7 @@ fn sentinel_for(model: &str, notified: bool) -> Option<&'static str> {
     if notified {
         return Some(SKIP);
     }
-    if model == "claude-fable-5" {
+    if is_fable(model) {
         return None;
     }
     Some(if opus(model) { GATED } else { SKIP })
@@ -221,7 +226,7 @@ fn node(context: &Context<'_>, payload: &str, host: &dyn Host) -> Result<Vec<u8>
     }
     .or_else(|| context.effort.clone());
     let model = string(state.get("model")).unwrap_or_default();
-    let fable = model == "claude-fable-5";
+    let fable = is_fable(&model);
     let high_opus = opus(&model)
         && effort
             .as_deref()

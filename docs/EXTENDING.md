@@ -46,7 +46,7 @@ What you get: **no new files, no configuration, and no extra review**. The rule 
 
 When a topic deserves its own file, this option is entirely yours.
 
-1. Create `.claude/skills/<id>/SKILL.md`. The **directory form** is what the host discovers, so the skill is loadable as soon as it has that structure (`packages/cli/src/lib/assets/skill-meta.ts`, `resolveLocalSkillPath`).
+1. Create `.claude/skills/<id>/SKILL.md`. The **directory form** is what the host discovers, so the skill is loadable as soon as it has that structure (`crates/navori-core/src/diagnose/doctor_local.rs`, `resolve_local_skill_path`).
 2. Write frontmatter with a `description` that says **when** to use the skill. That trigger lets the host load it automatically at the right time. The full contract—fields, types, and limits—is in [`recipes/skill-authoring.md`](./recipes/skill-authoring.md).
 3. Declare the id in `project.localSkills` in `navori.config.json`. Then `doctor` checks that it exists (and warns if `<id>/SKILL.md` is missing), while prose engines list it in their skill index as `project-local`. In Claude, the host discovers it through its `description` alone (`CLAUDE.md` no longer has a skill index, #1273).
 
@@ -99,6 +99,12 @@ The bar is high for good reason: core content is rendered into every repository 
 If the idea really is universal, the path is open: reread the invariants and non-goals in `DIRECTION.md`. If the idea touches one of them, propose it in a spec under `specs/`. A spec is where a substantial idea gets a serious discussion.
 
 ---
+
+## Platforms
+
+- `navori.config.json` lists the platforms the harness renders for in `project.platforms`. `win32` is an opt-in: a Windows host without it refuses to render, with exit 69 and no write.
+- Native Windows needs Claude Code 2.1.295 or newer, because command hooks run through Git Bash. Older or missing versions refuse the same way.
+- A plugin's `externalTool` install command is keyed by `darwin`, `linux` or `win32`. The hook fields and Windows rules are described in [architecture.md](architecture.md), section 6.3.
 
 ## Four questions that make a proposal stronger
 

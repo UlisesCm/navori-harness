@@ -57,6 +57,7 @@ pub mod preset;
 pub(crate) mod prompt;
 pub mod publish_confirm_hook;
 pub mod quality_gate;
+pub mod receipt_batch;
 pub mod receipt_ci;
 pub mod receipt_gate;
 pub mod receipt_review;
@@ -79,6 +80,7 @@ pub mod tools;
 pub mod unmodeled;
 pub mod update;
 pub mod workspace;
+pub mod worktree;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -151,6 +153,10 @@ pub const NATIVE: &[NativeCommand] = &[
         run: autonomy::run_consent,
     },
     NativeCommand {
+        path: &["autonomy", "revoke"],
+        run: autonomy::run_revoke,
+    },
+    NativeCommand {
         path: &["autonomy", "status"],
         run: autonomy::run_status,
     },
@@ -201,6 +207,14 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["merge"],
         run: merge::run_merge,
+    },
+    NativeCommand {
+        path: &["worktree", "reclaim"],
+        run: worktree::run_reclaim,
+    },
+    NativeCommand {
+        path: &["worktree"],
+        run: worktree::run_group,
     },
     NativeCommand {
         path: &["gate"],
@@ -385,6 +399,10 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["receipt", "check"],
         run: receipt_sign::run_check,
+    },
+    NativeCommand {
+        path: &["receipt", "batch"],
+        run: receipt_batch::run_batch,
     },
     NativeCommand {
         path: &["receipt", "gate"],

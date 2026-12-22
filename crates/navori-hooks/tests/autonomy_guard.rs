@@ -419,6 +419,23 @@ fn first_deny_wins_over_an_earlier_ask() {
 }
 
 #[test]
+fn navori_worktree_reclaim_is_denied_from_a_subagent_only() {
+    for cmd in [
+        "navori worktree reclaim",
+        "navori-rust worktree reclaim --dry-run",
+        "/abs/navori worktree reclaim",
+    ] {
+        assert_eq!(
+            run(cmd, true, &repo("feature")),
+            Some(("deny", "merge-from-agent")),
+            "{cmd}"
+        );
+        assert_eq!(run(cmd, false, &repo("feature")), None, "{cmd}");
+    }
+    assert_eq!(run("navori worktree list", true, &repo("feature")), None);
+}
+
+#[test]
 fn navori_director_is_denied_from_a_subagent_except_inbox() {
     for cmd in [
         "navori director log --rule second-review --pr 12 --sha abc --decision ok --evidence x",

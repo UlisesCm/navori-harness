@@ -11,7 +11,6 @@
 
 use std::ffi::OsString;
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::process::ExitStatusExt as _;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Mutex, mpsc};
@@ -19,6 +18,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+
+use crate::platform::proc::{self, EmptyEntry};
 
 /// Environment handed to a child verbatim (the parent's is cleared first).
 pub type Env = [(OsString, OsString)];
@@ -217,22 +218,7 @@ fn stop(child: &mut Child) {
 /// mode bits stand in for `access(X_OK)`, which also weighs the file's owner.
 #[must_use]
 pub fn has_binary(env: &Env, base: &Path, name: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    let Some(path) = env
-        .iter()
-        .rev()
-        .find(|(key, _)| key == "PATH")
-        .map(|(_, v)| v)
-    else {
-        return false;
-    };
-    path.to_string_lossy()
-        .split(':')
-        .filter(|dir| !dir.is_empty())
-        .any(|dir| {
-            std::fs::metadata(base.join(dir).join(name))
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        })
+    proc::find_on_path(env, base, name, EmptyEntry::Skip).is_some()
 }
 
 /// One child process: the arguments of [`run`].
@@ -450,7 +436,7 @@ impl ProcessRunner for RecordedRunner {
             )));
         };
         Ok(Captured {
-            status: ExitStatus::from_raw(i32::from(recording.status) << 8),
+            status: proc::status_from_code(i32::from(recording.status)),
             stdout: recording.stdout.clone().into_bytes(),
             stderr: recording.stderr.clone().into_bytes(),
         })

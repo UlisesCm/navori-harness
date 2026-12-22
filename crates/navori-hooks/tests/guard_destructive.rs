@@ -1,9 +1,11 @@
 //! Spec 0057 T28 (R11): the ported guard-destructive rules against the shell's recorded verdicts.
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -518,6 +520,85 @@ fn veredictos_sin_cambio_tras_mover_los_parciales_a_shell() -> TestResult {
     );
     // The corpus verdicts themselves are pinned by `cada_regla_…` above, by the Rust replay and
     // by the fuzz (A1), which run unchanged before and after the move.
+    Ok(())
+}
+
+/// #2103: rule 6b under a Windows project (`CLAUDE_PROJECT_DIR='C:\proj'`) reads a redirect glued
+/// to its target and to a following `;` or `&&`. Each row is decided by the Rust twin and by the
+/// real shell hook alike (the shell only where bash and jq exist).
+#[test]
+fn rule_6b_under_a_windows_project_blocks_glued_redirects_like_the_shell() -> TestResult {
+    const ROWS: [(&str, bool); 4] = [
+        (r"echo x>C:\proj\.claude\settings.json", true),
+        (r"echo x>C:\proj\.claude\settings.json;true", true),
+        ("echo x >C:/proj/CLAUDE.md&&true", true),
+        (r"echo x>C:\other\CLAUDE.md;true", false),
+    ];
+    let source = fs::read_to_string(
+        workspace().join("packages/core/core-assets/hooks/guard-destructive.sh"),
+    )?;
+    let rendered = Rendered::from_script(&source).ok_or("rendered assignments")?;
+    let host = Host {
+        project_dir: r"C:\proj".to_owned(),
+        cwd: NONE.to_owned(),
+        pwd: NONE.to_owned(),
+        home: Some(HOME.to_owned()),
+        ..Host::default()
+    };
+    let env = corpus_env(&Value::Null);
+    let pii = corpus_pii(&env);
+    let probe = corpus_probe(&pii);
+    let hook = workspace().join(".claude/hooks/guard-destructive.sh");
+    let shell_ready = hook.is_file()
+        && ["bash", "jq"].iter().all(|tool| {
+            std::process::Command::new(tool)
+                .arg("--version")
+                .output()
+                .is_ok_and(|out| out.status.success())
+        });
+    for (command, blocked) in ROWS {
+        let outcome = evaluate(
+            command,
+            &rendered,
+            Engine::Claude,
+            &host,
+            &NoState,
+            LANE,
+            &probe,
+        )?;
+        let rust_blocks = matches!(
+            outcome,
+            Outcome::Block {
+                reason: "managed-rewrite",
+                ..
+            }
+        );
+        assert_eq!(rust_blocks, blocked, "rust: {command}: {outcome:?}");
+        if !shell_ready {
+            continue;
+        }
+        let payload = serde_json::json!({
+            "tool_name": "Bash",
+            "cwd": "/tmp",
+            "hook_event_name": "PreToolUse",
+            "tool_input": { "command": command },
+        });
+        let mut child = std::process::Command::new("bash")
+            .arg(&hook)
+            .env("CLAUDE_PROJECT_DIR", r"C:\proj")
+            .env("NAVORI_HOOK_IMPL", "shell")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .ok_or("stdin")?
+            .write_all(payload.to_string().as_bytes())?;
+        let code = child.wait()?.code();
+        assert_eq!(code, Some(if blocked { 2 } else { 0 }), "shell: {command}");
+    }
     Ok(())
 }
 
@@ -2067,6 +2148,68 @@ fn heredoc_bodies_with_apostrophes_stay_data_but_owned_writes_still_block() -> T
             );
         }
     }
+    for command in &blocked {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Block, "rust: {command}");
+        assert_eq!(shell, 2, "shell: {command}");
+    }
+    Ok(())
+}
+
+/// 0081: a heredoc body fed to an interpreter that is not a shell is data too, once an
+/// independent read confirms its extents and nothing in the command names a shell; the
+/// bypasses that make the guard read the body as shell (a shell named anywhere, a body with a
+/// copy verb, an unquoted delimiter, extents the second read cannot confirm) keep blocking, in
+/// the Rust port and in the shell asset alike.
+#[test]
+fn body_free_interpreter_heredocs_are_data_and_every_bypass_stays_blocked() -> TestResult {
+    let owned = ".claude/hooks/guard-destructive.sh";
+    let permitted = [
+        "python3 - <<'EOF'\nfn f(x: &str) -> &str { it's }\nEOF".to_owned(),
+        "python3 - <<'EOF'\nprint(\"the implementer's report\")\nEOF".to_owned(),
+        "cat > f <<'EOF'\nit's a note\nEOF\npython3 -I - <<'EOF'\nprint(1)\nEOF".to_owned(),
+        "node - <<-'EOF'\n\tconsole.log(\"it's\")\n\tEOF".to_owned(),
+    ];
+    for command in &permitted {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Permit, "rust: {command}");
+        assert_eq!(shell, 0, "shell: {command}");
+    }
+    let mut blocked = vec![
+        // The #1557 shape: the body names a `cp`, so the retry never reads it.
+        "python3 - <<'EOF'\nnew='''\nthe implementer's cp of x\n'''\nEOF".to_owned(),
+        // A body written, then run through something that spawns a shell.
+        format!("cat > f <<'EOF'\necho it's\ncp x {owned}\nEOF\nperl -e \"system(qq(sh f))\""),
+        format!(
+            "cat > f <<'EOF'\necho it's\ncp x {owned}\nEOF\npython3 -c 'import os; os.system(\"sh f\")'"
+        ),
+        format!("cat > f <<'EOF'\necho it's\ncp x {owned}\nEOF\nruby -e \"system(%q(sh f))\""),
+        format!("cat > f <<'EOF'\necho it's\ncp x {owned}\nEOF\nsource f"),
+        // Indirection inside a body that a later interpreter could turn into a shell.
+        format!("cat > f <<'EOF'\necho it's\n$CP x {owned}\nEOF\npython3 f"),
+        format!("cat > f <<'EOF'\necho it's\n$'c''p' x {owned}\nEOF\npython3 f"),
+        // Shells that read the body.
+        format!("bash <<'EOF'\nit's\ncp x {owned}\nEOF"),
+        format!("python3 - <<'B' | sh\nit's\ncp x {owned}\nB"),
+        // Extents the second read does not confirm or an unquoted delimiter.
+        format!("python3 - <<EOF\nit's\ncp x {owned}\nEOF"),
+        format!("python3 - <<'EOF' <<'B'\nit's\ncp x {owned}\nEOF\nB"),
+        // The fuzz regressions P6 and P15, also with a quoted delimiter.
+        format!("echo \"`printf \"`; python3 - <<'B'\n\"; cp x {owned}\nB"),
+        format!("echo \"`printf \"`\npython3 - <<'B'\n\"; cp x {owned}\nB"),
+        // A real copy after the heredoc.
+        format!("python3 - <<'EOF'\nit's\nEOF\ncp x {owned}"),
+        // Path-qualified verbs in a body, run through an interpreter API.
+        format!(
+            "cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/cp x {owned}\nE\npython3 -c 'import os; os.system(open(\"f\").read())'"
+        ),
+        format!(
+            "cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/mv x {owned}\nE\npython3 -c 'import os; os.system(open(\"f\").read())'"
+        ),
+        format!("cat > f <<'E'\nit's\n/usr/bin/install x {owned}\nE\npython3 f"),
+        format!("cat > f <<'E'\nit's\n/bin/ln x {owned}\nE\npython3 f"),
+    ];
+    blocked.push(format!("python3 - <<'EOF'\nit's\nEOF\n\"cp\" x {owned}"));
     for command in &blocked {
         let (rust, shell) = heredoc_quoting_verdicts(command)?;
         assert_eq!(rust, Verdict::Block, "rust: {command}");

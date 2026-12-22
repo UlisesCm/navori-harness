@@ -3,8 +3,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { expandHookIncludes } from "../render/hook-includes.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
 
 // Covers: #1671
 // guard-destructive fails CLOSED when its own deadline expires: the host kills it at 10s and

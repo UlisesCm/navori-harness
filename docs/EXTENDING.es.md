@@ -76,7 +76,7 @@ Cuando el tema merece su propio archivo, este escalón es tuyo por completo.
 
 1. Crea `.claude/skills/<id>/SKILL.md`. La **forma directorio** es la que el host descubre, así
    que con esa estructura tu skill queda cargable desde el primer momento
-   (`packages/cli/src/lib/assets/skill-meta.ts`, `resolveLocalSkillPath`).
+   (`crates/navori-core/src/diagnose/doctor_local.rs`, `resolve_local_skill_path`).
 2. Escribe el frontmatter con una `description` que declare **cuándo** usarla. Ese trigger es lo
    que hace que el host la cargue sola en el momento justo. El contrato completo —campos, tipos,
    caps— está en [`recipes/skill-authoring.md`](./recipes/skill-authoring.es.md).
@@ -160,6 +160,12 @@ Cuando sí es universal, el camino está abierto: relee los invariantes y las no
 el lugar donde una idea grande consigue que la discutan en serio.
 
 ---
+
+## Plataformas
+
+- `navori.config.json` lista en `project.platforms` las plataformas para las que se renderiza el harness. `win32` es opt-in: un host Windows sin esa entrada rechaza el render con exit 69 y sin escribir nada.
+- Windows nativo necesita Claude Code 2.1.295 o posterior, porque los hooks de comando corren con Git Bash. Una versión anterior o ausente se rechaza igual.
+- El comando de instalación `externalTool` de un plugin se indexa por `darwin`, `linux` o `win32`. Los campos de hook y las reglas de Windows se describen en [architecture.md](architecture.es.md), sección 6.3.
 
 ## Las cuatro preguntas que hacen fuerte a una propuesta
 

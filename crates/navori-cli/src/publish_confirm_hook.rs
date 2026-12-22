@@ -10,7 +10,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use navori_hooks::hooks::{comment_draft_confirm, pr_publisher_confirm};
 use navori_hooks::runner::{self, Evaluation, Failure};
@@ -44,10 +44,21 @@ impl SystemHost<'_> {
         args: &[&str],
         input: &[u8],
     ) -> Result<Option<(i32, Vec<u8>)>, Failure> {
-        let Some(program) = resolve(self.env, name, self.pwd) else {
+        self.run_with_env(self.env, name, args, input)
+    }
+
+    /// As [`Self::run`], with `base` as the environment the child starts from.
+    fn run_with_env(
+        &self,
+        base: &[(OsString, OsString)],
+        name: &str,
+        args: &[&str],
+        input: &[u8],
+    ) -> Result<Option<(i32, Vec<u8>)>, Failure> {
+        let Some(program) = resolve(base, name, self.pwd) else {
             return Ok(None);
         };
-        let env = subcommand::child_env(self.env, OsStr::new(self.pwd), None, &program, &[]);
+        let env = subcommand::child_env(base, OsStr::new(self.pwd), None, &program, &[]);
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let done = subcommand::run(&Call {
             program: &program,
@@ -60,6 +71,24 @@ impl SystemHost<'_> {
         })
         .map_err(|error| Failure(format!("{name} could not run: {error}")))?;
         Ok(Some((done.status, done.stdout)))
+    }
+}
+
+impl SystemHost<'_> {
+    /// Where a gate probe runs and with which environment: the hook's directory, or `dir` (a
+    /// worktree reached by `cd`), where a relative `GIT_INDEX_FILE` of the hook's directory means
+    /// nothing and is dropped.
+    fn probe_scope(&self, dir: Option<&str>) -> (PathBuf, Vec<(OsString, OsString)>) {
+        use navori_core::gate::cache;
+        let mut env = cache::probe_env(self.env.iter().cloned());
+        let cwd = match dir {
+            Some(path) => {
+                env.retain(|(key, _)| key != "GIT_INDEX_FILE");
+                PathBuf::from(path)
+            }
+            None => self.cwd.to_path_buf(),
+        };
+        (cwd, env)
     }
 }
 
@@ -91,19 +120,39 @@ impl pr_publisher_confirm::Host for SystemHost<'_> {
         on_path(self.env, name, self.pwd)
     }
 
-    fn full_green(&self) -> bool {
-        use navori_core::gate::cache;
-        let env = cache::probe_env(self.env.iter().cloned());
-        cache::probe_full_clean(self.cwd, self.cwd, &env).is_some()
+    fn worktree_dir(&self, path: &str) -> Option<String> {
+        let wanted = fs::canonicalize(path).ok()?;
+        if !wanted.is_dir() {
+            return None;
+        }
+        // Like the shell script, git runs without the hook's `GIT_*` (a `GIT_DIR` or
+        // `GIT_WORK_TREE` from the host would list another repository's worktrees).
+        let scrubbed = navori_core::gate::cache::probe_env(self.env.iter().cloned());
+        let (_, listing) = self
+            .run_with_env(&scrubbed, "git", &["worktree", "list", "--porcelain"], &[])
+            .ok()??;
+        let listing = String::from_utf8(listing).ok()?;
+        listing
+            .lines()
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .any(|entry| fs::canonicalize(entry).is_ok_and(|real| real == wanted))
+            .then(|| wanted.to_str().map(str::to_owned))
+            .flatten()
     }
 
-    fn fast_green(&self) -> bool {
-        use navori_core::gate::cache::{self, ProbeMode};
-        let env = cache::probe_env(self.env.iter().cloned());
+    fn full_green(&self, dir: Option<&str>) -> bool {
+        use navori_core::gate::cache;
+        let (cwd, env) = self.probe_scope(dir);
+        cache::probe_full_clean(&cwd, &cwd, &env).is_some()
+    }
+
+    fn fast_green(&self, dir: Option<&str>) -> bool {
+        use navori_core::gate::cache::ProbeMode;
+        let (cwd, env) = self.probe_scope(dir);
         // `navori gate probe --clean`, then an index equal to HEAD: a PR publishes HEAD.
-        crate::gate_probe::answer(self.cwd, self.cwd, &env, ProbeMode::Clean, false)
+        crate::gate_probe::answer(&cwd, &cwd, &env, ProbeMode::Clean, false)
             .is_some_and(|answer| answer.code == 0)
-            && navori_core::content_identity::index_equals_head(self.cwd, &env)
+            && navori_core::content_identity::index_equals_head(&cwd, &env)
     }
 
     fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
@@ -151,12 +200,11 @@ fn prepared<'a>(
 
 /// The consent the native comment-draft-confirm honors (spec 0073 R5): the project declares
 /// `autonomy.mode: orchestrated` and the stored consent is valid for this checkout. Read only:
-/// a hook never writes, so a stale consent simply grants nothing. Any missing fact is no grant.
+/// a hook never writes, so a consent that does not fit simply grants nothing. Any missing fact is no grant.
 #[must_use]
 pub fn autonomy_grant(
     env: &[(OsString, OsString)],
     cwd: &Path,
-    exe: &Path,
 ) -> Option<comment_draft_confirm::Grant> {
     use navori_core::autonomy::{self, Mode, consent};
     let identity = autonomy::identity(cwd).ok()?;
@@ -168,7 +216,7 @@ pub fn autonomy_grant(
     if !home.is_absolute() {
         return None;
     }
-    let effective = consent::effective(&identity.toplevel, home, exe);
+    let effective = consent::effective(&identity.toplevel, home);
     (effective.level == Mode::Orchestrated && effective.state == consent::State::Valid).then_some(
         comment_draft_confirm::Grant {
             remote: identity.remote,
@@ -192,9 +240,7 @@ pub fn prepare_comment_draft<'a>(
         rendered: comment_draft_confirm::Rendered::from_script(source)?,
     };
     let (env, cwd) = (snapshot.env, snapshot.cwd);
-    let grant = std::env::current_exe()
-        .ok()
-        .and_then(|exe| autonomy_grant(env, cwd, &exe));
+    let grant = autonomy_grant(env, cwd);
     Ok(Box::new(
         move |payload: &[u8], recorder: &dyn Recorder| -> Result<Evaluation, Failure> {
             let host = SystemHost {
@@ -235,4 +281,81 @@ pub fn prepare_pr_publisher<'a>(
             pr_publisher_confirm::evaluate(payload, &context, &host)
         },
     ))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test fixture")]
+mod tests {
+    use super::*;
+    use navori_hooks::hooks::pr_publisher_confirm::Host;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    // Issue #2167: a foreign GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE in the hook env must not
+    // hide the linked worktree of the real repository.
+    #[test]
+    fn worktree_dir_ignores_foreign_git_env() {
+        let root = std::env::temp_dir().join(format!("navori-wtdir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("mkdir root");
+        let repo = root.join("repo");
+        let linked = root.join("linked");
+        let foreign = root.join("foreign");
+        for dir in [&repo, &foreign] {
+            fs::create_dir(dir).expect("mkdir");
+            git(dir, &["init", "-q", "-b", "main"]);
+            git(
+                dir,
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "x",
+                ],
+            );
+        }
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                linked.to_str().expect("utf8"),
+                "-b",
+                "w",
+            ],
+        );
+        let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
+            .filter(|(key, _)| !key.as_encoded_bytes().starts_with(b"GIT_"))
+            .collect();
+        env.push(("GIT_DIR".into(), foreign.join(".git").into()));
+        env.push(("GIT_WORK_TREE".into(), foreign.clone().into()));
+        env.push(("GIT_INDEX_FILE".into(), foreign.join(".git/index").into()));
+        let pwd = repo.to_str().expect("utf8");
+        let host = SystemHost {
+            env: &env,
+            cwd: &repo,
+            pwd,
+            shadow: false,
+        };
+        let wanted = fs::canonicalize(&linked).expect("canon");
+        let found = host.worktree_dir(linked.to_str().expect("utf8"));
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(found, wanted.to_str().map(str::to_owned));
+    }
 }

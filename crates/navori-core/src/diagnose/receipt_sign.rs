@@ -17,12 +17,15 @@ use std::path::Path;
 use regex::Regex;
 
 use super::receipt::{
-    CI_GATE, CheckOptions, EvidenceIdentity, Git, Inspected, ReceiptResult, SCOPED_GATE, Step,
-    Stop, check_receipt_writing, ensure_state_directory, evidence_identity, exists, inspect,
-    live_blob, read_receipt, receipt_delta, refusal, require_current_review,
+    CI_GATE, CheckOptions, EvidenceIdentity, GateMismatch, Git, Inspected, ReceiptResult,
+    SCOPED_GATE, Step, Stop, check_receipt_writing, ensure_state_directory, evidence_identity,
+    exists, governing_full_gate, inspect, live_blob, read_receipt, receipt_delta, refusal,
+    require_current_review,
 };
 use crate::config;
+use crate::content_identity;
 use crate::fs::{Syscall, node_message};
+use crate::gate::cache::{self, Context, FullEvidence};
 use crate::js_json::JsValue;
 use crate::js_re::DOT;
 use crate::plan::gate_decision::decide_workplan_gate_from_disk;
@@ -30,6 +33,7 @@ use crate::posix::{js_trim, resolve};
 use crate::process::{Env, ProcessRunner};
 use crate::spec::gate::{GateKind, decide_gate_from_disk};
 use crate::state_files::{Refusal, StateRoot, artifact_path, resolve_state_root};
+use crate::state_root::checkout_root;
 
 /// `receipt sign` or `receipt check`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -377,6 +381,122 @@ fn write_receipt(root: &StateRoot, text: &str) -> Step<()> {
         .map_err(|e| message(&e, Syscall::Rename, Some(dest_path)))
 }
 
+const WHY_FULL: &str = "a full receipt claims a green qualityGate.full over the signed bytes";
+const CONFIG_PATH: &str = "navori.config.json";
+
+/// `qualityGate.full` of the config at `commit`: `None` when the commit has no config or no gate.
+/// Anything else that goes wrong (git, parse, a non-text gate) refuses: a base that cannot be read
+/// must never read as "no gate", or a branch could pick its own.
+fn gate_at(git: &Git<'_>, commit: &str, label: &str) -> Step<Option<String>> {
+    let short = commit.get(..8).unwrap_or(commit);
+    let fail = |why: &str| {
+        Stop::Message(format!(
+            "cannot read qualityGate.full of {label} at {short}: {why}\nWHY:   {WHY_FULL}, and the gate is the base's\nFIX:   fetch {label} and sign again"
+        ))
+    };
+    let git_failed = |stop: Stop| match stop {
+        Stop::Unmodeled => fail("git failed"),
+        other => other,
+    };
+    let listed = git
+        .run(
+            &["ls-tree", "--name-only", commit, "--", CONFIG_PATH],
+            false,
+        )
+        .map_err(git_failed)?;
+    if listed.is_empty() {
+        return Ok(None);
+    }
+    let text = git
+        .run(&["show", &format!("{commit}:{CONFIG_PATH}")], true)
+        .map_err(git_failed)?;
+    let parsed = config::read(text.as_bytes())
+        .map_err(|_| fail("the config is outside what navori models"))?;
+    let gate = config::full_gate(&parsed.data).map_err(|_| fail("qualityGate.full is not text"))?;
+    Ok(gate.filter(|gate| !js_trim(gate).is_empty()))
+}
+
+/// A full (or docs) receipt proves the BASE's `qualityGate.full` (#2110): refuses when the branch's
+/// differs, telling a base that moved after the fork (update the branch) from a branch that
+/// changed its own gate (the owner merges it).
+fn require_base_gate(git: &Git<'_>, state: &Inspected, check: &CheckOptions<'_>) -> Step<()> {
+    let target = check.target;
+    let base = gate_at(git, &state.target_sha, target)?;
+    let verdict = governing_full_gate(base.as_deref(), check.gate, || {
+        let fork = git
+            .run(&["merge-base", "HEAD", &state.target_sha], false)
+            .map_err(|_| {
+                Stop::Message(format!(
+                    "cannot find the fork point of this branch and {target}"
+                ))
+            })?;
+        gate_at(git, &fork, "the fork point")
+    })?;
+    let short = state.target_sha.get(..8).unwrap_or(&state.target_sha);
+    match verdict {
+        Ok(_) => Ok(()),
+        Err(GateMismatch::BaseMoved) => Err(Stop::Message(format!(
+            "full receipt refused: qualityGate.full changed on {target} since this branch forked ({short})\nWHY:   the receipt proves the base's gate; a branch cannot choose its own\nFIX:   update the branch from {target}, run navori gate full, sign again"
+        ))),
+        Err(GateMismatch::BranchChanged) => Err(Stop::Message(format!(
+            "full receipt refused: this branch changes qualityGate.full (it differs from {target}'s at {short})\nWHY:   the receipt proves the base's gate; a branch cannot choose its own\nFIX:   a PR that changes its own gate is merged by the owner"
+        ))),
+    }
+}
+
+/// A full receipt needs a green `navori gate full` of this checkout on the bytes being signed
+/// (#2110, #2108). `results.json`, `last-full.json` and the logs sit under `.navori/state`: the
+/// fingerprint excludes it and any shell can write it, so this guards against mistakes (signing
+/// after a red run, signing other bytes), not against a session that forges the record. A docs
+/// re-sign skips it by design (spec 0054 R21): it rides on a current full receipt.
+fn require_green_full(check: &CheckOptions<'_>, root: &StateRoot) -> Step<()> {
+    let refuse = |why: String, fix: &str| {
+        Stop::Message(format!(
+            "full receipt refused: {why}\nWHY:   {WHY_FULL}\nFIX:   {fix}"
+        ))
+    };
+    let (cwd, process_cwd) = (Path::new(&root.cwd), Path::new(check.process_cwd));
+    let repo = checkout_root(cwd, process_cwd, check.env).map_err(|_| {
+        refuse(
+            "the checkout root is refused".into(),
+            "run navori gate full",
+        )
+    })?;
+    let fingerprint = content_identity::working(&repo, check.env)
+        .map_err(|_| {
+            refuse(
+                "the content identity of the tree cannot be computed".into(),
+                "run navori gate full on a smaller tree, or sign --gate-ran ci",
+            )
+        })?
+        .fingerprint;
+    let ctx = Context {
+        repo: &repo,
+        process_cwd,
+        env: check.env,
+    };
+    match cache::full_evidence(&ctx, &fingerprint, check.gate) {
+        FullEvidence::Green => Ok(()),
+        FullEvidence::Red { exit, log } => Err(refuse(
+            format!("the last full gate on these bytes exited {exit} (log {log})"),
+            "fix it, run navori gate full, sign again",
+        )),
+        FullEvidence::Stale { why } => Err(refuse(why, "run navori gate full, sign again")),
+        FullEvidence::OtherBytes { ts } => Err(refuse(
+            format!("the last full gate ran on other bytes ({ts}): the tree changed since"),
+            "run navori gate full, sign again",
+        )),
+        FullEvidence::Missing => Err(refuse(
+            "no full gate ran in this checkout".into(),
+            "run navori gate full, sign again",
+        )),
+        FullEvidence::Unreadable => Err(refuse(
+            ".navori/state/gate/results.json cannot be read".into(),
+            "run navori gate full --force, sign again",
+        )),
+    }
+}
+
 fn sign(options: &SignOptions<'_>) -> Step<ReceiptResult> {
     let check = &options.check;
     let root = resolve_state_root(check.cwd, check.process_cwd, check.feature, Some(check.dir))
@@ -405,6 +525,12 @@ fn sign(options: &SignOptions<'_>) -> Step<ReceiptResult> {
     let cwd = root.cwd.as_str();
     let git = Git::new(Path::new(cwd), check);
     let state = inspect(&git, cwd, check.target, true)?;
+    if matches!(options.gate_ran, GateRan::Full | GateRan::Docs) {
+        require_base_gate(&git, &state, check)?;
+    }
+    if options.gate_ran == GateRan::Full && !js_trim(check.gate).is_empty() {
+        require_green_full(check, &root)?;
+    }
     let identity = evidence_identity(Path::new(cwd), check.gate)?;
     let (gate, inputs) = match options.gate_ran {
         GateRan::Docs => docs_resign_header(&root, options, &git, &state, &identity)?,

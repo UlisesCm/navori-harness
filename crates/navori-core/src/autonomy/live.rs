@@ -23,7 +23,8 @@ use super::{
     store_root,
 };
 use crate::config;
-use crate::diagnose::receipt::{CheckOptions, check_receipt};
+use crate::diagnose::receipt::{CheckOptions, GateMismatch, check_receipt, governing_full_gate};
+use crate::diagnose::receipt_ci::{CiBacking, RealExec, SystemClock, evaluate_ci_receipt};
 use crate::handoff::ownership::has_lone_surrogate;
 use crate::handoff::review::parse_sidecar;
 use crate::handoff::review_evidence::{
@@ -39,7 +40,7 @@ pub struct Live<'a> {
     pub checkout: &'a Path,
     /// An absolute `HOME`, or `None` (then nothing is granted).
     pub home: Option<&'a Path>,
-    /// The running binary, for the `binary` consent hash.
+    /// The running binary. Consent binds the navori version, not the binary, so nothing reads it.
     pub exe: Option<&'a Path>,
     /// The whole environment children run under.
     pub env: &'a Env,
@@ -140,20 +141,40 @@ fn is_clean(path: &Path) -> bool {
             })
 }
 
-/// `qualityGate.full` of a worktree's config, `""` when none is configured.
+/// `qualityGate.full` of a worktree's config, `""` when none is configured; `None` when it is not
+/// text.
 fn gate_of(data: &JsValue) -> Option<String> {
-    let JsValue::Object(root) = data else {
-        return None;
-    };
-    match root.get("qualityGate") {
-        Some(JsValue::Object(gates)) => match gates.get("full") {
-            None | Some(JsValue::Undefined | JsValue::Null) => Some(String::new()),
-            Some(JsValue::String(text)) => text.to_rust(),
-            Some(_) => None,
-        },
-        None | Some(JsValue::Undefined | JsValue::Null) => Some(String::new()),
-        Some(_) => None,
+    config::full_gate(data).ok().map(Option::unwrap_or_default)
+}
+
+/// `qualityGate.full` of `navori.config.json` at `reference` (a commit-ish): `Ok(None)` only when
+/// the commit has no config or no gate. A ref that does not resolve, a git failure and a config
+/// that cannot be read are errors, never "no gate": the gate that governs a receipt is the base's,
+/// and a base that cannot be read must not let a branch pick its own (#2110).
+fn gate_at(dir: &Path, reference: &str, label: &str) -> Result<Option<String>, String> {
+    let commit = super::git_text(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{reference}^{{commit}}"),
+        ],
+    )
+    .filter(|sha| !sha.is_empty())
+    .ok_or_else(|| format!("{label} cannot be resolved: fetch it"))?;
+    let listed = super::git_text(dir, &["ls-tree", "--name-only", &commit, "--", CONFIG_FILE])
+        .ok_or_else(|| format!("git cannot list {CONFIG_FILE} of {label}"))?;
+    if listed.is_empty() {
+        return Ok(None);
     }
+    let bytes = super::git_bytes(dir, &["show", &format!("{commit}:{CONFIG_FILE}")])
+        .ok_or_else(|| format!("git cannot read {CONFIG_FILE} of {label}"))?;
+    let config = config::read(&bytes)
+        .map_err(|_| format!("{CONFIG_FILE} of {label} is outside what navori models"))?;
+    let gate = config::full_gate(&config.data)
+        .map_err(|_| format!("{CONFIG_FILE} of {label}: qualityGate.full is not text"))?;
+    Ok(gate.filter(|gate| !gate.trim().is_empty()))
 }
 
 fn read_gate(cwd: &Path) -> Result<String, String> {
@@ -165,6 +186,134 @@ fn read_gate(cwd: &Path) -> Result<String, String> {
 }
 
 impl Live<'_> {
+    /// The receipt of `feature`, read only. With `pr`, a `--gate-ran ci` receipt is accepted only
+    /// when the `navori receipt ci` evaluation passes for that PR's head (#2145); otherwise it is
+    /// refused naming the cause.
+    fn receipt_state(
+        &self,
+        worktree: &Worktree,
+        feature: &str,
+        base: &str,
+        pr: Option<u64>,
+    ) -> Result<ReceiptState, Refusal> {
+        let cwd = worktree.path.to_string_lossy().into_owned();
+        let unavailable = |why: String| Ok(ReceiptState::Unavailable(why));
+        let root = match resolve_state_root(&cwd, &cwd, feature, None) {
+            Ok(root) => root,
+            Err(StateRefusal::Message(why)) => return unavailable(why),
+            Err(StateRefusal::Unmodeled) => {
+                return unavailable("the state root is not readable".to_owned());
+            }
+        };
+        let gate = match read_gate(&worktree.path) {
+            Ok(gate) => gate,
+            Err(why) => return unavailable(why),
+        };
+        // The gate a receipt proves is the base's (#2110): `origin/<base>` as `role_checked`
+        // last fetched it. A branch that changed it merges through the owner; a base that moved
+        // after the fork leaves the receipt stale, the same cause `receipt sign` reports.
+        let reference = format!("origin/{base}");
+        let base_gate = match gate_at(&worktree.path, &reference, &reference) {
+            Ok(gate) => gate,
+            Err(why) => return unavailable(why),
+        };
+        let mut base_moved = false;
+        let governing = governing_full_gate(base_gate.as_deref(), &gate, || {
+            let fork = super::git_text(&worktree.path, &["merge-base", "HEAD", &reference])
+                .filter(|sha| !sha.is_empty())
+                .ok_or_else(|| {
+                    format!("the fork point of this branch and {reference} cannot be found")
+                })?;
+            gate_at(&worktree.path, &fork, "the fork point")
+        });
+        match governing {
+            Err(why) => return unavailable(why),
+            Ok(Err(GateMismatch::BaseMoved)) => {
+                // Only a ci receipt may go on: its gate is the CI run, not the base's gate.
+                if pr.is_none() {
+                    return Ok(ReceiptState::Stale(vec!["gate".to_owned()]));
+                }
+                base_moved = true;
+            }
+            Ok(Err(GateMismatch::BranchChanged)) => {
+                return unavailable(format!(
+                    "this branch changes qualityGate.full (it differs from {reference}): the owner merges it"
+                ));
+            }
+            Ok(Ok(_)) => {}
+        }
+        let options = CheckOptions {
+            cwd: &root.cwd,
+            process_cwd: &root.cwd,
+            feature,
+            target: base,
+            dir: &root.dir,
+            gate: &gate,
+            include_consumed: true,
+            deadline: None,
+            current_content: None,
+            runner: self.runner,
+            env: self.env,
+        };
+        let Some(result) = check_receipt(&options) else {
+            return unavailable("the receipt cannot be checked natively".to_owned());
+        };
+        if result.status == "error" {
+            return unavailable(result.error.unwrap_or_else(|| "receipt error".to_owned()));
+        }
+        if result.status != "ok" {
+            return Ok(ReceiptState::Findings {
+                uncovered: result.uncovered,
+                drift: result.drift.into_iter().map(|d| d.path).collect(),
+            });
+        }
+        let is_ci = result.gate_kind == Some("ci");
+        if base_moved && !is_ci {
+            return Ok(ReceiptState::Stale(vec!["gate".to_owned()]));
+        }
+        if let Some(pr) = pr.filter(|_| is_ci) {
+            // A ci receipt ran no local gate, so the receipt never vouches for it: the merge
+            // takes it only when the `navori receipt ci` evaluation passes for this PR's head
+            // (#2145), never because the PR checks are green. A gate item is the only stale
+            // thing that evaluation answers for.
+            if result.stale.iter().any(|item| *item != "gate") {
+                return Ok(ReceiptState::Stale(
+                    result.stale.into_iter().map(str::to_owned).collect(),
+                ));
+            }
+            if let CiBacking::Refused(cause) =
+                evaluate_ci_receipt(options, pr, &RealExec, &SystemClock)
+            {
+                return unavailable(format!(
+                    "the ci receipt is not backed by a green CI run: {cause}"
+                ));
+            }
+        } else if is_ci {
+            // Without a PR there is no CI run to read: a ci receipt vouches for nothing here (#2168).
+            return unavailable(
+                "a ci receipt is backed only by its PR's CI run, and no PR was given to read it"
+                    .to_owned(),
+            );
+        } else if !result.fresh {
+            return Ok(ReceiptState::Stale(
+                result.stale.into_iter().map(str::to_owned).collect(),
+            ));
+        }
+        let file = if result.consumed {
+            "receipt.consumed.txt"
+        } else {
+            "receipt.txt"
+        };
+        let hash = artifact_path(&root, file)
+            .ok()
+            .and_then(|path| std::fs::read(path).ok())
+            .map(|bytes| sha256_hex(&bytes));
+        match hash {
+            Some(hash) => Ok(ReceiptState::Ok { hash }),
+            None => unavailable(format!("{file} cannot be read")),
+        }
+    }
+
     fn gh(&self) -> Gh<'_> {
         Gh {
             runner: self.runner,
@@ -250,7 +399,7 @@ fn pr_changed_paths(
 
 impl Live<'_> {
     /// The role facts. With `fetch`, the integration branches are fetched once the consent looks
-    /// valid, so the `knownReds` hash is checked against a fresh base (`navori merge`); without
+    /// valid, so the `knownReds` are checked against a fresh base (`navori merge`); without
     /// it nothing touches the network (`director log`).
     ///
     /// # Errors
@@ -265,7 +414,7 @@ impl Live<'_> {
             director_checkout: self.checkout.to_string_lossy().into_owned(),
             lease: LeaseOutcome::None,
         };
-        let (Some(home), Some(exe)) = (self.home, self.exe) else {
+        let Some(home) = self.home else {
             return Ok(missing("HOME is not an absolute path: nothing is granted"));
         };
         let Ok(id) = identity(self.checkout) else {
@@ -273,9 +422,8 @@ impl Live<'_> {
                 "this is not a git repository with an origin remote: without it there is no autonomy",
             ));
         };
-        let mut done = consent::reconcile(self.checkout, home, exe);
+        let mut done = consent::reconcile(self.checkout, home);
         if fetch && done.effective.state == State::Valid {
-            // The knownReds hash must be checked against a fresh base.
             if let Ok(Some(autonomy)) = super::read(self.checkout) {
                 for branch in &autonomy.integration_branches {
                     if !git_ok(self.checkout, &["fetch", "--quiet", "origin", branch]) {
@@ -285,7 +433,8 @@ impl Live<'_> {
                     }
                 }
             }
-            done = consent::reconcile(self.checkout, home, exe);
+            // The knownReds of the base must be checked against a fresh base.
+            done = consent::reconcile(self.checkout, home);
         }
         let at_checkout = !id.linked && id.toplevel == id.main_checkout;
         let checkout = id.main_checkout.to_string_lossy().into_owned();
@@ -458,61 +607,17 @@ impl Facts for Live<'_> {
         feature: &str,
         base: &str,
     ) -> Result<ReceiptState, Refusal> {
-        let cwd = worktree.path.to_string_lossy().into_owned();
-        let unavailable = |why: String| Ok(ReceiptState::Unavailable(why));
-        let root = match resolve_state_root(&cwd, &cwd, feature, None) {
-            Ok(root) => root,
-            Err(StateRefusal::Message(why)) => return unavailable(why),
-            Err(StateRefusal::Unmodeled) => {
-                return unavailable("the state root is not readable".to_owned());
-            }
-        };
-        let gate = match read_gate(&worktree.path) {
-            Ok(gate) => gate,
-            Err(why) => return unavailable(why),
-        };
-        let Some(result) = check_receipt(&CheckOptions {
-            cwd: &root.cwd,
-            process_cwd: &root.cwd,
-            feature,
-            target: base,
-            dir: &root.dir,
-            gate: &gate,
-            include_consumed: true,
-            deadline: None,
-            current_content: None,
-            runner: self.runner,
-            env: self.env,
-        }) else {
-            return unavailable("the receipt cannot be checked natively".to_owned());
-        };
-        if result.status == "error" {
-            return unavailable(result.error.unwrap_or_else(|| "receipt error".to_owned()));
-        }
-        if result.status != "ok" {
-            return Ok(ReceiptState::Findings {
-                uncovered: result.uncovered,
-                drift: result.drift.into_iter().map(|d| d.path).collect(),
-            });
-        }
-        if !result.fresh {
-            return Ok(ReceiptState::Stale(
-                result.stale.into_iter().map(str::to_owned).collect(),
-            ));
-        }
-        let file = if result.consumed {
-            "receipt.consumed.txt"
-        } else {
-            "receipt.txt"
-        };
-        let hash = artifact_path(&root, file)
-            .ok()
-            .and_then(|path| std::fs::read(path).ok())
-            .map(|bytes| sha256_hex(&bytes));
-        match hash {
-            Some(hash) => Ok(ReceiptState::Ok { hash }),
-            None => unavailable(format!("{file} cannot be read")),
-        }
+        self.receipt_state(worktree, feature, base, None)
+    }
+
+    fn receipt_for_pr(
+        &self,
+        worktree: &Worktree,
+        feature: &str,
+        base: &str,
+        pr: u64,
+    ) -> Result<ReceiptState, Refusal> {
+        self.receipt_state(worktree, feature, base, Some(pr))
     }
 
     fn has_second_review(&self, pr: u64, sha: &str) -> Result<bool, Refusal> {
@@ -632,7 +737,7 @@ mod tests {
 
     /// A checkout on branch `feat` cut from a pushed `dev`.
     fn world(name: &str) -> (PathBuf, PathBuf) {
-        let root = std::fs::canonicalize(std::env::temp_dir())
+        let root = crate::platform::paths::canonical_path(&std::env::temp_dir())
             .expect("tmp")
             .join(format!("navori-live-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -660,6 +765,38 @@ mod tests {
         git(repo, &["commit", "-q", "-m", "pr", "--allow-empty"]);
         git(repo, &["push", "-q", "origin", "HEAD:refs/pull/5/head"]);
         super::super::git_text(repo, &["rev-parse", "HEAD"]).expect("head")
+    }
+
+    #[test]
+    fn autonomy_live_gate_at_fails_closed_and_reads_absent_only_from_a_commit_without_a_gate() {
+        let (root, repo) = world("gate-at");
+        // A ref that does not resolve is an error, not "no gate": the base cannot be skipped.
+        let err = gate_at(&repo, "origin/nope", "origin/nope").expect_err("unresolvable");
+        assert!(err.contains("cannot be resolved"), "{err}");
+        // A commit without a config has no gate.
+        assert_eq!(gate_at(&repo, "origin/dev", "origin/dev"), Ok(None));
+        let commit = |text: &str| {
+            std::fs::write(repo.join(CONFIG_FILE), text).expect("config");
+            git(&repo, &["add", "."]);
+            git(&repo, &["commit", "-q", "-m", "config"]);
+        };
+        let schema = r#""name":"x","version":"1.0.0","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es""#;
+        commit(&format!(r#"{{{schema}}}"#));
+        assert_eq!(gate_at(&repo, "HEAD", "HEAD"), Ok(None));
+        commit(&format!(
+            r#"{{{schema},"qualityGate":{{"fast":"true","full":" "}}}}"#
+        ));
+        assert_eq!(gate_at(&repo, "HEAD", "HEAD"), Ok(None));
+        commit(&format!(
+            r#"{{{schema},"qualityGate":{{"fast":"true","full":"bun check"}}}}"#
+        ));
+        assert_eq!(
+            gate_at(&repo, "HEAD", "HEAD"),
+            Ok(Some("bun check".to_owned()))
+        );
+        commit("{ not json");
+        assert!(gate_at(&repo, "HEAD", "HEAD").is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -722,6 +859,22 @@ mod tests {
         assert_eq!(list[1].branch.as_deref(), Some("feat/x"));
         assert_eq!(list[1].head, "bbb");
         assert_eq!(list[2].branch, None);
+    }
+
+    #[test]
+    fn config_full_gate_tells_absent_text_and_not_text_apart() {
+        let parse = |text: &str| js_json::parse(text).map(|v| config::full_gate(&v));
+        assert_eq!(parse("{}"), Some(Ok(None)));
+        assert_eq!(parse(r#"{"qualityGate":{"full":null}}"#), Some(Ok(None)));
+        assert_eq!(
+            parse(r#"{"qualityGate":{"full":" "}}"#),
+            Some(Ok(Some(" ".to_owned())))
+        );
+        assert_eq!(
+            parse(r#"{"qualityGate":{"full":3}}"#),
+            Some(Err(config::NotText))
+        );
+        assert_eq!(parse(r#"{"qualityGate":3}"#), Some(Err(config::NotText)));
     }
 
     #[test]

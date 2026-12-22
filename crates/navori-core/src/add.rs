@@ -11,6 +11,7 @@ use std::ffi::{OsStr, OsString};
 use crate::config::{Config, Delegate, write_config};
 use crate::i18n::Add;
 use crate::js_json::{self, JsObject, JsValue};
+use crate::platform::host;
 use crate::process::has_binary;
 use crate::render::command::RenderPlan;
 use crate::render::report::{Clack, written};
@@ -163,15 +164,7 @@ pub fn likely_path_cause(cmd: &str) -> PathCause {
 /// `currentPlatform()`: the OS as a key of `externalTool.install`, `None` for any other.
 #[must_use]
 pub const fn current_platform() -> Option<&'static str> {
-    if cfg!(target_os = "macos") {
-        Some("darwin")
-    } else if cfg!(target_os = "linux") {
-        Some("linux")
-    } else if cfg!(windows) {
-        Some("win32")
-    } else {
-        None
-    }
+    host::os_key()
 }
 
 /// `process.platform` for the hosts `currentPlatform` answers `null` on.

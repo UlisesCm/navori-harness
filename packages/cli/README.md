@@ -352,12 +352,13 @@ the entire registry (preview mode unless `--apply` is set).
 - `qualityGate.nativeHooks` (boolean): declares that the project's native pre-commit already runs `fast`; the `quality-gate-pre-commit` hook skips only its gate step.
 - `plugins.<id>.nativeHook` (boolean): The native git hook runs the check for that plugin, so its hook is not registered (the scripts are still installed).
 
-## Config keys for Codex sandbox and secret reads
+## Config keys for Codex sandbox and permissions
 
-Both are opt-in; without them the render is unchanged.
+All are opt-in; without them the render is unchanged.
 
 - `codex.sandboxMode` (`"read-only"` | `"workspace-write"` | `"danger-full-access"`, default `"danger-full-access"`): the `sandbox_mode` written to `.codex/config.toml`. `workspace-write` also writes `[sandbox_workspace_write]` with `network_access = false`; the full-access warning appears only with `danger-full-access`. Codex rules and hooks still cover only terminal commands.
 - `permissions.denySecretReads` (boolean, default `false`): adds `Read` deny rules to `.claude/settings.json`: `Read(**/.env)` and `Read(**/.env.*)` (so `.env.local`, `.env.production`, `.env.*.local`), followed by the `!` carve-outs `Read(!**/.env.example)`, `Read(!**/.env.sample)` and `Read(!**/.env.template)` that keep templates readable. Claude Code treats a deny pattern starting with `!` as a gitignore negation of the earlier `path` rules in the same list (see [Permissions](https://code.claude.com/docs/en/permissions#special-characters-and--negation)); an allow rule cannot do that. The rules cover Claude's file tools (best effort for Grep/Glob) and the Bash commands Claude Code can analyze, not an OS boundary: use the sandbox for that. Claude only: Codex and Pi have no path-read permission, so `render` warns under Codex.
+- `permissions.allow` and `permissions.ask` (arrays of rules, default empty): project rules in Claude Code syntax (`Tool` or `Tool(spec)`), for example `"allow": ["Bash(gh pr view:*)", "Bash(git worktree:*)"]` for the routine commands of orchestrated autonomy. `render` adds them after the core and quality-gate rules. `allow` reaches Claude only; `ask` also reaches Codex (rules with an inner wildcard are dropped there) and Pi. A rule that clashes with a core `ask`/`deny` or with the autonomy doctrine (for example `Bash(gh pr merge *)`, which goes through `navori merge`) stops `render`/`sync` with an error naming the rule and writes nothing. Broad rules warn: `Bash(*)`, launchers such as `Bash(cd *)`, `Bash(bash *)` or `Bash(python3 -c *)`, a `*` in the middle of a rule, and path rules covering guarded files. The check is a seatbelt: the boundary is Claude Code's deny > ask > allow precedence plus `autonomy-guard`.
 
 ## `progress/current.md` size limit
 
@@ -369,9 +370,9 @@ soft limit.
 
 ## Migrating to 0.13
 
-- Nothing to change in your repository. After `npm i -g navori@0.13`, `navori --version` must print `0.13.2`. Node.js >= 22.12 is still the minimum.
+- Nothing to change in your repository. After `npm i -g navori@0.13`, `navori --version` must print `0.13.3`. Node.js >= 22.12 is still the minimum.
 - From a global 0.12.x install, update with `npm i -g navori@latest`, not `navori update`: on macOS and Linux the 0.12.x `navori update` does not recognize a global install, so it re-renders the harness with the new release and leaves the CLI at 0.12.x. If that already happened, run `npm i -g navori@latest` and then `navori render --apply`. From 0.13.1 on, `navori update` updates a global install.
-- The CLI is now a native binary for macOS (arm64, x64) and Linux (arm64, x64). npm installs it through an optional platform package (`navori-<os>-<cpu>`), and the postinstall puts it in place of the JS bins. When the postinstall does not run (pnpm, `--ignore-scripts`), the JS launcher starts the same binary. 0.13.1 is the last release that ships the TypeScript CLI; later releases ship only the native binary. On other platforms (Windows included) the launcher stops with an error: use WSL2, or pin `navori@0.13.1` exactly.
+- The CLI is now a native binary for macOS (arm64, x64) and Linux (arm64, x64). npm installs it through an optional platform package (`navori-<os>-<cpu>`), and the postinstall puts it in place of the JS bins. When the postinstall does not run (pnpm, `--ignore-scripts`), the JS launcher starts the same binary. 0.13.1 is the last release that ships the TypeScript CLI; later releases ship only the native binary. Native Windows (x64, arm64) is in beta since 0.13.3: it needs Git Bash, Claude Code 2.1.295 or newer and `win32` in `project.platforms`, and the Pi extension does not support it yet. On other platforms the launcher stops with an error: pin `navori@0.13.1` exactly.
 - The ported hooks decide natively in Claude Code and Pi when the platform binary is installed; otherwise their rendered shell body runs, with the same verdicts. Rendered hooks carry a `navori:native-hook` signature line before the managed block.
 - `render`, `sync` and `remove` refuse to write when a managed file has git conflict markers and name the files; `--force` does not bypass it. Resolve the conflict and run the command again.
 - `claudePlugins` in `navori.config.json` declares Claude Code plugins, and `render` writes `enabledPlugins` into `.claude/settings.json`.

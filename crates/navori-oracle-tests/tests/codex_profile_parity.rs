@@ -428,3 +428,24 @@ proptest! {
         prop_assert_eq!(reply, Value::Array(rust.iter().map(row_json).collect()));
     }
 }
+
+// Covers: R62
+// Divergence: codex-catalog-unmodeled-is-empty
+#[test]
+fn an_unmodelable_catalog_gives_no_slugs_where_the_ts_reads_them() -> Result<(), TestCaseError> {
+    assert!(support::declared("codex-catalog-unmodeled-is-empty"));
+    let dir = case_dir()?;
+    let path = catalog_path(
+        &dir,
+        Some(r#"{"__proto__":{},"models":[{"slug":"gpt-99-luna"}]}"#),
+    )?;
+    let ts = NODE
+        .ask(&json!({ "kind": "value", "value": "luna", "catalog": path, "previous": null }))
+        .map_err(TestCaseError::fail)?;
+    assert_eq!(ts["model"], json!("gpt-99-luna"));
+    let rust = resolve_codex_model_value("luna", Some(&path), None)
+        .map_err(|_| TestCaseError::fail("unexpected delegate"))?;
+    assert_eq!(resolution_json(&rust)["source"], json!("fallback"));
+    assert_ne!(rust.model, "gpt-99-luna");
+    Ok(())
+}

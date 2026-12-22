@@ -1,7 +1,7 @@
 //! Native `configure` setters (spec 0079 M2) on the built binary: the flags path, the errors, the
 //! run without a terminal and the delegations. A decoy TS CLI records any hand-off in `marker`.
 //! The questions with a terminal are the lib tests' (scripted) and the PTY acceptance's.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

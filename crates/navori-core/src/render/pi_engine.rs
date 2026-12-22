@@ -355,6 +355,7 @@ fn prepare<'a>(
         &mut permissions.ask,
         &mut permissions.deny,
     );
+    crate::autonomy::overlay::keep_pi_writers_asking(&config, &mut permissions.ask);
     for hook in &plan.hooks {
         if !bindings.iter().any(|b| b.script == hook.id) {
             continue;

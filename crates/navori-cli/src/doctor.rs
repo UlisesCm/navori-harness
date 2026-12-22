@@ -29,11 +29,13 @@
 //! repeated-gate, heavy-fast-gate, obsolete-publisher-key and critical-coverage warnings.
 
 use std::ffi::OsString;
-use std::os::unix::fs::MetadataExt as _;
+use std::io::IsTerminal as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use navori_core::atomic::replace_file_checked;
+use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::Config;
 use navori_core::diagnose::codex_health::CodexHealth;
 use navori_core::diagnose::critical_coverage::CriticalCoverage;
@@ -65,7 +67,8 @@ use navori_core::diagnose::health::{
     suggest_doctor_next_steps,
 };
 use navori_core::diagnose::native_hooks::{
-    FindingCode, FindingLevel, GateRepeated, NativeHookEvent, NativeHookFinding,
+    FindingCode, FindingLevel, GateFix, GateRepeated, NativeHookEvent, NativeHookFinding,
+    hook_location, scan_gate_repeated,
 };
 use navori_core::diagnose::operational_tools::{
     CodegraphIndexDrift, CodegraphWiringFinding, CodegraphWiringReport, TgrepIndexFreshness,
@@ -84,13 +87,9 @@ use crate::clack::{Clack, Symbol, paint, stdout_colors};
 use crate::hook::{Mode, NATIVE_HOOKS};
 use crate::hook_facts::command_v;
 use crate::native_io::{Output, member, read_config};
+use crate::prompt::{self, Ask, Decision, Terminal, ensure_interactive};
 use crate::status::{kv, wrap};
 use crate::{NativeCall, Outcome};
-
-thread_local! {
-    /// The cause of a text stop that names one more precise than [`CauseId::DoctorText`].
-    static TEXT_CAUSE: std::cell::Cell<Option<CauseId>> = const { std::cell::Cell::new(None) };
-}
 
 mod facts;
 mod json;
@@ -144,11 +143,20 @@ fn run_args(args: &[OsString]) -> Result<ExitCode, CauseId> {
     if *first != "doctor" || rest.contains(&"--") {
         return Err(shape());
     }
-    let options = parse_leaf(rest, &["cwd"], &["strict", "json"]).ok_or_else(shape)?;
+    let options = parse_leaf(rest, &["cwd"], &["strict", "json", "fix"]).ok_or_else(shape)?;
     if !options.positionals.is_empty() {
         return Err(shape());
     }
     let json = options.flag("json");
+    let fix = options.flag("fix");
+    if fix && json {
+        return Ok(Output {
+            stdout: String::new(),
+            stderr: format!("{}\n", Doctor(Lang::Es).gate_fix_json_refused()),
+            code: 1,
+        }
+        .emit());
+    }
     let process_cwd = std::env::current_dir().map_err(|_| shape())?;
     let cwd = navori_core::posix::resolve(
         process_cwd.to_str().ok_or_else(shape)?,
@@ -168,8 +176,11 @@ fn run_args(args: &[OsString]) -> Result<ExitCode, CauseId> {
     } else {
         doctor(&cwd, options.flag("strict"), &process_cwd)
     };
-    let mut out = native.ok_or_else(|| TEXT_CAUSE.take().unwrap_or(CauseId::DoctorText))?;
+    let mut out = native.ok_or(CauseId::DoctorText)?;
     out.stdout = paint(&out.stdout, stdout_colors());
+    if fix {
+        run_gate_fixes(&cwd, &process_cwd, &mut out);
+    }
     Ok(out.emit())
 }
 
@@ -411,7 +422,7 @@ fn project_strings(config: &JsValue, key: &str) -> Option<Vec<String>> {
 /// `process.getuid()`: `/proc/self`'s owner, or `id -u` where there is no procfs.
 fn current_uid() -> Option<u32> {
     if let Ok(meta) = std::fs::metadata("/proc/self") {
-        return Some(meta.uid());
+        return navori_core::platform::fsmeta::owner_uid(&meta);
     }
     let out = std::process::Command::new("id").arg("-u").output().ok()?;
     String::from_utf8(out.stdout).ok()?.trim().parse().ok()
@@ -476,6 +487,9 @@ struct Machine {
     dead_repos: Vec<WorkspaceDeadReposIssue>,
     /// Native-only: the value of the test-only probe-deadline variable when set (#1901).
     probe_extension: Option<String>,
+    /// Native-only (#2129): lines about the project's `permissions.allow` / `permissions.ask`
+    /// (errors first), already in the project's language.
+    permission_rules: Vec<String>,
 }
 
 /// Every finding the native sections print, gathered (and every deferred scan confirmed empty)
@@ -542,7 +556,32 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Result<Report, Stop
     json::refuse_relative_codex_home(facts.verdict.codex_health.as_ref())?;
     let extras = Extras::gather(cwd, config, process_cwd, &env, &facts)
         .ok_or(Stop::Unmodeled(CauseId::DoctorText))?;
-    Ok(Report::new(facts, extras))
+    let lang = facts.lang;
+    let mut report = Report::new(facts, extras);
+    report.machine.permission_rules = permission_rule_lines(&config.data, lang);
+    Ok(report)
+}
+
+/// What render would say about the project permission rules: the refusal ("render refuses:") for
+/// each clash, and the broad-rule warnings.
+fn permission_rule_lines(data: &JsValue, lang: Lang) -> Vec<String> {
+    use navori_core::render::command::checked_permission_rules;
+    use navori_core::render::project_permissions::message;
+    let checked = checked_permission_rules(data);
+    let refuses = if lang == Lang::En {
+        "render refuses: "
+    } else {
+        "render rechaza: "
+    };
+    let errors = checked
+        .errors
+        .iter()
+        .map(|finding| format!("{refuses}{}", message(finding, lang)));
+    let warnings = checked
+        .warnings
+        .iter()
+        .map(|finding| message(finding, lang));
+    errors.chain(warnings).collect()
 }
 
 impl Report {
@@ -578,6 +617,7 @@ impl Report {
             workspace_link: facts.workspace_link,
             dead_repos: facts.dead_repos,
             probe_extension: extras.probe_extension,
+            permission_rules: Vec::new(),
         };
         Self {
             machine,
@@ -661,12 +701,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             clack.out.code = stop.code();
             return Some(clack.out);
         }
-        Err(Stop::Unmodeled(cause)) => {
-            if cause == CauseId::DoctorCodexHomeConfig {
-                TEXT_CAUSE.set(Some(cause));
-            }
-            return None;
-        }
+        Err(Stop::Unmodeled(_)) => return None,
     };
     let td = Doctor(report.lang);
     let lang = report.lang;
@@ -1468,6 +1503,18 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         rows.push(format!("  {bullet} {}", td.foreign_skill_index_hint()));
         note(&mut clack, &lines(rows), td.foreign_skill_index_title())?;
     }
+    if config.win32()
+        && report
+            .configured_engines
+            .iter()
+            .any(|engine| engine == "codex")
+    {
+        note(
+            &mut clack,
+            &format!("  {update} {}", td.codex_win32_warning()),
+            td.codex_win32_title(),
+        )?;
+    }
     for conflict in &report.permission_modes {
         note(
             &mut clack,
@@ -1508,7 +1555,8 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
                 .iter()
                 .map(|f| {
                     format!(
-                        "  {update} {}",
+                        "  {} {}",
+                        if f.is_info() { "\u{b7}" } else { update },
                         navori_core::diagnose::doctor_local::autonomy::row(f)
                     )
                 })
@@ -1913,11 +1961,15 @@ fn readiness_logs(m: &Machine, td: Doctor) -> Logs {
                 repeated.event.as_str(),
                 Some(&repeated.path),
                 repeated.event == NativeHookEvent::PreCommit,
+                repeated.fix.as_ref().map(|_| ()).map_err(|e| e.as_str()),
             ),
         ));
     }
     for segment in &m.heavy_fast {
         out.push((Symbol::Warn, td.gate_fast_heavy(segment)));
+    }
+    for line in &m.permission_rules {
+        out.push((Symbol::Warn, line.clone()));
     }
     if !m.obsolete_publisher_keys.is_empty() {
         out.push((
@@ -2430,8 +2482,180 @@ fn drift_row(d: &DriftReport, td: Doctor, update: &str) -> String {
     )
 }
 
+/// Native-only (#1990): the line diff of a rewrite that replaces one span of lines: the common
+/// head and tail are context (two lines each side), the rest is `-` and `+`.
+fn gate_fix_diff(before: &str, after: &str) -> String {
+    let old: Vec<&str> = before.split('\n').collect();
+    let new: Vec<&str> = after.split('\n').collect();
+    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old[head..]
+        .iter()
+        .rev()
+        .zip(new[head..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut lines: Vec<String> = Vec::new();
+    lines.extend(
+        old[head.saturating_sub(2)..head]
+            .iter()
+            .map(|l| format!("   {l}")),
+    );
+    lines.extend(old[head..old.len() - tail].iter().map(|l| format!("- {l}")));
+    lines.extend(new[head..new.len() - tail].iter().map(|l| format!("+ {l}")));
+    lines.extend(
+        old[old.len() - tail..]
+            .iter()
+            .take(2)
+            .map(|l| format!("   {l}")),
+    );
+    lines.join("\n")
+}
+
+/// Native-only (#1990): backs up and rewrites `repeated.path` with its planned fix; the backup
+/// directory on success, the message of the refusal otherwise.
+fn apply_gate_fix(
+    repeated: &GateRepeated,
+    fix: &GateFix,
+    top: &str,
+    backup_root: Result<std::path::PathBuf, String>,
+    td: Doctor,
+) -> Result<String, String> {
+    use navori_core::contain::{GitHooksDir, RepoRoot, Scope};
+    hook_location(&repeated.path, Some(top))
+        .map_err(|e| td.gate_unfixable_reason(e.as_str()).to_owned())?;
+    let repo = RepoRoot::new(Path::new(top)).map_err(|e| e.to_string())?;
+    let real = std::fs::canonicalize(&repeated.path).map_err(|e| e.to_string())?;
+    let relative = navori_core::platform::paths::to_key(
+        real.strip_prefix(repo.path())
+            .map_err(|_| td.gate_unfixable_reason("outside-repo").to_owned())?,
+    );
+    let scope = if relative.starts_with(".git/") {
+        Scope::GitHooks(GitHooksDir::new(&repo).map_err(|e| e.to_string())?)
+    } else {
+        Scope::Repo(repo)
+    };
+    let mut backups = BackupStore::new(backup_root, std::process::id());
+    let (_, mut store_fs) = repo_and_store_fs(Path::new(top), &backups).map_err(|e| e.message)?;
+    let handle = backups
+        .create(
+            &mut store_fs,
+            Path::new(top),
+            &[relative],
+            &[],
+            &local_now(),
+        )
+        .map_err(|e| e.message)?;
+    replace_file_checked(&scope, &real, fix.after.as_bytes(), fix.before.as_bytes()).map_err(
+        |e| {
+            if e.kind() == std::io::ErrorKind::InvalidData {
+                td.gate_fix_changed(&repeated.path)
+            } else {
+                e.to_string()
+            }
+        },
+    )?;
+    Ok(handle.path.to_string_lossy().into_owned())
+}
+
+/// Native-only (#1990, reverses 0075 decision 6): for each hook that repeats the gate and can be
+/// rewritten, shows the line diff and rewrites it only on an explicit yes (default no), backing
+/// it up first. Without a terminal it prints the diff to apply by hand, exits 1 and writes
+/// nothing. A hook that cannot be rewritten stays as the report described it.
+fn offer_gate_fixes(
+    repeated: &[GateRepeated],
+    top: Option<&str>,
+    td: Doctor,
+    interactive: bool,
+    ask: &mut dyn Ask,
+    backup_root: &dyn Fn() -> Result<std::path::PathBuf, String>,
+    out: &mut Output,
+) {
+    let Some(top) = top else {
+        return;
+    };
+    for hook in repeated {
+        let Ok(fix) = &hook.fix else {
+            continue;
+        };
+        let diff = gate_fix_diff(&fix.before, &fix.after);
+        if !interactive {
+            out.stdout.push_str(&format!(
+                "{}\n{diff}\n\n{}\n",
+                td.gate_fix_no_tty(&hook.path),
+                td.gate_fix_note(hook.gate.as_str())
+            ));
+            out.code = 1;
+            continue;
+        }
+        out.stdout.push_str(&format!(
+            "{}\n{diff}\n\n{}\n",
+            hook.path,
+            td.gate_fix_note(hook.gate.as_str())
+        ));
+        prompt::flush(out);
+        match prompt::decide(ask, &td.gate_fix_confirm(&hook.path)) {
+            Decision::Go => {}
+            Decision::Stop => continue,
+            Decision::NoTerminal => {
+                out.stderr
+                    .push_str(&prompt::not_interactive_message("--fix"));
+                out.stderr.push('\n');
+                out.code = 1;
+                return;
+            }
+            Decision::Failed(error) => {
+                out.stderr.push_str(&prompt::failed_message(&error));
+                out.code = 1;
+                return;
+            }
+        }
+        match apply_gate_fix(hook, fix, top, backup_root(), td) {
+            Ok(backup) => out.stdout.push_str(&format!(
+                "{}\n",
+                td.gate_fix_done(&hook.path, &backup, hook.path.contains("/.husky/"))
+            )),
+            Err(message) => {
+                out.stderr.push_str(&format!("{message}\n"));
+                out.code = 1;
+            }
+        }
+    }
+}
+
+/// `doctor --fix`: the hooks of this repo that repeat the gate, offered one by one.
+fn run_gate_fixes(cwd: &str, process_cwd: &Path, out: &mut Output) {
+    let Some(Some(config)) = read_config(cwd) else {
+        return;
+    };
+    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let Ok(facts) = Facts::gather(cwd, &config, process_cwd, &env) else {
+        return;
+    };
+    let Some(hooks) = &facts.verdict.native_hooks else {
+        return;
+    };
+    let Ok(repeated) = scan_gate_repeated(&config, &hooks.detection) else {
+        return;
+    };
+    let interactive = ensure_interactive(
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+    )
+    .is_ok();
+    offer_gate_fixes(
+        &repeated,
+        hooks.detection.top.as_deref(),
+        Doctor(facts.lang),
+        interactive,
+        &mut Terminal,
+        &backup_root,
+        out,
+    );
+}
+
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, reason = "test assertions")]
     use super::*;
 
     // Divergence: master-v1-registry-doctor-note
@@ -2638,6 +2862,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn the_hooks_section_prints_only_when_they_would_not_run_natively() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -2739,7 +2964,24 @@ mod tests {
             workspace_link: None,
             dead_repos: Vec::new(),
             probe_extension: None,
+            permission_rules: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_clash_and_a_broad_rule_are_readiness_warnings() {
+        let data = navori_core::js_json::parse(
+            r#"{"permissions":{"allow":["Bash(gh pr merge *)","Bash(cd *)"]}}"#,
+        )
+        .unwrap_or(JsValue::Null);
+        let mut m = machine();
+        m.permission_rules = permission_rule_lines(&data, Lang::En);
+        let notes = readiness_logs(&m, Doctor(Lang::En));
+        assert_eq!(notes.len(), 2);
+        assert!(notes[0].1.starts_with("render refuses: permissions.allow"));
+        assert!(notes[0].1.contains("navori merge"));
+        assert!(notes[1].1.contains("Bash(cd *)") && notes[1].1.contains("broad"));
+        assert!(permission_rule_lines(&JsValue::Null, Lang::En).is_empty());
     }
 
     // Covers: R73
@@ -3121,6 +3363,162 @@ mod tests {
         assert_eq!(
             en.global_layer_leftovers(&["  - plugin: /p".to_owned()]),
             "leftovers of navori's retired global layer remain. Steps to clean them up, in this order:\n  - plugin: /p"
+        );
+    }
+    /// A repo dir with an executable husky-like `pre-push` repeating the gate, and its finding.
+    #[cfg(unix)]
+    fn repeating_hook(name: &str) -> (std::path::PathBuf, GateRepeated) {
+        use navori_core::diagnose::native_hooks::{RepeatedGate, plan_gate_reuse};
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir =
+            std::env::temp_dir().join(format!("navori-doctor-fix-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".husky")).expect("dir");
+        let path = dir.join(".husky/pre-push");
+        let before = "#!/bin/sh\npnpm lint\npnpm test\npnpm cypress run\n";
+        std::fs::write(&path, before).expect("hook");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let after = plan_gate_reuse(
+            before.as_bytes(),
+            "pnpm lint && pnpm test",
+            RepeatedGate::Fast,
+        )
+        .expect("fixable");
+        let found = GateRepeated {
+            event: NativeHookEvent::PrePush,
+            path: path.to_string_lossy().into_owned(),
+            gate: RepeatedGate::Fast,
+            fix: Ok(GateFix {
+                before: before.to_owned(),
+                after,
+            }),
+        };
+        (dir, found)
+    }
+
+    #[cfg(unix)]
+    fn offer(
+        dir: &Path,
+        found: &GateRepeated,
+        interactive: bool,
+        answers: Vec<Result<crate::prompt::Answer<bool>, ()>>,
+    ) -> (Output, crate::prompt::Scripted) {
+        let mut ask = crate::prompt::Scripted::new(answers);
+        let mut out = Output::default();
+        let backups = dir.with_extension("backups");
+        let top = dir.to_string_lossy().into_owned();
+        offer_gate_fixes(
+            std::slice::from_ref(found),
+            Some(&top),
+            Doctor(Lang::En),
+            interactive,
+            &mut ask,
+            &|| Ok(backups.clone()),
+            &mut out,
+        );
+        (out, ask)
+    }
+
+    // Covers: R4
+    // Divergence: doctor-fix-own-hook-cli
+    #[cfg(unix)]
+    #[test]
+    fn a_no_leaves_the_hook_and_a_yes_rewrites_it_with_mode_and_backup() {
+        use crate::prompt::Answer;
+        use std::os::unix::fs::PermissionsExt as _;
+        let (dir, found) = repeating_hook("flow");
+        let path = dir.join(".husky/pre-push");
+        let original = std::fs::read(&path).expect("read");
+        let (out, ask) = offer(&dir, &found, true, vec![Ok(Answer::Picked(false))]);
+        assert_eq!(std::fs::read(&path).expect("read"), original, "no writes");
+        assert_eq!(out.code, 0);
+        assert_eq!(ask.confirm_defaults, [false], "default is no");
+        let (out, _) = offer(&dir, &found, true, vec![Ok(Answer::Picked(true))]);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let written = std::fs::read_to_string(&path).expect("read");
+        assert!(written.contains("navori gate fast"));
+        assert!(written.ends_with("pnpm cypress run\n"));
+        assert_eq!(
+            std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777,
+            0o755
+        );
+        assert!(out.stdout.contains("commit it"), "{}", out.stdout);
+        let backups = dir.with_extension("backups");
+        let saved: Vec<_> = std::fs::read_dir(&backups)
+            .expect("backups")
+            .flatten()
+            .collect();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            std::fs::read(saved[0].path().join(".husky/pre-push")).expect("backup"),
+            original
+        );
+    }
+
+    // Covers: R4
+    #[cfg(unix)]
+    #[test]
+    fn without_a_terminal_it_prints_the_diff_exits_1_and_writes_nothing() {
+        let (dir, found) = repeating_hook("notty");
+        let path = dir.join(".husky/pre-push");
+        let original = std::fs::read(&path).expect("read");
+        let (out, ask) = offer(&dir, &found, false, Vec::new());
+        assert_eq!(out.code, 1);
+        assert!(ask.asked.is_empty(), "nothing is asked");
+        assert!(
+            out.stdout.contains("apply this change by hand"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("+ # navori:gate-reuse end"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(std::fs::read(&path).expect("read"), original);
+        assert!(!dir.with_extension("backups").exists());
+    }
+
+    // Covers: R4
+    #[cfg(unix)]
+    #[test]
+    fn a_hook_edited_after_the_diff_is_never_overwritten() {
+        use crate::prompt::Answer;
+        let (dir, found) = repeating_hook("race");
+        let path = dir.join(".husky/pre-push");
+        std::fs::write(&path, "#!/bin/sh\necho edited\n").expect("edit");
+        let (out, _) = offer(&dir, &found, true, vec![Ok(Answer::Picked(true))]);
+        assert_eq!(out.code, 1);
+        assert!(
+            out.stderr.contains("changed after the diff"),
+            "{}",
+            out.stderr
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "#!/bin/sh\necho edited\n"
+        );
+    }
+
+    // Covers: R4
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_hook_is_refused() {
+        use crate::prompt::Answer;
+        let (dir, mut found) = repeating_hook("link");
+        let link = dir.join(".husky/link");
+        std::os::unix::fs::symlink(dir.join(".husky/pre-push"), &link).expect("link");
+        found.path = link.to_string_lossy().into_owned();
+        let (out, _) = offer(&dir, &found, true, vec![Ok(Answer::Picked(true))]);
+        assert_eq!(out.code, 1);
+        assert!(out.stderr.contains("symbolic link"), "{}", out.stderr);
+    }
+
+    #[test]
+    fn the_diff_shows_the_replaced_span_with_context() {
+        assert_eq!(
+            gate_fix_diff("a\nb\nc\nd", "a\nX\nY\nd"),
+            "   a\n- b\n- c\n+ X\n+ Y\n   d"
         );
     }
 }

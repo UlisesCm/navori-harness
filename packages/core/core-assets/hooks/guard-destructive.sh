@@ -657,6 +657,8 @@ rm_quote="[\"']?"                     # ONE optional quote, either flavour
 rm_var='\$'                           # `$VAR`, `${VAR}` — any variable
 rm_home='~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?'
 rm_root='/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?'
+# Windows (Git Bash): a drive root `C:` `C:/` `C:\` `/c` `/c/*`, and the system trees below it.
+rm_drive='[a-zA-Z]:[/\\]?\*?|/[a-zA-Z]/?\*?|([a-zA-Z]:|/[a-zA-Z])[/\\](Windows|Users|ProgramData)([/\\][^[:space:]/\\]*)?'
 rm_tmp='/private(/tmp)?|/tmp'         # scratch root: the root itself, never a child
 # The CLOSING quote is part of the ending, not an afterthought: without it the
 # rule read `rm -rf "/"` as "root, then a character that is not the end of the
@@ -677,7 +679,7 @@ rm_run_post="(^|[[:space:]])rm[[:space:]]+(${rm_arg})*${rm_quote}${rm_var}[^<>&[
 # Split in two (#1117) so each block carries the message it deserves: a root /
 # home / system / scratch-root target has NO safe route; a variable target does.
 if printf '%s' "$segments_rm" \
-  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_tmp})${rm_end})"; then
+  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_drive}|${rm_tmp})${rm_end})"; then
   block "recursive rm over root / home / system / scratch root" rm-root
 fi
 if printf '%s' "$segments_rm" \
@@ -862,7 +864,38 @@ if [ -n "${nv_project_dir:-}" ]; then
   # Strip a trailing slash before escaping: a trailing `/` would otherwise
   # need a doubled `//` to line up with `/${managed_path}` below and silently
   # stop matching (round 2 review, informational note 1).
-  cpd_literal=$(printf '%s' "${nv_project_dir%/}" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g')
+  # A Windows drive project is also spelled C:/x and /c/x (Git Bash): every spelling is matched,
+  # like `project_spellings` in the Rust twin. A Unix project has the one spelling.
+  cpd_base=${nv_project_dir%/}
+  cpd_forms=$cpd_base
+  cpd_drive=
+  case $cpd_base in
+    /[A-Za-z]|/[A-Za-z]/*)
+      # Parameter expansion only: the hook's tools are sed, tr, grep and awk (no cut, no paste).
+      cpd_tail=${cpd_base#??}
+      cpd_letter=${cpd_base#/}
+      cpd_letter=${cpd_letter%"${cpd_letter#?}"}
+      cpd_drive="$(printf '%s' "$cpd_letter" | tr 'a-z' 'A-Z'):${cpd_tail:-/}" ;;
+  esac
+  cpd_slashed=$(printf '%s' "$cpd_base" | sed -E -e 's#\\#/#g' -e 's#^//\?/##')
+  if [ -z "$cpd_drive" ]; then
+    case $cpd_slashed in [A-Za-z]:/*) cpd_drive=$cpd_slashed ;; esac
+  fi
+  if [ -n "$cpd_drive" ]; then
+    cpd_msys="/$(printf '%s' "${cpd_drive%%:*}" | tr 'A-Z' 'a-z')${cpd_drive#??}"
+    for cpd_form in "$cpd_drive" "$cpd_slashed" "$cpd_msys"; do
+      case "
+$cpd_forms
+" in
+        *"
+$cpd_form
+"*) ;;
+        *) cpd_forms="$cpd_forms
+$cpd_form" ;;
+      esac
+    done
+  fi
+  cpd_literal=$(printf '%s\n' "$cpd_forms" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g' | tr '\n' '|' | sed 's#|$##')
   if [ "$nv_engine" = codex ]; then
     # The UNRESOLVED command substitution text itself — the exact form
     # `.codex/config.toml` uses for every hook command (build-config-toml.ts)
@@ -874,8 +907,20 @@ if [ -n "${nv_project_dir:-}" ]; then
     unresolved_prefix='\$\{?(CLAUDE_PROJECT_DIR|PWD)\}?|\$(\(|[[:space:]])pwd\)'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
-  if printf '%s' "$scan" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
-    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
+  # A Windows project: the same file is also written 'C:\proj\x', C:\\proj\\x, //?/C:/proj/x,
+  # /c/proj//x or /c/proj/./x. Fold those spellings in the ORIGINAL text (a backslash run to /, the
+  # //?/ prefix, // runs and /./) and rebuild the scan and the segments from it: `scan` has already
+  # turned each backslash into a space. Like `fold_windows_spellings` in the Rust twin. A Unix
+  # project is matched as it is.
+  scan_6b=$scan
+  segments_6b=$segments
+  if [ -n "$cpd_drive" ]; then
+    live_6b=$(printf '%s' "$live" | sed -E -e 's#\\+([^\\])#/\1#g' -e 's#//\?/##g' -e ':f' -e 's#//+#/#g' -e 's#/\./#/#g' -e 'tf')
+    scan_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$scan")
+    segments_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$segments")
+  fi
+  if printf '%s' "$scan_6b" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
+    || printf '%s' "$segments_6b" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
     block "$managed_rewrite_msg" managed-rewrite
   fi
 fi
@@ -892,9 +937,18 @@ if [ "$nv_owned_paths" != "-" ]; then
   navori_copy_dest_safe || nv_cd_rc=$?
   # Unparseable and nothing runs (the tell): retry once on the skeleton, inert heredoc bodies
   # elided, so a body's apostrophe is not paired as a quote (#2009). Its verdict replaces the first.
-  if [ "$nv_cd_rc" = 3 ] && [ "$_hd_copy_retry" = 1 ] && [ "$live" != "$live_copy" ]; then
-    nv_cd_rc=0
-    live="$live_copy" navori_copy_dest_safe || nv_cd_rc=$?
+  # Also when an interpreter heredoc is body-free (0081): extents confirmed, no shell, copy verb or `$`.
+  if [ "$nv_cd_rc" = 3 ] && [ "$live" != "$live_copy" ]; then
+    _hd_retry=""
+    if [ "$_hd_copy_retry" = 1 ]; then
+      _hd_retry="$live_copy"
+    elif _hd_body_free guard; then
+      _hd_retry="$_hd_bf_raw"
+    fi
+    if [ -n "$_hd_retry" ]; then
+      nv_cd_rc=0
+      live="$_hd_retry" navori_copy_dest_safe || nv_cd_rc=$?
+    fi
   fi
   if [ "$nv_cd_rc" = 3 ]; then
     # Same verdict, honest reason: the quoting was unparseable (#1557), not a confirmed rewrite.

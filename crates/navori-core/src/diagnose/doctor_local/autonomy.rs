@@ -2,8 +2,8 @@
 //! declares the key. Without it nothing here runs and the output is unchanged.
 //!
 //! [`findings`] is pure over [`Facts`]; [`scan`] gathers the facts (a read-only `gh api`, the
-//! settings files, the consent and the flight rules) and never writes: a stale consent is
-//! reported, not deleted.
+//! settings files, the consent and the flight rules) and never writes: a consent that grants
+//! nothing is reported, never deleted.
 
 use std::path::Path;
 
@@ -13,9 +13,12 @@ use crate::autonomy::consent::{self, State};
 use crate::autonomy::flight_rules::{self, FlightRulesError};
 use crate::autonomy::github::Gh;
 use crate::autonomy::overlay::has_key;
+use crate::autonomy::{Delivery, Mode};
 use crate::config::Config;
 use crate::process::{Env, ProcessRunner};
 use crate::render::presets::load_preset;
+use crate::semver;
+use crate::win32_gate::{Claude, probe_claude};
 
 /// What GitHub says about the rules of an integration branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,13 +44,31 @@ pub struct Facts {
     pub user_issue_create_ask: Vec<String>,
     /// Settings files whose `crossSessionInbound` is `hold` or `refuse`, with the value.
     pub cross_session_inbound: Vec<(String, String)>,
-    /// The consent is stale: the component that no longer matches.
+    /// The consent grants nothing in this checkout: the component that no longer fits.
     pub stale_consent: Option<&'static str>,
     /// The flight rules file is missing or invalid: why.
     pub flight_rules: Option<String>,
     /// Pi is an engine and its render lacks the autonomy guard or the file lane: why.
     pub pi_lane: Option<String>,
+    /// Autonomy delivers PRs and a `qualityGate` kind cannot run: `fast`/`full` and why.
+    pub gates_not_plain: Vec<(&'static str, GateProblem)>,
+    /// Orchestrated mode with the claude engine and the `claude` on PATH was probed (spec 0082 R4).
+    pub claude_on_path: Option<Claude>,
 }
+
+/// Why `navori gate <kind>` refuses to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateProblem {
+    /// `qualityGate.<kind>` is unset or blank.
+    NotSet,
+    /// It is not a plain command chain (the trimmed command).
+    NotPlain(String),
+}
+
+/// The first Claude Code release whose hook events carry `agent_id`, the only way the autonomy
+/// guard tells a subagent from the director (spec 0082 R4). Claude Code CHANGELOG, 2.1.69: "Added
+/// `agent_id` to hook events"; older hosts send no `agent_id`.
+pub const MIN_CLAUDE_AGENT_ID: &str = "2.1.69";
 
 /// One warning.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,12 +85,34 @@ pub enum Finding {
     UserIssueCreateAsk(String),
     /// `crossSessionInbound` holds or refuses the director's reports.
     CrossSessionInbound(String, String),
-    /// The consent is stale, naming the component.
+    /// The consent grants nothing here, naming the component.
     StaleConsent(&'static str),
     /// The flight rules are missing or invalid.
     FlightRules(String),
     /// Pi's render lacks the autonomy guard or the Edit/Write lane.
     PiLane(String),
+    /// This linked worktree's branch predates the `autonomy` key the main checkout declares
+    /// (spec 0082 R7); carries the main checkout's first integration branch.
+    BranchLacksAutonomy(String),
+    /// `navori gate <kind>` refuses to run, so no green record backs the PRs autonomy opens.
+    GateNotPlain {
+        /// `fast` or `full`.
+        kind: &'static str,
+        /// Why it refuses.
+        problem: GateProblem,
+    },
+    /// The `claude` on PATH predates [`MIN_CLAUDE_AGENT_ID`]: its hooks carry no `agent_id`.
+    ClaudeBelowAgentId(String),
+    /// Informational, not a warning: no `claude` on PATH to read a version from.
+    ClaudeNotOnPath,
+}
+
+impl Finding {
+    /// Whether this row is informational (shown without the warning marker).
+    #[must_use]
+    pub fn is_info(&self) -> bool {
+        matches!(self, Self::ClaudeNotOnPath)
+    }
 }
 
 /// The warnings of `facts`, in a fixed order.
@@ -107,7 +150,35 @@ pub fn findings(facts: &Facts) -> Vec<Finding> {
     out.extend(facts.stale_consent.map(Finding::StaleConsent));
     out.extend(facts.flight_rules.clone().map(Finding::FlightRules));
     out.extend(facts.pi_lane.clone().map(Finding::PiLane));
+    out.extend(
+        facts
+            .gates_not_plain
+            .iter()
+            .map(|(kind, problem)| Finding::GateNotPlain {
+                kind,
+                problem: problem.clone(),
+            }),
+    );
+    match &facts.claude_on_path {
+        Some(Claude::Version(found))
+            if semver::compare(Some(found), Some(MIN_CLAUDE_AGENT_ID))
+                == Some(std::cmp::Ordering::Less) =>
+        {
+            out.push(Finding::ClaudeBelowAgentId(found.clone()));
+        }
+        Some(Claude::Unknown) => out.push(Finding::ClaudeNotOnPath),
+        _ => {}
+    }
     out
+}
+
+/// Probes `claude` only in orchestrated mode with the claude engine (spec 0082 R4, issue #2167).
+fn claude_on_path(
+    config: &Config,
+    autonomy: &crate::autonomy::Autonomy,
+    probe: &dyn Fn() -> Claude,
+) -> Option<Claude> {
+    (autonomy.mode == Mode::Orchestrated && engines_include(&config.data, "claude")).then(probe)
 }
 
 /// A token that exists only in the lane block `autonomy-file-lane.ts.in` injects.
@@ -150,8 +221,8 @@ fn pi_lane_problem(cwd: &Path) -> Option<String> {
     None
 }
 
-/// Whether the project file lists `pi` in `engines`.
-fn engines_include_pi(data: &crate::js_json::JsValue) -> bool {
+/// Whether the project file lists `engine` in `engines`.
+fn engines_include(data: &crate::js_json::JsValue, engine: &str) -> bool {
     use crate::js_json::JsValue;
     let JsValue::Object(root) = data else {
         return false;
@@ -161,7 +232,7 @@ fn engines_include_pi(data: &crate::js_json::JsValue) -> bool {
     };
     items
         .iter()
-        .any(|item| matches!(item, JsValue::String(s) if s.to_rust().as_deref() == Some("pi")))
+        .any(|item| matches!(item, JsValue::String(s) if s.to_rust().as_deref() == Some(engine)))
 }
 
 /// The text of one warning.
@@ -185,11 +256,106 @@ pub fn row(finding: &Finding) -> String {
             "{path} sets crossSessionInbound to {value}: the reports of the work sessions do not reach the director"
         ),
         Finding::StaleConsent(component) => format!(
-            "the autonomy consent is stale ({component}) and grants nothing: run `navori autonomy consent`"
+            "the autonomy consent grants nothing in this checkout ({component}): see `navori autonomy status`; `navori autonomy consent` in the main checkout grants it again"
         ),
         Finding::FlightRules(why) => format!("flight rules: {why}"),
         Finding::PiLane(why) => why.clone(),
+        Finding::ClaudeBelowAgentId(found) => format!(
+            "the claude on PATH is {found}, older than {MIN_CLAUDE_AGENT_ID}: its hooks send no agent_id, so the autonomy guard cannot tell a subagent from the director and the director commands that run without a question are open to subagents; other machines and IDE hosts are not checked"
+        ),
+        Finding::ClaudeNotOnPath => format!(
+            "no claude on PATH to read a version from: Claude Code {MIN_CLAUDE_AGENT_ID} or newer is needed for the autonomy guard to see agent_id; other machines and IDE hosts are not checked"
+        ),
+        Finding::BranchLacksAutonomy(branch) => branch_lacks_autonomy_message(branch),
+        Finding::GateNotPlain { kind, problem } => {
+            let pr = if *kind == "full" { "ready" } else { "draft" };
+            let tail = format!(
+                "pr-publisher-confirm finds no green {kind} and asks before a main-session {pr} gh pr create"
+            );
+            match problem {
+                GateProblem::NotSet => format!(
+                    "qualityGate.{kind} is not set: navori gate {kind} refuses to run, so {tail}"
+                ),
+                GateProblem::NotPlain(command) => format!(
+                    "qualityGate.{kind} is not a plain command chain ({command}): navori gate {kind} refuses it, so {tail}; move env vars or wrappers into a package script"
+                ),
+            }
+        }
     }
+}
+
+/// The one-line warning of spec 0082 R7 (the session-start hook prints the same text).
+fn branch_lacks_autonomy_message(branch: &str) -> String {
+    format!(
+        "this branch's navori.config.json has no autonomy key but the main checkout declares it: merge origin/{branch} into this branch"
+    )
+}
+
+/// The warning when `cwd` is a linked worktree whose project file lacks the `autonomy` key while
+/// `origin/<branch>` declares it (spec 0082 R7, issue #2166). Read-only; any unreadable fact means no warning.
+fn branch_lacks_autonomy(cwd: &Path, config: &Config) -> Option<Finding> {
+    // A main checkout keeps a `.git` directory: no worktree to warn about, and no git call.
+    if has_key(&config.data) || cwd.join(".git").is_dir() {
+        return None;
+    }
+    let identity = crate::autonomy::identity(cwd).ok()?;
+    if !identity.linked {
+        return None;
+    }
+    let main = crate::autonomy::read(&identity.main_checkout).ok()??;
+    let branch = main
+        .integration_branches
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "dev".to_owned());
+    // Issue #2166: the advice is only useful when the local `origin/<branch>` ref declares the
+    // key (no fetch); read after the on-disk gap, so the common path costs nothing.
+    let shown = crate::autonomy::git_bytes(
+        cwd,
+        &["show", &format!("origin/{branch}:navori.config.json")],
+    )?;
+    let origin = crate::js_json::parse(&String::from_utf8_lossy(&shown))?;
+    if !has_key(&origin) {
+        return None;
+    }
+    Some(Finding::BranchLacksAutonomy(branch))
+}
+
+/// The gate kinds `navori gate` would refuse, when autonomy delivers PRs on its own.
+fn gates_not_plain(
+    config: &Config,
+    autonomy: &crate::autonomy::Autonomy,
+) -> Vec<(&'static str, GateProblem)> {
+    use crate::js_json::JsValue;
+    if autonomy.mode == Mode::Off || autonomy.delivery == Delivery::Commit {
+        return Vec::new();
+    }
+    let gate = |kind: &str| -> String {
+        let JsValue::Object(root) = &config.data else {
+            return String::new();
+        };
+        match root.get("qualityGate") {
+            Some(JsValue::Object(gates)) => match gates.get(kind) {
+                Some(JsValue::String(text)) => text.to_rust().unwrap_or_default(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        }
+    };
+    ["fast", "full"]
+        .into_iter()
+        .filter_map(|kind| {
+            let command = gate(kind);
+            let command = command.trim();
+            if command.is_empty() {
+                Some((kind, GateProblem::NotSet))
+            } else if !crate::config::is_safe_gate_chain(command) {
+                Some((kind, GateProblem::NotPlain(command.to_owned())))
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -229,18 +395,19 @@ fn preset_declares(cwd: &Path, config: &Config) -> bool {
 }
 
 /// Gathers the facts and returns the warnings; `None` when the project file has no `autonomy`
-/// key, so a project without it sees no change.
+/// key, so a project without it sees no change (except the R7 warning of a linked worktree whose
+/// main checkout declares the key).
 #[must_use]
 pub fn scan(
     cwd: &Path,
     config: &Config,
     home: Option<&Path>,
-    exe: Option<&Path>,
+    _exe: Option<&Path>,
     runner: &dyn ProcessRunner,
     env: &Env,
 ) -> Option<Vec<Finding>> {
     if !has_key(&config.data) {
-        return None;
+        return branch_lacks_autonomy(cwd, config).map(|finding| vec![finding]);
     }
     let mut facts = Facts {
         invalid_key: None,
@@ -251,14 +418,19 @@ pub fn scan(
         stale_consent: None,
         flight_rules: None,
         pi_lane: None,
+        gates_not_plain: Vec::new(),
+        claude_on_path: None,
     };
-    if engines_include_pi(&config.data) {
+    if engines_include(&config.data, "pi") {
         facts.pi_lane = pi_lane_problem(cwd);
     }
     match crate::autonomy::read(cwd) {
         Err(error) => facts.invalid_key = Some(error.to_string()),
         Ok(None) => {}
         Ok(Some(autonomy)) => {
+            facts.gates_not_plain = gates_not_plain(config, &autonomy);
+            facts.claude_on_path =
+                claude_on_path(config, &autonomy, &|| probe_claude(runner, env, cwd));
             let gh = Gh { runner, env, cwd };
             for branch in &autonomy.integration_branches {
                 let rules = match gh.branch_rule_types(branch) {
@@ -298,8 +470,8 @@ pub fn scan(
                 .push((path.display().to_string(), value));
         }
     }
-    if let (Some(home), Some(exe)) = (home, exe)
-        && let State::Stale(component) = consent::effective(cwd, home, exe).state
+    if let Some(home) = home
+        && let State::Stale(component) = consent::effective(cwd, home).state
     {
         facts.stale_consent = Some(component.as_str());
     }
@@ -328,7 +500,139 @@ mod tests {
             stale_consent: None,
             flight_rules: None,
             pi_lane: None,
+            gates_not_plain: Vec::new(),
+            claude_on_path: None,
         }
+    }
+
+    fn autonomy(mode: Mode, delivery: Delivery) -> crate::autonomy::Autonomy {
+        crate::autonomy::Autonomy {
+            mode,
+            delivery,
+            delivery_declared: false,
+            integration_branches: Vec::new(),
+            merge_method: crate::autonomy::MergeMethod::Merge,
+            known_reds: Vec::new(),
+        }
+    }
+
+    fn config_with(gates: &str) -> Config {
+        Config {
+            data: crate::js_json::parse(&format!(r#"{{"qualityGate":{gates}}}"#)).expect("json"),
+            warnings: Vec::new(),
+        }
+    }
+
+    fn claude_config(engines: &str) -> Config {
+        Config {
+            data: crate::js_json::parse(&format!(r#"{{"engines":{engines}}}"#)).expect("json"),
+            warnings: Vec::new(),
+        }
+    }
+
+    fn agent_id_rows(found: &str) -> Vec<Finding> {
+        let mut facts = clean();
+        facts.claude_on_path = Some(Claude::Version(found.to_owned()));
+        findings(&facts)
+    }
+
+    #[test]
+    fn agent_id_floor_warns_below_and_not_at_or_above() {
+        for old in ["2.1.68", "2.0.9", "1.9.99"] {
+            let found = agent_id_rows(old);
+            assert!(
+                matches!(found.as_slice(), [Finding::ClaudeBelowAgentId(_)]),
+                "{old}"
+            );
+            let text = row(&found[0]);
+            assert!(text.contains("claude on PATH"));
+            assert!(text.contains("other machines and IDE hosts are not checked"));
+            assert!(!found[0].is_info());
+        }
+        for ok in ["2.1.69", "2.1.70", "2.2.0", "3.0.0"] {
+            assert!(agent_id_rows(ok).is_empty(), "{ok}");
+        }
+    }
+
+    #[test]
+    fn agent_id_floor_unknown_is_informational() {
+        let mut facts = clean();
+        facts.claude_on_path = Some(Claude::Unknown);
+        let found = findings(&facts);
+        assert_eq!(found, [Finding::ClaudeNotOnPath]);
+        assert!(found[0].is_info());
+    }
+
+    #[test]
+    fn agent_id_probe_only_in_orchestrated_mode_with_the_claude_engine() {
+        let boom = || -> Claude { unreachable!("no probe") };
+        let ver = || Claude::Version("2.1.0".to_owned());
+        let claude = claude_config(r#"["claude"]"#);
+        assert_eq!(
+            claude_on_path(&claude, &autonomy(Mode::Routine, Delivery::Pr), &boom),
+            None
+        );
+        assert_eq!(
+            claude_on_path(&claude, &autonomy(Mode::Off, Delivery::Pr), &boom),
+            None
+        );
+        assert_eq!(
+            claude_on_path(
+                &claude_config(r#"["codex","pi"]"#),
+                &autonomy(Mode::Orchestrated, Delivery::Pr),
+                &boom
+            ),
+            None
+        );
+        assert_eq!(
+            claude_on_path(&claude, &autonomy(Mode::Orchestrated, Delivery::Pr), &ver),
+            Some(Claude::Version("2.1.0".to_owned()))
+        );
+    }
+
+    #[test]
+    fn gate_not_plain_warns_per_kind_when_autonomy_delivers() {
+        let config =
+            config_with(r#"{"fast":"bun run check","full":"GATE_NO_STATUS=1 bun run gate"}"#);
+        for mode in [Mode::Routine, Mode::Orchestrated] {
+            for delivery in [Delivery::Pr, Delivery::Merge] {
+                let found = gates_not_plain(&config, &autonomy(mode, delivery));
+                assert_eq!(
+                    found,
+                    [(
+                        "full",
+                        GateProblem::NotPlain("GATE_NO_STATUS=1 bun run gate".to_owned())
+                    )]
+                );
+            }
+        }
+        let mut facts = clean();
+        facts.gates_not_plain =
+            gates_not_plain(&config, &autonomy(Mode::Orchestrated, Delivery::Pr));
+        let rows: Vec<String> = findings(&facts).iter().map(row).collect();
+        assert!(rows[0].contains(
+            "qualityGate.full is not a plain command chain (GATE_NO_STATUS=1 bun run gate)"
+        ));
+        assert!(rows[0].contains("ready gh pr create"));
+    }
+
+    #[test]
+    fn no_gate_warning_with_mode_off_or_delivery_commit_or_plain_chains() {
+        let bad = config_with(r#"{"fast":"A=1 bun run x","full":"A=1 bun run y"}"#);
+        assert!(gates_not_plain(&bad, &autonomy(Mode::Off, Delivery::Pr)).is_empty());
+        assert!(gates_not_plain(&bad, &autonomy(Mode::Orchestrated, Delivery::Commit)).is_empty());
+        let plain = config_with(r#"{"fast":"bun run check:fast","full":"cd app && bun check"}"#);
+        assert!(gates_not_plain(&plain, &autonomy(Mode::Orchestrated, Delivery::Pr)).is_empty());
+    }
+
+    #[test]
+    fn an_unset_full_says_not_set() {
+        let config = config_with(r#"{"fast":"bun run check"}"#);
+        let found = gates_not_plain(&config, &autonomy(Mode::Orchestrated, Delivery::Pr));
+        assert_eq!(found, [("full", GateProblem::NotSet)]);
+        let mut facts = clean();
+        facts.gates_not_plain = found;
+        assert!(row(&findings(&facts)[0]).contains("qualityGate.full is not set"));
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {
@@ -355,9 +659,12 @@ mod tests {
     #[test]
     fn doctor_autonomy_pi_engine_is_required_to_look_at_the_pi_files() {
         let value = |text: &str| crate::js_json::parse(text).expect("json");
-        assert!(engines_include_pi(&value(r#"{"engines":["claude","pi"]}"#)));
-        assert!(!engines_include_pi(&value(r#"{"engines":["claude"]}"#)));
-        assert!(!engines_include_pi(&value(r#"{}"#)));
+        assert!(engines_include(
+            &value(r#"{"engines":["claude","pi"]}"#),
+            "pi"
+        ));
+        assert!(!engines_include(&value(r#"{"engines":["claude"]}"#), "pi"));
+        assert!(!engines_include(&value(r#"{}"#), "pi"));
     }
 
     #[test]
@@ -453,5 +760,122 @@ mod tests {
         assert!(asks_issue_create(&with));
         assert!(!asks_issue_create(&without));
         assert!(!asks_issue_create(&serde_json::json!({})));
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    const WITH_KEY: &str =
+        r#"{"name":"x","autonomy":{"mode":"orchestrated","integrationBranches":["next"]}}"#;
+    const WITHOUT_KEY: &str = r#"{"name":"x"}"#;
+
+    /// Points the local `origin/<branch>` ref at a commit of `main` whose config is `body`.
+    fn origin_ref(main: &Path, branch: &str, body: &str) {
+        git_in(main, &["checkout", "-q", "-b", "src"]);
+        std::fs::write(main.join("navori.config.json"), body).expect("config");
+        git_in(main, &["commit", "-q", "--allow-empty", "-am", "origin"]);
+        git_in(
+            main,
+            &[
+                "update-ref",
+                &format!("refs/remotes/origin/{branch}"),
+                "HEAD",
+            ],
+        );
+        git_in(main, &["checkout", "-q", "dev"]);
+        git_in(main, &["branch", "-q", "-D", "src"]);
+    }
+
+    /// A main checkout with `main_config` and a linked worktree whose file holds `branch_config`.
+    fn linked(
+        name: &str,
+        main_config: &str,
+        branch_config: &str,
+    ) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = scratch(name);
+        let (main, wt) = (root.join("main"), root.join("wt"));
+        std::fs::create_dir_all(&main).expect("main");
+        git_in(&main, &["init", "-q", "-b", "dev"]);
+        git_in(
+            &main,
+            &["remote", "add", "origin", "https://example.com/o/r.git"],
+        );
+        std::fs::write(main.join("navori.config.json"), WITHOUT_KEY).expect("config");
+        git_in(&main, &["add", "."]);
+        git_in(&main, &["commit", "-q", "-m", "init"]);
+        git_in(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feat/x",
+                wt.to_str().expect("utf8"),
+            ],
+        );
+        origin_ref(&main, "next", WITH_KEY);
+        std::fs::write(main.join("navori.config.json"), main_config).expect("config");
+        std::fs::write(wt.join("navori.config.json"), branch_config).expect("config");
+        (main, wt)
+    }
+
+    fn config_of(dir: &Path) -> Config {
+        let text = std::fs::read_to_string(dir.join("navori.config.json")).expect("read");
+        Config {
+            data: crate::js_json::parse(&text).expect("json"),
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn doctor_autonomy_linked_worktree_without_the_key_warns_once_with_the_fix() {
+        let (_main, wt) = linked("r7-warn", WITH_KEY, WITHOUT_KEY);
+        let found = branch_lacks_autonomy(&wt, &config_of(&wt));
+        assert_eq!(found, Some(Finding::BranchLacksAutonomy("next".to_owned())));
+        let text = row(&found.expect("finding"));
+        assert!(text.contains("merge origin/next into this branch"));
+    }
+
+    #[test]
+    fn doctor_autonomy_no_warning_when_the_branch_has_the_key_or_main_has_none() {
+        let (_main, wt) = linked("r7-same", WITH_KEY, WITH_KEY);
+        assert_eq!(branch_lacks_autonomy(&wt, &config_of(&wt)), None);
+        let (_main, wt) = linked("r7-none", WITHOUT_KEY, WITHOUT_KEY);
+        assert_eq!(branch_lacks_autonomy(&wt, &config_of(&wt)), None);
+    }
+
+    #[test]
+    fn doctor_autonomy_no_warning_when_origin_lacks_the_key_or_the_ref() {
+        let (main, wt) = linked("r7-origin-bare", WITH_KEY, WITHOUT_KEY);
+        origin_ref(&main, "next", WITHOUT_KEY);
+        std::fs::write(main.join("navori.config.json"), WITH_KEY).expect("config");
+        assert_eq!(branch_lacks_autonomy(&wt, &config_of(&wt)), None);
+        let (main, wt) = linked("r7-origin-none", WITH_KEY, WITHOUT_KEY);
+        git_in(&main, &["update-ref", "-d", "refs/remotes/origin/next"]);
+        assert_eq!(branch_lacks_autonomy(&wt, &config_of(&wt)), None);
+    }
+
+    #[test]
+    fn doctor_autonomy_no_warning_in_the_main_checkout() {
+        let (main, _wt) = linked("r7-main", WITH_KEY, WITHOUT_KEY);
+        std::fs::write(main.join("navori.config.json"), WITHOUT_KEY).expect("config");
+        assert_eq!(branch_lacks_autonomy(&main, &config_of(&main)), None);
     }
 }

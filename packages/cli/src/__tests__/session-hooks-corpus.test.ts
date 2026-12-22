@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandHookIncludes } from "../lib/render/hook-includes.ts";
+import { expandHookIncludes } from "../../../../scripts/js/hook-includes.mjs";
 import { type FixtureFile, type HookCase, runHookIsolated } from "./helpers/hook-batch.ts";
 
 /**

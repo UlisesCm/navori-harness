@@ -4,9 +4,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { emptyRepo, type RepoTemplate } from "../../__tests__/helpers/repo-template.ts";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { expandHookIncludes } from "../render/hook-includes.ts";
-import { PROGRESS_HARD_CAP_BYTES } from "../assets/doc-budgets.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
+import { PROGRESS_HARD_CAP_BYTES } from "../../../scripts/doc-budgets.ts";
 import { acrossShells } from "./helpers/shells.ts";
 
 // Covers: #1266

@@ -8,10 +8,10 @@
 //! [`Probe::Delegate`]: the caller hands the invocation to the TS before writing anything.
 
 use crate::fs_write::OpenWrite as _;
+use crate::platform::fsmeta::OpenOptionsModeExt as _;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -665,6 +665,11 @@ fn record_text(record: Option<&JsValue>, key: &Key, entry: JsObject) -> Option<S
         .map(|e| JsValue::Object(e.0.clone()))
         .collect();
     kept.push(JsValue::Object(entry));
+    entries_text(kept)
+}
+
+/// `JSON.stringify({ v: 1, entries })` plus a newline, the last [`MAX_ENTRIES`] kept.
+fn entries_text(mut kept: Vec<JsValue>) -> Option<String> {
     let start = kept.len().saturating_sub(MAX_ENTRIES);
     let mut root = JsObject::new();
     root.insert("v", JsValue::Number(1.0));
@@ -722,6 +727,243 @@ fn try_record(
     .ok()?
 }
 
+const LAST_FULL_FILE: &str = "last-full.json";
+
+/// Trust boundary of everything below: `results.json`, `last-full.json` and the logs live under
+/// `.navori/state`, which the content fingerprint excludes and any shell can write. The evidence
+/// stops mistakes (signing after a red run, signing other bytes), not a session that forges the
+/// record; CI and the director's second review are the defense against that.
+///
+/// What `receipt sign` finds when it asks whether a green full gate ran on these bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FullEvidence {
+    /// A recorded green `full` run of this command, bytes and toolchain.
+    Green,
+    /// The last full run on these bytes exited non-zero (a red drops the greens of its bytes).
+    Red {
+        /// Its exit code.
+        exit: i64,
+        /// Repo-relative path of its log.
+        log: String,
+    },
+    /// A full green exists for these bytes but does not answer for this command, toolchain or log.
+    Stale {
+        /// Why, ready for a refusal message.
+        why: String,
+    },
+    /// Full runs exist, none on these bytes.
+    OtherBytes {
+        /// When the most recent one finished.
+        ts: String,
+    },
+    /// No full run was recorded in this checkout.
+    Missing,
+    /// `results.json` is a document Rust does not read like the TS.
+    Unreadable,
+}
+
+/// The slot `finish` writes after every full run that had an identity.
+struct LastFull {
+    fingerprint: String,
+    command_hash: String,
+    exit: i64,
+    log: String,
+    ts: String,
+}
+
+fn read_last_full(repo: &Path) -> Option<LastFull> {
+    let path = repo.join(GATE_DIR).join(LAST_FULL_FILE);
+    if has_symlink_ancestor(repo, &path).unwrap_or(true) {
+        return None;
+    }
+    let Ok(Some(JsValue::Object(object))) = read_json(&path) else {
+        return None;
+    };
+    let text = |name: &str| match object.get(name) {
+        Some(JsValue::String(text)) => Some(String::from_utf16_lossy(text.units())),
+        _ => None,
+    };
+    let exit = match object.get("exitCode") {
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "an exit code is a small integer"
+        )]
+        Some(JsValue::Number(n)) if n.fract() == 0.0 => *n as i64,
+        _ => return None,
+    };
+    Some(LastFull {
+        fingerprint: text("fingerprint")?,
+        command_hash: text("commandHash")?,
+        exit,
+        log: text("log")?,
+        ts: text("ts")?,
+    })
+}
+
+/// Pure half of [`full_evidence`]: classifies the records for `fingerprint` and `command`. `tools`
+/// probes the toolchain, and is called only when a candidate green exists.
+fn classify_full(
+    repo: &Path,
+    records: &[Entry<'_>],
+    last: Option<&LastFull>,
+    fingerprint: &str,
+    command: &str,
+    tools: &mut dyn FnMut() -> Option<Tools>,
+) -> FullEvidence {
+    let command_hash = sha256_hex(command.as_bytes());
+    let same_bytes: Vec<&Entry<'_>> = records
+        .iter()
+        .filter(|e| e.is("kind", "full") && e.is("fingerprint", fingerprint))
+        .collect();
+    let mut lazy = None;
+    let mut probe = || lazy.get_or_insert_with(&mut *tools).clone();
+    let mut stale = None;
+    for entry in same_bytes.iter().rev() {
+        if !entry.is("commandHash", &command_hash) {
+            stale.get_or_insert(
+                "the recorded full gate ran another command than qualityGate.full".to_owned(),
+            );
+            continue;
+        }
+        if !entry.is("navoriVersion", STAMP_VERSION) {
+            stale.get_or_insert(format!(
+                "the full gate ran under another navori (navoriVersion: {} -> {STAMP_VERSION})",
+                entry.text("navoriVersion")
+            ));
+            continue;
+        }
+        let Some(now) = probe() else {
+            stale.get_or_insert("the toolchain cannot be probed".to_owned());
+            continue;
+        };
+        let differs = [
+            ("lockHash", &now.lock_hash),
+            ("bunVersion", &now.bun_version),
+            ("nodeVersion", &now.node_version),
+        ]
+        .into_iter()
+        .find(|(field, value)| !entry.is(field, value));
+        if let Some((field, value)) = differs {
+            stale.get_or_insert(format!(
+                "the full gate ran under another toolchain ({field}: {} -> {value})",
+                entry.text(field)
+            ));
+            continue;
+        }
+        if log_proves_green(repo, entry) {
+            return FullEvidence::Green;
+        }
+        stale.get_or_insert(format!(
+            "the log of the recorded green no longer proves it ({})",
+            entry.text("log")
+        ));
+    }
+    if let Some(last) = last
+        && last.fingerprint == fingerprint
+        && last.command_hash == command_hash
+        && last.exit != 0
+    {
+        return FullEvidence::Red {
+            exit: last.exit,
+            log: last.log.clone(),
+        };
+    }
+    if let Some(why) = stale {
+        return FullEvidence::Stale { why };
+    }
+    let newest = records
+        .iter()
+        .filter(|e| e.is("kind", "full"))
+        .map(|e| e.text("ts"))
+        .chain(last.map(|l| l.ts.clone()))
+        .max();
+    match newest {
+        Some(ts) => FullEvidence::OtherBytes { ts },
+        None => FullEvidence::Missing,
+    }
+}
+
+/// Did a green `full` gate of `command` run on `fingerprint` in the checkout `ctx.repo`? Reads
+/// `results.json` and `last-full.json`; writes nothing. See [`FullEvidence`] for the trust boundary.
+#[must_use]
+pub fn full_evidence(ctx: &Context<'_>, fingerprint: &str, command: &str) -> FullEvidence {
+    let Ok(record) = read_record(ctx.repo) else {
+        return FullEvidence::Unreadable;
+    };
+    let records = entries(record.as_ref());
+    let last = read_last_full(ctx.repo);
+    let ctx = *ctx;
+    classify_full(
+        ctx.repo,
+        &records,
+        last.as_ref(),
+        fingerprint,
+        command,
+        &mut || toolchain(&ctx),
+    )
+}
+
+/// After a full run: writes `last-full.json` (the outcome of the last full run in this checkout)
+/// and, when the run was not green, drops the full greens recorded for the same bytes, so a green
+/// hit always means no red ran on them since. Best effort like [`record_green`]: a failed write
+/// never fails the gate (the sign then reads `missing` or `other bytes`, still a refusal).
+pub fn record_full_outcome(
+    repo: &Path,
+    fingerprint: &str,
+    command: &str,
+    exit: i64,
+    log: &str,
+    now: jiff::Timestamp,
+    options: LockOptions,
+) {
+    let _ = try_record_full_outcome(repo, fingerprint, command, exit, log, now, options);
+}
+
+fn try_record_full_outcome(
+    repo: &Path,
+    fingerprint: &str,
+    command: &str,
+    exit: i64,
+    log: &str,
+    now: jiff::Timestamp,
+    options: LockOptions,
+) -> Option<()> {
+    let dir = repo.join(GATE_DIR);
+    ensure_state_dir(repo, &dir).ok()?;
+    if exit != 0 {
+        with_file_lock(&dir.join(LOCK_FILE), options, || {
+            let record = read_record(repo).ok()?;
+            let all = entries(record.as_ref());
+            let kept: Vec<JsValue> = all
+                .iter()
+                .filter(|e| !(e.is("kind", "full") && e.is("fingerprint", fingerprint)))
+                .map(|e| JsValue::Object(e.0.clone()))
+                .collect();
+            if kept.len() == all.len() {
+                return Some(());
+            }
+            write_state_file(repo, &dir, RESULTS_FILE, &entries_text(kept)?).ok()
+        })
+        .ok()??;
+    }
+    let mut slot = JsObject::new();
+    slot.insert("v", JsValue::Number(1.0));
+    slot.insert("fingerprint", JsValue::string(fingerprint));
+    slot.insert(
+        "commandHash",
+        JsValue::string(&sha256_hex(command.as_bytes())),
+    );
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "an exit code is a small integer"
+    )]
+    slot.insert("exitCode", JsValue::Number(exit as f64));
+    slot.insert("log", JsValue::string(log));
+    slot.insert("ts", JsValue::string(&iso(now)));
+    let text = JsValue::Object(slot).stringify(None)?;
+    write_state_file(repo, &dir, LAST_FULL_FILE, &format!("{text}\n")).ok()
+}
+
 /// The environment `gate probe` gives its children: every `GIT_*` but `GIT_INDEX_FILE` removed,
 /// so a probe never reads another repository's state (`PROBE_SCRUBBED`).
 #[must_use]
@@ -738,8 +980,13 @@ pub fn probe_env(
 
 #[cfg(test)]
 mod tests {
-    use super::{fast_covered_by_full, steps_with_cwd};
-    use crate::js_json;
+    #![allow(clippy::expect_used, clippy::panic, reason = "test fixture")]
+
+    use super::{
+        FullEvidence, LastFull, Tools, classify_full, entries, fast_covered_by_full, pass_sentinel,
+        sha256_hex, steps_with_cwd,
+    };
+    use crate::{STAMP_VERSION, js_json};
 
     // Covers: R56
     #[test]
@@ -772,5 +1019,105 @@ mod tests {
         ));
         assert!(!fast_covered_by_full("npm run absent", "x", scripts));
         assert!(!fast_covered_by_full("cd sub", "x", scripts));
+    }
+
+    const FP: &str = "fp1";
+    const CMD: &str = "bun check";
+
+    fn tools() -> Tools {
+        Tools {
+            lock_hash: "L".into(),
+            bun_version: "1.0".into(),
+            node_version: "20".into(),
+        }
+    }
+
+    /// One `results.json` entry for `fp`, the log hash of `log_bytes`.
+    fn entry(fp: &str, command: &str, navori: &str, bun: &str, log_bytes: &[u8]) -> String {
+        format!(
+            r#"{{"fingerprint":"{fp}","kind":"full","commandHash":"{}","lockHash":"L","navoriVersion":"{navori}","bunVersion":"{bun}","nodeVersion":"20","ts":"2026-12-16T10:00:00.000Z","log":"g.log","logSha256":"{}"}}"#,
+            sha256_hex(command.as_bytes()),
+            sha256_hex(log_bytes)
+        )
+    }
+
+    fn classify(repo: &std::path::Path, items: &[String], last: Option<&LastFull>) -> FullEvidence {
+        let doc = js_json::parse(&format!(r#"{{"v":1,"entries":[{}]}}"#, items.join(",")))
+            .expect("record");
+        classify_full(repo, &entries(Some(&doc)), last, FP, CMD, &mut || {
+            Some(tools())
+        })
+    }
+
+    fn last(fp: &str, exit: i64) -> LastFull {
+        LastFull {
+            fingerprint: fp.into(),
+            command_hash: sha256_hex(CMD.as_bytes()),
+            exit,
+            log: ".navori/state/gate/full-1.log".into(),
+            ts: "2026-12-16T11:00:00.000Z".into(),
+        }
+    }
+
+    // Divergence: receipt-sign-requires-green-full
+    #[test]
+    fn full_evidence_classifies_each_cause() {
+        let dir = std::env::temp_dir().join(format!("navori-evidence-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let good = format!("out\n{}\n", pass_sentinel("full", FP));
+        std::fs::write(dir.join("g.log"), &good).expect("log");
+        let green = entry(FP, CMD, STAMP_VERSION, "1.0", good.as_bytes());
+
+        assert_eq!(
+            classify(&dir, std::slice::from_ref(&green), None),
+            FullEvidence::Green
+        );
+        // A green of the same bytes answers even when the slot holds another run's outcome.
+        assert_eq!(
+            classify(&dir, std::slice::from_ref(&green), Some(&last("other", 1))),
+            FullEvidence::Green
+        );
+        // A red slot for these bytes, with no green left (a red drops it): red.
+        assert_eq!(
+            classify(&dir, &[], Some(&last(FP, 3))),
+            FullEvidence::Red {
+                exit: 3,
+                log: ".navori/state/gate/full-1.log".into()
+            }
+        );
+        // A slot that is green or for other bytes is not a red.
+        assert!(matches!(
+            classify(&dir, &[], Some(&last(FP, 0))),
+            FullEvidence::OtherBytes { .. }
+        ));
+        assert!(matches!(
+            classify(&dir, &[], Some(&last("other", 3))),
+            FullEvidence::OtherBytes { .. }
+        ));
+        // Greens of other bytes only.
+        let elsewhere = entry("zz", CMD, STAMP_VERSION, "1.0", good.as_bytes());
+        assert!(matches!(
+            classify(&dir, &[elsewhere], None),
+            FullEvidence::OtherBytes { .. }
+        ));
+        assert_eq!(classify(&dir, &[], None), FullEvidence::Missing);
+        // Same bytes, but not an answer for this command, navori, toolchain or log.
+        let why = |items: &[String]| match classify(&dir, items, None) {
+            FullEvidence::Stale { why } => why,
+            other => panic!("{other:?}"),
+        };
+        assert!(
+            why(&[entry(FP, "other", STAMP_VERSION, "1.0", good.as_bytes())])
+                .contains("another command")
+        );
+        assert!(why(&[entry(FP, CMD, "0.0.0", "1.0", good.as_bytes())]).contains("navoriVersion"));
+        assert!(
+            why(&[entry(FP, CMD, STAMP_VERSION, "2.0", good.as_bytes())])
+                .contains("bunVersion: 2.0 -> 1.0")
+        );
+        assert!(
+            why(&[entry(FP, CMD, STAMP_VERSION, "1.0", b"tampered")]).contains("no longer proves")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

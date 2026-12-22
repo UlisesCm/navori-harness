@@ -46,7 +46,7 @@ Navori 渲染的每个 skill 都带有 `<!-- navori:user-section -->` 标记。�
 
 如果某个主题值得单独成文，这个选项完全由你管理。
 
-1. 创建 `.claude/skills/<id>/SKILL.md`。宿主发现的是**目录形式**，因此按此结构创建后，skill 就能立即加载（`packages/cli/src/lib/assets/skill-meta.ts`、`resolveLocalSkillPath`）。
+1. 创建 `.claude/skills/<id>/SKILL.md`。宿主发现的是**目录形式**，因此按此结构创建后，skill 就能立即加载（`crates/navori-core/src/diagnose/doctor_local.rs`、`resolve_local_skill_path`）。
 2. 在 frontmatter 中编写 `description`，说明**何时**使用该 skill。这个触发条件让宿主能在合适的时机自动加载它。完整契约（字段、类型和限制）见 [`recipes/skill-authoring.md`](./recipes/skill-authoring.zh-CN.md)。
 3. 在 `navori.config.json` 的 `project.localSkills` 中声明 id。之后 `doctor` 会检查它（缺少 `<id>/SKILL.md` 时发出警告），文本型引擎会在 skill 索引中将其标记为 `project-local`。Claude 宿主只通过 `description` 发现它（`CLAUDE.md` 已不再包含 skill 索引，#1273）。
 
@@ -99,6 +99,12 @@ core 的门槛很高，理由充分：其中的内容会渲染到安装了 Navor
 如果内容确实通用，可以继续推进：重新阅读 `DIRECTION.md` 中的不变量和非目标。如果你的想法涉及其中之一，就在 `specs/` 下提出 spec。复杂想法应通过 spec 认真讨论。
 
 ---
+
+## 平台
+
+- `navori.config.json` 在 `project.platforms` 中列出 harness 要渲染的平台。`win32` 需要显式启用：未启用它的 Windows 主机会拒绝渲染，以 exit 69 退出且不写入任何内容。
+- 原生 Windows 需要 Claude Code 2.1.295 或更高版本，因为命令 hook 通过 Git Bash 运行。更旧或缺失的版本同样会被拒绝。
+- 插件的 `externalTool` 安装命令按 `darwin`、`linux` 或 `win32` 分键。hook 字段和 Windows 规则见 [architecture.md](architecture.zh-CN.md) 第 6.3 节。
 
 ## 让提案更有说服力的四个问题
 

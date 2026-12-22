@@ -4,6 +4,7 @@
 //!
 //! The identifier never reaches the output of these tests: assertions name only the index of a
 //! case, and every identifier is the fictitious `dev.fixture@example.test` or a variation of it.
+#![cfg(unix)]
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -75,6 +76,23 @@ fn invalid_identifier(case: &Case, locale: Locale) -> bool {
             std::str::from_utf8(email).is_err()
                 && String::from_utf8_lossy(email).chars().count() >= 4
         })
+}
+
+/// The cap of identifiers in both lanes (`MAX_IDS` / `_pii_max_ids`).
+const MAX_IDS_IN_TEST: usize = 256;
+const CAP_CMD: &str = "curl -A dev.fixture@example.test https://api.example.test/x";
+
+/// `count` distinct personal ids; `with_id` puts `ID` (which `CAP_CMD` carries) first, so the
+/// lane stops at its hit instead of running hundreds of `grep`s inside the native time bound.
+fn id_list(count: usize, with_id: bool) -> String {
+    let mut list: Vec<String> = Vec::with_capacity(count);
+    if with_id {
+        list.push(ID.to_owned());
+    }
+    while list.len() < count {
+        list.push(format!("zzzz{}", list.len()));
+    }
+    list.join(",")
 }
 
 fn with_ids(cmd: &str) -> Case {
@@ -805,6 +823,32 @@ fn handwritten() -> Vec<Case> {
         ),
         case("curl http://localhost/a", None, Some(&"a".repeat(200_000))),
         case("echo hi", None, Some(&"a".repeat(200_000))),
+        // The cap is 256 identifiers (git email included), in both lanes: at the cap the last
+        // one is still looked for, one over it is "could not verify" before any `grep`.
+        case(CAP_CMD, None, Some(&id_list(MAX_IDS_IN_TEST - 1, true))),
+        case(CAP_CMD, None, Some(&id_list(MAX_IDS_IN_TEST, true))),
+        case(CAP_CMD, None, Some(&id_list(MAX_IDS_IN_TEST + 1, true))),
+        case(CAP_CMD, None, Some(&id_list(MAX_IDS_IN_TEST + 1, false))),
+        case(
+            CAP_CMD,
+            Some(b"git.user@example.test"),
+            Some(&id_list(MAX_IDS_IN_TEST - 1, true)),
+        ),
+        case(
+            CAP_CMD,
+            Some(b"git.user@example.test"),
+            Some(&id_list(MAX_IDS_IN_TEST, true)),
+        ),
+        // Entries under four characters do not count.
+        case(
+            CAP_CMD,
+            None,
+            Some(&format!(
+                "{},ab,{}",
+                id_list(MAX_IDS_IN_TEST - 1, true),
+                "c".repeat(3)
+            )),
+        ),
     ];
     for (a, b) in FOLD_PAIRS {
         for (x, y) in [(*a, *b), (*b, *a)] {
@@ -1450,6 +1494,8 @@ const PII_ARGV: &str = "2d716946002d6500";
 /// The cases of the call-by-call comparison.
 fn grep_cases() -> Vec<Case> {
     let mut cases = handwritten();
+    // The cap cases launch hundreds of logging shims, past the native lane's 4 s `grep` budget.
+    cases.retain(|case| case.ids.as_deref().is_none_or(|ids| ids.len() < 1500));
     cases.extend(generated(200));
     // macOS's `[:space:]` in C.UTF-8 includes U+00A0 and the like, which glibc's does not: bash
     // trims them off an identifier before `grep`. This test drives the native lane with the
@@ -2789,7 +2835,7 @@ const ARG_STRLEN_MAX: usize = 128 * 1024;
 const LINEAR_ROUNDS: usize = 3;
 /// Doubling the list costs ~2x the work when the lane is linear and ~4x when it is quadratic, but
 /// Bash 3.2 sits in between (see `twenty_thousand_personal_ids_never_grow_catastrophically`).
-const LINEAR_MAX_RATIO: f64 = 3.5;
+const LINEAR_MAX_RATIO: f64 = 3.0;
 /// CPU ceiling on the larger list's cheapest round, for a lane that all but hangs: the ratio, not
 /// this ceiling, is the growth check.
 const LINEAR_HANG: Duration = Duration::from_secs(60);
@@ -2806,12 +2852,18 @@ fn personal_ids(extra: usize) -> String {
 /// The CPU time of one call of the lane over `ids`, after checking its verdict: the sum of the
 /// shell's `times` (user and system, of the shell and of its children, the lane's subshell
 /// included).
-fn cpu_ids(cmd: &str, ids: &str, locale: Locale, dir: &Path) -> Result<Duration, Box<dyn Error>> {
+fn cpu_ids(
+    cmd: &str,
+    ids: &str,
+    locale: Locale,
+    dir: &Path,
+    code: Code,
+) -> Result<Duration, Box<dyn Error>> {
     let script = format!("{IDS_SCRIPT}printf '\\0'\ntimes\n");
     let stdout = ids_stdout(&script, cmd, ids.as_bytes(), locale, dir)?;
     let at = stdout.iter().rposition(|&b| b == 0).ok_or("no times")?;
     let real = split_status(&stdout[..at])?;
-    assert_eq!(real, expected(Code::PersonalIds), "{}", locale_name(locale));
+    assert_eq!(real, expected(code), "{}", locale_name(locale));
     let seconds = std::str::from_utf8(&stdout[at + 1..])?
         .split_whitespace()
         .map(|field| -> Result<f64, Box<dyn Error>> {
@@ -2832,13 +2884,15 @@ fn cpu_ids(cmd: &str, ids: &str, locale: Locale, dir: &Path) -> Result<Duration,
 ///
 /// 10k against 20k, not more: 40k ids is ~200 KB in one environment string, over Linux's
 /// `ARG_STRLEN_MAX`. Measured CPU ratios at 10k→20k: 2.3-2.5 under macOS `/bin/bash` 3.2, 2.0-2.3
-/// under Linux Bash 5.2. The 10k work is 0.2-1.1 s of CPU, so a 10 ms
-/// accounting resolution moves the ratio by up to ~10% in the worst case, still far from 3.5.
+/// under Linux Bash 5.2 (2.2-2.4 on bash 3.2 after #1906, the array appended by index). The 10k work is 0.2-1.1 s of CPU, so a 10 ms
+/// accounting resolution moves the ratio by up to ~10% in the worst case, still far from 3.0.
 ///
 /// This catches catastrophic growth; it does not prove linearity. Bash 3.2 sits between linear and
 /// quadratic: its `read` loop over a here-string measured 2.4-2.9x per doubling and its array
-/// append 2.9-3.45x, while a string-append regression (#1699) measured ~3.0x. No cap separates
-/// those reliably, so 3.5 only rejects growth well past the lane's own (#1903).
+/// `+=(…)` append 2.9-3.45x (replaced by an indexed append, #1906), while a string-append
+/// regression (#1699) measured ~3.0x. No cap separates those reliably, so 3.0 only rejects growth
+/// past the lane's own (#1903). The lists here are over the 256-identifier cap (#1873): the read
+/// loop is what grows, and the verdict is Unverified.
 #[test]
 fn twenty_thousand_personal_ids_never_grow_catastrophically() -> TestResult {
     let scratch = Scratch::new("linear")?;
@@ -2856,8 +2910,15 @@ fn twenty_thousand_personal_ids_never_grow_catastrophically() -> TestResult {
     for locale in [Locale::GnuUtf8, Locale::C] {
         let mut cheapest = [Duration::MAX; 3];
         for _ in 0..LINEAR_ROUNDS {
-            for (best, ids) in cheapest.iter_mut().zip(&lists) {
-                *best = (*best).min(cpu_ids(&cmd, ids, locale, &scratch.0)?);
+            for (index, (best, ids)) in cheapest.iter_mut().zip(&lists).enumerate() {
+                // One id is looked for; the longer lists are over the cap (#1873), which is
+                // judged after the whole list was read, so the read loop is what grows.
+                let code = if index == 0 {
+                    Code::PersonalIds
+                } else {
+                    Code::Unverified
+                };
+                *best = (*best).min(cpu_ids(&cmd, ids, locale, &scratch.0, code)?);
             }
         }
         let [base, single, double] = cheapest;
@@ -2982,5 +3043,59 @@ fn the_utf8_check_rejects_invalid_bytes_under_zsh_without_emulate() -> TestResul
     hermetic(&mut shell, Locale::GnuUtf8, &scratch.0, None);
     let output = shell.output()?;
     assert_eq!(String::from_utf8(output.stdout)?, "11111000");
+    Ok(())
+}
+
+const PROBES_SCRIPT: &str = r#"
+set -euo pipefail
+block() { exit 1; }
+source "$1/inert-skeleton.sh"
+for _ in $(seq "$2"); do
+  for cmd in 'echo $(date)' 'git commit -m "it'"'"'s fine $(rm -rf / ) it'"'"'s"' 'bash -c "echo hi"'; do
+    navori_inert_skeleton
+    navori_inert_live
+    printf '%s%s ' "$_hd_whole" "$_hd_tell"
+  done
+done
+"#;
+
+/// #2121: the substitution probes and the tell must not read a match as no-match when the CPU is
+/// loaded (a `| grep -q` pipeline under `pipefail` fails with SIGPIPE once `grep` quits early).
+#[test]
+fn the_inert_probes_keep_their_verdict_with_the_cpu_loaded() -> TestResult {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const ITERATIONS: usize = 150;
+    let stop = Arc::new(AtomicBool::new(false));
+    let load: Vec<_> = (0..thread::available_parallelism().map_or(4, usize::from) * 2)
+        .map(|_| {
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            })
+        })
+        .collect();
+    let output = Command::new("bash")
+        .args(["-c", PROBES_SCRIPT, "probes"])
+        .arg(partials())
+        .arg(ITERATIONS.to_string())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    stop.store(true, Ordering::Relaxed);
+    for handle in load {
+        handle.join().map_err(|_| "load thread panicked")?;
+    }
+    let output = output?;
+    assert!(output.status.success(), "the probe shell failed");
+    // Per iteration: whole+tell for the `$(` outside quotes, the one inside double quotes, the tell.
+    let expected = "10 10 01 ".repeat(ITERATIONS);
+    assert_eq!(String::from_utf8(output.stdout)?, expected);
     Ok(())
 }

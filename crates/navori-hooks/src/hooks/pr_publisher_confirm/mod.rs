@@ -104,12 +104,17 @@ impl Rendered {
 pub trait Host: DraftHost {
     /// `command -v name`.
     fn on_path(&self, name: &str) -> bool;
-    /// `navori gate probe --full`: a green `full` gate is recorded for the clean tree. Read only;
-    /// any failure to compute it is `false`.
-    fn full_green(&self) -> bool;
+    /// The canonical form of `path` when it is a worktree of the repository the hook runs in
+    /// (an entry of `git worktree list --porcelain` from the hook's directory, both sides
+    /// canonicalized); `None` for anything else, failures included.
+    fn worktree_dir(&self, path: &str) -> Option<String>;
+    /// `navori gate probe --full`: a green `full` gate is recorded for the clean tree of `dir`
+    /// (the hook's directory when `None`). Read only; any failure to compute it is `false`.
+    fn full_green(&self, dir: Option<&str>) -> bool;
     /// `navori gate probe --clean` and an index equal to `HEAD`: a green `fast` gate for the
-    /// clean tree a PR publishes (spec 0076 R3). Read only; any failure is `false`.
-    fn fast_green(&self) -> bool;
+    /// clean tree a PR publishes (spec 0076 R3), in `dir` (the hook's directory when `None`). Read
+    /// only; any failure is `false`.
+    fn fast_green(&self, dir: Option<&str>) -> bool;
     /// `printf '%s' "$payload" | node -e "$program" 2>/dev/null`: stdout when it exits 0,
     /// `None` otherwise.
     ///
@@ -166,9 +171,35 @@ fn names_head(cmd: &str) -> bool {
 
 const UNSET_DELIVERY: &str = "<not configured: autonomy.delivery>";
 
+/// A leading `cd <path> &&` (spec 0082 R5): the path and the rest of the command. The path must be
+/// absolute and literal (only `A-Za-z0-9._/@+=,-`, no `..`); the caller still checks that it is a
+/// worktree of the same repository. Same reading as the script's `navori_pr_split_cd`.
+fn lead_cd(cmd: &str) -> Option<(&str, &str)> {
+    let blank = |c: char| matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r');
+    let rest = cmd.trim_start_matches(blank).strip_prefix("cd")?;
+    let rest = rest.strip_prefix(blank)?.trim_start_matches(blank);
+    let end = rest
+        .find(|c: char| {
+            !(c.is_ascii_alphanumeric()
+                || matches!(c, '.' | '_' | '/' | '@' | '+' | '=' | ',' | '-'))
+        })
+        .unwrap_or(rest.len());
+    let (path, after) = rest.split_at(end);
+    let after = after.trim_start_matches(blank).strip_prefix("&&")?;
+    (path.starts_with('/') && !path.contains("..")).then_some((path, after))
+}
+
+/// Whether the command's first word is `cd`. Same as the script's `navori_pr_stray_cd` test.
+fn starts_with_cd(cmd: &str) -> bool {
+    let blank = |c: char| matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r');
+    cmd.trim_start_matches(blank)
+        .strip_prefix("cd")
+        .is_some_and(|rest| rest.starts_with(blank))
+}
+
 /// Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
 /// `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter
-/// (`tail`, `head`, `cat`). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the
+/// (`tail`, `head`, `cat`), or a read-only `gh pr view` ([`view_ok`]). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the
 /// branch asks. An allowlist: a new way to change the cwd or the repo is denied by default. Same as
 /// the script's `navori_pr_companion_ok`.
 fn companion_ok(segment: &str) -> bool {
@@ -181,7 +212,58 @@ fn companion_ok(segment: &str) -> bool {
         [] | ["git", "add" | "commit" | "status", ..]
             | ["git", "push", "-u", "origin", "HEAD"]
             | ["tail" | "head" | "cat", ..]
-    )
+    ) || matches!(words.as_slice(), ["gh", "pr", "view", rest @ ..] if view_ok(rest))
+}
+
+/// Whether the arguments of a `gh pr view` are read-only and stay in this repo: no browser
+/// (`--web`, `-w`), no other repo (`-R`, `--repo`, `--repo=`, a URL), also inside a short-flag
+/// cluster. Same as the script's `navori_pr_companion_ok` view arm.
+fn view_ok(args: &[&str]) -> bool {
+    args.iter().all(|a| {
+        if a.starts_with("--") {
+            !(a.starts_with("--web") || a.starts_with("--repo"))
+        } else if a.starts_with('-') {
+            !a.contains(['w', 'R'])
+        } else {
+            !a.contains("://")
+        }
+    })
+}
+
+/// Whether `body` is ONE `gh pr create` segment at a segment start plus allowed companions only,
+/// with no quote, `$`, backtick, backslash or parenthesis left after quoted spans are blanked: the
+/// chain cannot change the repo or cwd. Same reading as the script's `navori_pr_create_chain`.
+fn lone_create_chain(body: &str) -> bool {
+    static ANY: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r"gh[[:space:]]+pr[[:space:]]+create"));
+    static AT_START: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(r"^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)")
+    });
+    static QUOTED: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#));
+    let (Ok(any), Ok(at_start), Ok(quoted)) = (ANY.as_ref(), AT_START.as_ref(), QUOTED.as_ref())
+    else {
+        return false;
+    };
+    let flat = quoted
+        .replace_all(&body.replace('\n', "\u{1}"), "_Q_")
+        .into_owned();
+    if flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) {
+        return false;
+    }
+    let flat = flat.replace("2>&1", " ");
+    let mut found = false;
+    for segment in flat.split([';', '&', '|', '\u{1}']) {
+        if any.is_match(segment) {
+            if !at_start.is_match(segment) || found {
+                return false;
+            }
+            found = true;
+        } else if !companion_ok(segment) {
+            return false;
+        }
+    }
+    found
 }
 
 /// Whether the one `gh pr ready`/`gh pr edit` in `cmd` passes without asking (spec 0076 R3 ready
@@ -462,19 +544,36 @@ pub fn evaluate(
                 .map_err(Failure)?;
             let reason_line = if creates { CLAUDE_REASON } else { EDIT_REASON };
             // `gh pr ready`/`gh pr edit` (spec 0076 R9): main session, own repo, no retarget.
-            if !creates && !subagent && edit_form(cmd, &context.rendered) {
+            // Spec 0082 R5: a first segment `cd <abs path> &&` is accepted only for a worktree of
+            // this repository; the forms read the rest and the gates are probed in that directory.
+            // Any other `cd` stays in `body`, where `companion_ok` refuses it.
+            let (dir, body) = lead_cd(cmd)
+                .and_then(|(path, rest)| host.worktree_dir(path).map(|dir| (Some(dir), rest)))
+                .unwrap_or((None, cmd));
+            let dir = dir.as_deref();
+            if !creates && !subagent && edit_form(body, &context.rendered) {
                 return Ok(done(Vec::new()));
             }
             // `--head`/`-H` may name a branch whose bytes are not the local tree: never covered.
-            if creates && !subagent && !names_head(cmd) && host.full_green() {
+            // After a `cd` into a worktree the green covers that directory only if nothing else in
+            // the chain can move the command elsewhere (`lone_create_chain`); a leading `cd` that
+            // is not such a worktree is not covered by the green of the hook's directory.
+            let stray_cd = dir.is_none() && starts_with_cd(cmd);
+            if creates
+                && !subagent
+                && !names_head(cmd)
+                && !stray_cd
+                && (dir.is_none() || lone_create_chain(body))
+                && host.full_green(dir)
+            {
                 return Ok(done(Vec::new()));
             }
             // Spec 0076 R3: a draft into the PR target passes on the fast green.
             if creates
                 && !subagent
                 && !names_head(cmd)
-                && draft_form(cmd, &context.rendered)
-                && host.fast_green()
+                && draft_form(body, &context.rendered)
+                && host.fast_green(dir)
             {
                 return Ok(done(Vec::new()));
             }

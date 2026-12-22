@@ -68,7 +68,7 @@
     "id": "autonomy-help-roots",
     "ref": "spec 0073",
     "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
-    "reason": "The root --help lists navori autonomy, navori merge and navori director (spec 0073 E3), native-only roots the pinned TS does not have, and no longer lists navori audit, navori ticket and navori registry, retired after the pin (#2029, #2033).",
+    "reason": "The root --help lists navori autonomy, navori merge, navori director (spec 0073 E3) and navori worktree (spec 0082 E4), native-only roots the pinned TS does not have, and no longer lists navori audit, navori ticket and navori registry, retired after the pin (#2029, #2033).",
     "kind": "cli",
     "cases": {
       "surface:--help": "sha256:102eff2f68105e260b52fbdbc3cc5e3436ca9b84fd3a42409b8cbe0ec911daef"
@@ -240,17 +240,21 @@
     }
   },
   {
-    "id": "doctor-json-master-plan-detail",
-    "ref": "#2080",
-    "introducedBy": "231adcf071de1702764488779a728e01c46bca22",
+    "id": "doctor-json-master-plan-removed",
+    "ref": "#1470",
+    "introducedBy": "0119b1f44a9251975fe2e3a0e054fea55d2f134f",
     "kind": "cli",
     "rustOnly": true,
-    "reason": "doctor --json answers a repo with a v1 master-plan registry (specs/_master/index.json) with the scanMasterPlan list in masterPlan; kind, path, repair and the list order match the TS. The free-text detail of invalid-index and invalid-state is the native reader's own message (stage dir prefix kept), not a zod one, and the native reader is tolerant: what only the zod schemas reject (registry fields the migration never reads, a state.json that is JSON but not the schema, a stage folder without entry) raises no diagnostic. checkDeliveryPreparation has no native equivalent: an active deliveries stage with a parts.json stops with exit 69 and {ok:false,error:unmodeled,cause:doctor-master-deliveries}; a deliveries stage without parts.json reports deliveries-pending as the TS does.",
+    "reason": "doctor --json no longer scans a v1 master-plan registry (specs/_master/index.json): the masterPlan key stays, always an empty array, so the invalid-index, invalid-state, missing-raw-gitignore, flag-registry-desync and deliveries-pending diagnostics of the TS scanMasterPlan are never reported, and an active deliveries stage with a parts.json no longer stops with exit 69 (the doctor-master-deliveries cause is gone). A v1 stage still shows the text note that points to navori master migrate (declared: master-doctor-migrate-note).",
     "rustTests": [
-      "crates/navori-cli/src/doctor/json.rs::a_master_plan_registry_is_reported_and_only_a_deliveries_parts_file_stops_the_run"
+      "crates/navori-cli/tests/doctor_json.rs::a_v1_registry_is_no_longer_scanned_and_master_plan_stays_empty",
+      "crates/navori-cli/tests/doctor_json.rs::a_deliveries_stage_with_parts_json_no_longer_exits_69",
+      "crates/navori-cli/tests/doctor_json.rs::an_unreadable_registry_is_not_a_stop_and_master_plan_stays_empty"
     ],
     "cases": {
-      "doctor:json-master-invalid-index": "sha256:80843931690b253b326ce0497b0894d5361e71b153373730cb129afef3d0a285"
+      "doctor:json-master-broken-stage": "sha256:276c725e66b8b53d82b2eb20946f849bfc3fb22cff6d1b517624fb410e1d607d",
+      "doctor:json-master-flag-desync": "sha256:fab59487ddeecc6d8481aa885d95b68ce61b08367e572b0ca37c67d00df205ab",
+      "doctor:json-master-invalid-index": "sha256:d5308c7a97b9470d136f664b603c509906dcbf08a839ba4fcbea4c9c115c99da"
     }
   },
   {
@@ -640,20 +644,6 @@
     "rustOnly": true
   },
   {
-    "id": "codex-plugin-script-not-owned-unmodeled",
-    "ref": "spec 0059",
-    "introducedBy": "6413d4a7c5030ddb285123c59c56782ba0947af2",
-    "reason": "A plugin script destination under codex that exists and is not navori's (nor a newer navori's) is not modeled: Rust stops with exit 69 and says 'codex: a plugin script that navori does not own is not supported yet' (cause render-codex-plugin-script) before writing anything; the pinned TS renders the rest of the harness. No repo checked uses codex with such a file.",
-    "kind": "cli",
-    "cases": {
-      "codex-plugin:script-not-owned": "sha256:759d9aebd4857786bcd39b648634d5cd47631f67b79b69acb841d51f120cf5ee"
-    },
-    "rustTests": [
-      "crates/navori-cli/tests/render.rs::a_plugin_script_navori_does_not_own_stops_with_its_own_cause"
-    ],
-    "rustOnly": true
-  },
-  {
     "id": "conflict-markers-init-refresh",
     "ref": "spec 0071",
     "introducedBy": "0ca48a360b4a72b71091985d28a5fdfa8fd65f0a",
@@ -662,7 +652,7 @@
     "cases": {
       "init:conflict-markers": "sha256:485cf850b3d9914baff8907cf61f188d44fd05c2386245a0340635d627cd7e2a",
       "refresh:conflict-markers-dry-run": "sha256:a6816564aff87cf9e5d8788568ff72cb63bc9c674089c8ead48233625023f547",
-      "refresh:conflict-markers-yes": "sha256:2e7574bd550478b858704e014cacdfde2506e1f45c563a41ca1ac4da8ffc0054"
+      "refresh:conflict-markers-yes": "sha256:7239aadaac74b696ea29763691fd3e12a7dc12254e2382e30779848d0798c183"
     },
     "rustTests": [
       "crates/navori-cli/tests/delegation.rs::init_over_conflict_markers_is_refused_untouched",
@@ -671,19 +661,33 @@
     "rustOnly": true
   },
   {
-    "id": "codex-home-config-unmodeled",
-    "ref": "spec 0059",
-    "introducedBy": "6413d4a7c5030ddb285123c59c56782ba0947af2",
-    "reason": "doctor and status over a machine ~/.codex/config.toml that the two TOML parsers may read differently (invalid, or valid for only one of them) are not modeled: Rust stops with exit 69 and says 'codex: an invalid ~/.codex/config.toml is not supported yet' (causes doctor-codex-home-config, status-codex-home-config) before any output; the pinned TS reports. No repo checked uses codex.",
-    "kind": "cli",
-    "cases": {
-      "doctor:codex-home-config-invalid": "sha256:19e6a62da676b5b08ea62d33a34fc345cbf2ab7f3f882b84dbbe224146e633b9",
-      "doctor:codex-home-config-leap-second": "sha256:19e6a62da676b5b08ea62d33a34fc345cbf2ab7f3f882b84dbbe224146e633b9",
-      "status:codex-home-config-invalid": "sha256:963b8f8e3b604219db9c8d309375d1feb1ed50b80f900a7917b53f96363f1174",
-      "status:codex-home-config-leap-second": "sha256:963b8f8e3b604219db9c8d309375d1feb1ed50b80f900a7917b53f96363f1174"
-    },
+    "id": "codex-home-config-unparsed-is-untrusted",
+    "ref": "#2081",
+    "introducedBy": "5bd9bd48ac58aa1f7f6a137146bbd31a18b3a87b",
+    "reason": "A machine ~/.codex/config.toml that the toml crate cannot read, or that holds a leap second, is absent (every hook and the project untrusted) in render, doctor and status alike, through one reader; the TS reads it with smol-toml and, in three classes smol-toml takes and the toml crate rejects (an impossible day, a leap day on a non-leap year, a float overflow), says trusted where Rust says untrusted: the safe direction. Render used to trust a file with a leap second; it now reports untrusted, as the TS does.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_toml_parity"
+    ],
     "rustTests": [
-      "crates/navori-cli/src/unmodeled.rs::an_invalid_codex_home_config_says_what_is_not_supported"
+      "crates/navori-oracle-tests/tests/codex_trust_toml_parity.rs::rust_agrees_with_smol_toml_or_fails_closed_on_every_input",
+      "crates/navori-cli/tests/codex_home.rs::an_unreadable_codex_home_config_is_absent_everywhere"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-catalog-unmodeled-is-empty",
+    "ref": "#2081",
+    "introducedBy": "5bd9bd48ac58aa1f7f6a137146bbd31a18b3a87b",
+    "reason": "A Codex models_cache.json that is valid JSON but that Rust's parser does not model (a __proto__ key, a lone surrogate, nesting past the parser's limit, an overflowing number) is read like invalid JSON: no slugs, so a family falls back to the rendered or last known model, with a render warning and the doctor diagnostic 'catalog not modelable'; the pinned TS reads the slugs it holds. Assumption, not verified against Codex source: Codex writes the file with serde_json, which never emits these constructs. The constructor family without a match still stops.",
+    "kind": "module",
+    "tests": [
+      "codex_profile_parity"
+    ],
+    "rustTests": [
+      "crates/navori-oracle-tests/tests/codex_profile_parity.rs::an_unmodelable_catalog_gives_no_slugs_where_the_ts_reads_them",
+      "crates/navori-core/src/render/codex_catalog.rs::a_catalog_this_parser_cannot_model_gives_no_slugs_and_its_own_diagnostic",
+      "crates/navori-cli/tests/render.rs::render_with_an_unmodelable_models_cache_falls_back_with_a_warning"
     ],
     "rustOnly": true
   },
@@ -825,5 +829,152 @@
       "crates/navori-core/tests/containment.rs::commit_containment_dangling_leaf_refuses_the_whole_batch",
       "crates/navori-core/src/init/tests.rs::migrate_containment_snapshot_skips_nested_links"
     ]
+  },
+  {
+    "id": "receipt-sign-requires-green-full",
+    "ref": "#2110",
+    "introducedBy": "2fa4e715fc1d6761f94ab2c4a1a241c85772f982",
+    "reason": "A full receipt sign (explicit --gate-ran full, or no flag) refuses unless a green navori gate full ran on the same bytes in this checkout, and its gate is the base's qualityGate.full (a branch that changes its own gate is refused); the pinned TS signs without any gate evidence (#2108). A full gate run also leaves last-full.json (and a non-green one drops the full greens of its bytes), which the pinned TS does not write.",
+    "kind": "module",
+    "tests": [
+      "gate_run_parity",
+      "receipt_sign_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/gate/cache.rs::full_evidence_classifies_each_cause",
+      "crates/navori-core/src/diagnose/receipt.rs::governing_full_gate_follows_the_base",
+      "crates/navori-oracle-tests/tests/acceptance_0070.rs::step_3b_a_red_full_gate_blocks_the_full_sign"
+    ]
+  },
+  {
+    "id": "gate-full-last-full-state",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "#2110",
+    "introducedBy": "2fa4e715fc1d6761f94ab2c4a1a241c85772f982",
+    "reason": "A full gate run leaves .navori/state/gate/last-full.json (its last outcome, read by receipt sign to word a refusal); the pinned TS writes no such file.",
+    "rustTests": [
+      "crates/navori-core/src/gate/run/tests.rs::a_red_full_run_drops_the_full_green_of_its_bytes_and_writes_last_full"
+    ],
+    "cases": {
+      "gate-full:verde": "sha256:efbdc4cf48a473d4aaa967d3a3f4e2fa5428a02cb95dc334a8fb1761a8b5af41"
+    }
+  },
+  {
+    "id": "gate-probe-verdict-line",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "#2129",
+    "introducedBy": "18f8dfa75f64c82d8b104d62b18b711009b3f873",
+    "reason": "gate probe prints one verdict line on stdout in every mode (hit or miss, --clean and --index included); the pinned TS stays silent and answers only with the exit code. Exit codes are unchanged.",
+    "rustTests": [
+      "crates/navori-cli/tests/unmodeled.rs::gate_probe_prints_a_verdict_and_the_leaves_answer_help"
+    ],
+    "cases": {
+      "gate-probe:sin-cache": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:sin-cache-clean": "sha256:a73f529d9406e30ce618f2ee472e142551678bdda714132b59204d40354b3dbe",
+      "gate-probe:sin-config": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:fuera-del-checkout": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:limpio": "sha256:aad6df6ef6d5f65217d85083547b83abf9f114b2f492ad5cc127db0e6c447f93",
+      "gate-probe:limpio-index": "sha256:17de75a04ee15794d4e82e0475e2644ef9108e8da0295c592b370938363e5eaa",
+      "gate-probe:limpio-clean": "sha256:96abfbad4d8104c84636452a8ce3aecde8fcfa118610a921cb7b852f85af850b",
+      "gate-probe:limpio-cwd-subdir": "sha256:96abfbad4d8104c84636452a8ce3aecde8fcfa118610a921cb7b852f85af850b",
+      "gate-probe:full-cubre-fast": "sha256:96abfbad4d8104c84636452a8ce3aecde8fcfa118610a921cb7b852f85af850b",
+      "gate-probe:sucio": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:sucio-index": "sha256:17de75a04ee15794d4e82e0475e2644ef9108e8da0295c592b370938363e5eaa",
+      "gate-probe:sucio-clean": "sha256:a73f529d9406e30ce618f2ee472e142551678bdda714132b59204d40354b3dbe",
+      "gate-probe:sucio-staged-index": "sha256:0ab5b1fa90645fdecfc7f5235c023e05b05b7081b113c9bce9dfaac4efc1b949",
+      "gate-probe:untracked-clean": "sha256:a73f529d9406e30ce618f2ee472e142551678bdda714132b59204d40354b3dbe",
+      "gate-probe:record-ilegible": "sha256:e61b6d8c1f53276fc49d3bd6c6bb24ddfff84cbe4ee8e69691cb8e372cc19833",
+      "gate-probe:flag-no-portado": "sha256:aad6df6ef6d5f65217d85083547b83abf9f114b2f492ad5cc127db0e6c447f93"
+    }
+  },
+  {
+    "id": "remove-matches-a-fresh-render",
+    "ref": "#2102",
+    "introducedBy": "5736d9a27e86749e962cd9f7e84caac321d57a88",
+    "reason": "#2094, #2102: removing a managed block also takes the blank line that set it apart, so remove leaves the spacing a never-injected block has; a .mcp.json the render empties (navori's stamp, no server left) is deleted, so guard-destructive no longer lists it; and the scripts/ directory of .claude, .codex and .pi/navori goes once its last plugin script is removed. The pinned TS leaves the extra blank line, an empty {mcpServers} file with the stale guard signature, and the empty scripts/ directories.",
+    "kind": "cli",
+    "cases": {
+      "remove-plugin:remove-yes": "sha256:2c42c618cd0207cb742aa1545853a038624080b952e6a81f44b75457bef2715e",
+      "remove-plugin:remove-yes-native-hook": "sha256:ba65c738f939c2357027346a94652810e748e26a6f2686095c30e1b58306b9ad",
+      "codex:remove-yes": "sha256:2b112a68e4ed2a37c7429086262d02c6bd1bfcfb2a55d1344ef6ef314704f3af",
+      "codex-untrusted:remove-yes": "sha256:a5ba9610743712c2fd60ee6b12d4a3d42df971010b01651155cdae09a6b4935e",
+      "pi-controls:remove-yes": "sha256:6dd209d61431140d068f303e77e6f966c297e67448535edd982ca3a66bc1e161",
+      "multi-engine-pi:remove-yes": "sha256:aed3df95c0c591f61aa84f5027d0b4b2bf4a2602dfbd1b6d2dbc3b4199e8bf6b",
+      "anti-rollback:remove:floor-absent:marker-absent": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-absent:marker-lower": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-absent:marker-equal": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-absent:marker-higher": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-lower:marker-absent": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-lower:marker-lower": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-lower:marker-equal": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-lower:marker-higher": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-equal:marker-absent": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-equal:marker-lower": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-equal:marker-equal": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-equal:marker-higher": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-higher:marker-absent": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-higher:marker-lower": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-higher:marker-equal": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109",
+      "anti-rollback:remove:floor-higher:marker-higher": "sha256:a2616cca8c86e83a00d883d5f4b33400daf0b84dea601f459d1bf1f45952b109"
+    },
+    "rustTests": [
+      "crates/navori-core/tests/markers.rs::removing_a_block_keeps_the_spacing_of_a_never_injected_one",
+      "crates/navori-cli/tests/remove.rs::remove_leaves_the_tree_of_a_fresh_render_without_the_plugin"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "receipt-batch-surface",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "#2132",
+    "introducedBy": "c81999d0d9f06e50714c600416dc027b1c960132",
+    "reason": "receipt gains the native-only subcommand batch (prints the batch paths no member sealed review covers): the group usage line and command list name it. The pinned TS has no receipt batch.",
+    "rustTests": [
+      "crates/navori-cli/src/receipt_usage.rs::every_usage_is_the_ts_one_byte_for_byte"
+    ],
+    "cases": {
+      "receipt:group-no-command": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
+      "receipt:group-help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
+      "receipt:group-help-short": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
+      "receipt:group-unknown": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
+      "receipt:group-unknown-help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1",
+      "surface:receipt_--help": "sha256:bdfafdd04b7aba2b672ded267d32924c96a9bc6dfc1594686f962a3b8c133fc1"
+    }
+  },
+  {
+    "id": "receipt-ci-gate-fresh",
+    "ref": "#2145",
+    "introducedBy": "9f84873a0457e453bb49b96c2cab8cb2c893ac16",
+    "reason": "A receipt signed with --gate-ran ci (header gate=ci) ran no local gate, so check no longer compares it with the hash of qualityGate.full: CI decides its gate on the head, which navori merge already requires. The pinned TS marks every ci receipt stale (gate), so navori merge refused it even with CI green. A scoped receipt stays stale against the full gate.",
+    "kind": "module",
+    "tests": [
+      "receipt_ci_parity",
+      "receipt_sign_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/diagnose/receipt.rs::receipt_check_a_ci_receipt_is_fresh_and_a_scoped_one_is_stale",
+      "crates/navori-oracle-tests/tests/receipt_ci_parity.rs::the_receipt_must_be_a_current_ci_receipt",
+      "crates/navori-oracle-tests/tests/receipt_sign_parity.rs::a_ci_receipt_reads_back_as_ci"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "doctor-fix-own-hook-cli",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "#1990",
+    "introducedBy": "f2eee564864add3d7079760e60a0d69994fd0c59",
+    "reason": "doctor --fix offers, hook by hook and only on a terminal, to rewrite an own git hook that repeats the quality gate (reverses spec 0075 decision 6); the pinned TS ignores the flag and prints the plain report, and it will not gain it. The repeated-gate warning also names the flag or the reason the hook cannot be rewritten.",
+    "rustTests": [
+      "crates/navori-cli/src/doctor.rs::a_no_leaves_the_hook_and_a_yes_rewrites_it_with_mode_and_backup",
+      "crates/navori-cli/tests/doctor_fix_hook.rs::fix_with_json_is_refused"
+    ],
+    "cases": {
+      "doctor:fix-json-refused": "sha256:64d91aa381d5cae09b4666ed4641792ddc04c493382e4f4aebdf154e6d639364",
+      "surface:doctor_--help": "sha256:292e5d5745100b76999caf6d0eca3f408ac1795466e2d1fbefb784aa7f0820cc"
+    }
   }
 ]

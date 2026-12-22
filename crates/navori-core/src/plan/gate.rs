@@ -243,6 +243,11 @@ fn snapshot(path: &Path) -> Result<Option<String>, Unreadable> {
     let mut file = match fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        // Windows refuses to open a directory (access denied) where Unix opens it: it is the same
+        // "not a regular file" state.
+        Err(_) if fs::metadata(path).is_ok_and(|meta| !meta.is_file()) => {
+            return Err(Unreadable::Unsafe);
+        }
         Err(_) => return Err(Unreadable::Other("unreadable plan state")),
     };
     let Ok(meta) = file.metadata() else {
@@ -1553,7 +1558,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("navori-gate-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap_or_default();
-        let dir = fs::canonicalize(&dir).unwrap_or(dir);
+        let dir = crate::platform::paths::canonical_path(&dir).unwrap_or(dir);
         let git = Command::new("git")
             .args(["init", "-q", "-b", "main"])
             .current_dir(&dir)
@@ -1598,6 +1603,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_symlinked_state_directory_is_the_ts_denial() {
         let root = repo("symlinked-dir");
         let elsewhere = repo("symlinked-dir-target");
@@ -1609,6 +1615,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_symlinked_artifact_is_the_ts_denial() {
         let root = repo("symlinked-artifact");
         let handoffs = root.join(".navori/state/handoffs");
@@ -1628,7 +1635,10 @@ mod tests {
         let root = repo("unsafe-workplan");
         let handoffs = root.join(".navori/state/handoffs");
         fs::create_dir_all(handoffs.join("workplan_demo.json")).unwrap_or_default();
-        let path = handoffs.join("workplan_demo.json");
+        // The message spells the path the way the gate builds it (`contained_dir`).
+        let path = crate::state_root::contained_dir(&root, ".navori/state/handoffs")
+            .unwrap_or(handoffs)
+            .join("workplan_demo.json");
         assert_eq!(
             denial(&root, "implementer", "workplan: demo", false),
             Some(format!(
@@ -1667,6 +1677,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_checkout_refusal_carries_the_ts_text() {
         let root = repo("checkout");
         let alias = std::env::temp_dir().join(format!("navori-gate-alias-{}", std::process::id()));

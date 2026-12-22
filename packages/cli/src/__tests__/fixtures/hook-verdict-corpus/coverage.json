@@ -25,8 +25,8 @@
     "excluded": {}
   },
   "implementer-no-markdown.sh": {
-    "observed": 731,
-    "included": 731,
+    "observed": 772,
+    "included": 772,
     "excluded": {}
   },
   "managed-drift-watch.sh": {
@@ -107,8 +107,8 @@
     "excluded": {}
   },
   "autonomy-guard.sh": {
-    "observed": 181,
-    "included": 181,
+    "observed": 183,
+    "included": 183,
     "excluded": {}
   }
 }

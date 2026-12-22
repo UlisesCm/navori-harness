@@ -54,7 +54,10 @@ struct World {
 impl World {
     /// A main checkout on `dev` with a pushed `origin` and the flight rules; no consent yet.
     fn new(name: &str) -> Result<Self, Box<dyn Error>> {
-        let root = fs::canonicalize(env!("CARGO_TARGET_TMPDIR"))?.join(format!(
+        let root = navori_core::platform::paths::canonical_path(std::path::Path::new(env!(
+            "CARGO_TARGET_TMPDIR"
+        )))?
+        .join(format!(
             "comment-draft-autonomy-{name}-{}",
             std::process::id()
         ));
@@ -86,10 +89,10 @@ impl World {
         Ok(Self { root, home, repo })
     }
 
-    fn consent(&self, exe: &Path) -> TestResult {
+    fn consent(&self) -> TestResult {
         consent::prepare(&self.repo)
             .map_err(|e| format!("{e:?}"))?
-            .commit(&self.home, exe, "2026-12-04T00:00:00Z")?;
+            .commit(&self.home, "2026-12-04T00:00:00Z")?;
         Ok(())
     }
 
@@ -183,9 +186,8 @@ const STILL_ASKS: [&str; 9] = [
 #[test]
 fn a_valid_orchestrated_consent_silences_issue_and_comment_in_the_own_repo() -> TestResult {
     let world = World::new("granted")?;
-    let exe = std::env::current_exe()?;
-    world.consent(&exe)?;
-    let grant = autonomy_grant(&world.env(), &world.repo, &exe).ok_or("no grant")?;
+    world.consent()?;
+    let grant = autonomy_grant(&world.env(), &world.repo).ok_or("no grant")?;
     for command in GRANTED {
         assert!(!asks(Some(&grant), command, false)?, "{command}");
     }
@@ -198,9 +200,8 @@ fn a_valid_orchestrated_consent_silences_issue_and_comment_in_the_own_repo() -> 
 #[test]
 fn a_subagent_still_asks_even_with_a_grant() -> TestResult {
     let world = World::new("subagent")?;
-    let exe = std::env::current_exe()?;
-    world.consent(&exe)?;
-    let grant = autonomy_grant(&world.env(), &world.repo, &exe).ok_or("no grant")?;
+    world.consent()?;
+    let grant = autonomy_grant(&world.env(), &world.repo).ok_or("no grant")?;
     for command in GRANTED {
         assert!(asks(Some(&grant), command, true)?, "{command}");
     }
@@ -218,41 +219,51 @@ fn without_a_grant_everything_asks() -> TestResult {
 #[test]
 fn no_consent_a_stale_one_or_a_lower_level_give_no_grant() -> TestResult {
     let world = World::new("nogrant")?;
-    let exe = std::env::current_exe()?;
     assert!(
-        autonomy_grant(&world.env(), &world.repo, &exe).is_none(),
+        autonomy_grant(&world.env(), &world.repo).is_none(),
         "missing"
     );
-    world.consent(&exe)?;
-    assert!(autonomy_grant(&world.env(), &world.repo, &exe).is_some());
-    // Another binary: the consent is stale.
+    world.consent()?;
+    assert!(autonomy_grant(&world.env(), &world.repo).is_some());
+    // Another navori version: the consent grants nothing.
+    let store = world.home.join(".navori").join("autonomy");
+    let file = fs::read_dir(&store)?
+        .next()
+        .ok_or("no store")??
+        .path()
+        .join("consent.v2.json");
+    let kept = fs::read_to_string(&file)?;
+    fs::write(
+        &file,
+        kept.replace("\"navoriVersion\": \"", "\"navoriVersion\": \"0.0.0-"),
+    )?;
     assert!(
-        autonomy_grant(&world.env(), &world.repo, Path::new(BIN)).is_none(),
-        "stale"
+        autonomy_grant(&world.env(), &world.repo).is_none(),
+        "another version"
     );
+    fs::write(&file, kept)?;
     // No HOME at all.
-    assert!(autonomy_grant(&[], &world.repo, &exe).is_none(), "no home");
+    assert!(autonomy_grant(&[], &world.repo).is_none(), "no home");
     // A lower level in the config.
     fs::write(
         world.repo.join("navori.config.json"),
         CONFIG.replace("MODE", "routine"),
     )?;
-    assert!(
-        autonomy_grant(&world.env(), &world.repo, &exe).is_none(),
-        "lower"
-    );
+    assert!(autonomy_grant(&world.env(), &world.repo).is_none(), "lower");
     Ok(())
 }
 
 #[test]
 fn the_grant_never_applies_outside_a_repo() -> TestResult {
-    let dir = fs::canonicalize(env!("CARGO_TARGET_TMPDIR"))?.join(format!(
+    let dir = navori_core::platform::paths::canonical_path(std::path::Path::new(env!(
+        "CARGO_TARGET_TMPDIR"
+    )))?
+    .join(format!(
         "comment-draft-autonomy-norepo-{}",
         std::process::id()
     ));
     fs::create_dir_all(&dir)?;
-    let exe = std::env::current_exe()?;
-    assert!(autonomy_grant(&[], &dir, &exe).is_none());
+    assert!(autonomy_grant(&[], &dir).is_none());
     fs::remove_dir_all(&dir)?;
     Ok(())
 }

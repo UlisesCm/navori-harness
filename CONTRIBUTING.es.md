@@ -246,6 +246,14 @@ o `packages/plugins/*/` es la fuente del harness renderizado, así que dispara l
 - **Historial:** `crates/ported-history.jsonl` es de solo agregar (`rust-manifest-check.mjs`): una
   línea equivocada no se edita; la corrección queda en una línea posterior o en la spec.
 
+## Windows (win32)
+
+- **Job de CI bloqueante `windows`** (`.github/workflows/rust.yml`, `windows-latest`): `cargo check`, `cargo clippy -D warnings` y `cargo nextest` sobre el workspace sin `navori-oracle-tests`, con `core.autocrlf=false`. `scripts/js/check-eol.mjs` revisa el estado de EOL del índice y del árbol de trabajo.
+- **Lista de fallos conocidos.** `.config/windows-known-failing.txt` (54 entradas) nombra los tests cuyos fixtures asumen Unix. `scripts/js/windows-skip-filter.mjs` los deja fuera de la corrida bloqueante; un paso informativo corre solo esos. La lista solo se reduce: quita una entrada cuando su test pase en Windows.
+- **Piso de tests.** `.config/windows-test-floor` guarda el mínimo de tests (1247). `scripts/js/check-windows-test-floor.mjs` falla si el conteo queda por debajo o falta un test obligatorio (`platform::`, `deny_parity`, `pid_alive`, las comprobaciones de clave y CR). Sube el piso en el commit que desbloquea tests; nunca lo bajes.
+- **Trinquete de plataforma.** La regla de ast-grep `os-cfg-only-in-platform` prohíbe `cfg` específicos de un SO fuera de `crates/*/src/platform/`; su lista `ignores` solo contiene `platform/**` y los archivos de test, y así debe quedarse. La regla `no-lossy-path-key` prohíbe `to_string_lossy()` sobre resultados de `strip_prefix` o `join` que se vuelven claves; usa `platform::paths::to_key`.
+- En Windows los hooks corren con Git Bash.
+
 ## Probar un paquete construido localmente
 
 Empaqueta con `node scripts/js/dist-assemble.mjs ... --pack` y luego instala los paquetes en un directorio vacío:
@@ -346,9 +354,9 @@ y se tratan distinto a propósito.
 | `.claude/context/*.md` | navori | **No todavía** (#919) | `navori doctor` (reporta) |
 | `AGENTS.md` (engines prosa) | navori | **Consumidores: No**, se reporta contra el cap del host. **El `AGENTS.md` raíz de este repo: sí**, un techo de palabras por archivo completo | `bun run check:doc-budgets` para el archivo raíz; `navori doctor` (aviso amarillo desde el 80 %) para consumidores |
 
-Los techos viven en un solo lugar: `packages/cli/src/lib/assets/doc-budgets.ts`. Está bajo `src/lib/` y no
-en un JSON bajo `scripts/` porque npm publica `["dist", "README.md"]`: `doctor` tiene que leer esos
-mismos números dentro del repo de un consumidor, y solo puede si van en el bundle. Política: cada
+El gate del repo lee sus techos de `packages/cli/scripts/doc-budgets.ts`. `doctor` y `render` leen los
+techos de los bloques managed de `CEILINGS`, en `crates/navori-core/src/render/doc_budget.rs`, compilados
+en el binario; un cambio de techo actualiza las dos tablas en el mismo cambio. Política: cada
 techo carga **≥5 % de margen** sobre lo medido, y la subida se justifica en el cambio que la pide —
 poner el número exacto que pasa es cómo `CLAUDE.md` llegó a 2548/2550.
 
@@ -385,7 +393,7 @@ desplegado (área crítica): eso es una spec aparte.
 
 La excepción a "sin tope" es el `AGENTS.md` raíz de este repo: es un archivo completo con techo de palabras (`"AGENTS.md"` en `DOC_BUDGETS`), que verifica la gate, porque es archivo de navori y no de un consumidor.
 
-**Dónde cae cada capa.** El motor `agents-md` escribe la doctrina compartida más la capa del orquestador, salvo que Pi esté en `engines`: entonces la capa del orquestador va a `.pi/navori/orchestrator.md` (solo para el padre, ver [docs/pi.es.md](docs/pi.es.md)). La doctrina exclusiva de Claude vive en el bloque `claude-apendice` de `CLAUDE.md`, que el motor de Claude siempre renderiza, con o sin `agents-md`. Los techos de estos archivos viven en `packages/cli/src/lib/assets/doc-budgets.ts`; este documento no repite sus números.
+**Dónde cae cada capa.** El motor `agents-md` escribe la doctrina compartida más la capa del orquestador, salvo que Pi esté en `engines`: entonces la capa del orquestador va a `.pi/navori/orchestrator.md` (solo para el padre, ver [docs/pi.es.md](docs/pi.es.md)). La doctrina exclusiva de Claude vive en el bloque `claude-apendice` de `CLAUDE.md`, que el motor de Claude siempre renderiza, con o sin `agents-md`. Los techos de estos archivos viven en `packages/cli/scripts/doc-budgets.ts`; este documento no repite sus números.
 
 Y la distinción que decide qué hacer con el aviso: **"tu archivo está gordo" no es lo mismo que "tu
 archivo es viejo"**. Un `CLAUDE.md` rendereado por una versión anterior arrastra bloques que ya

@@ -30,7 +30,7 @@
   específico son: los hooks de plugin de codex; un script de plugin de codex que navori no posee; un
   `~/.codex/config.toml` inválido en `doctor`/`status`; y una clave `__proto__` en `navori.config.json`. El orden
   de título y workspace usa una aproximación ICU-root (divergencia `scan-locale-collation`).
-- **`doctor --json` es nativo.** Nunca delega en el CLI de TypeScript. Su informe conserva las 70 claves de primer nivel del `doctor` del TS, en el mismo orden, y la ejecución se decide antes del primer byte, así que nunca imprime un documento parcial. Una negativa imprime un cuerpo JSON y sale con 1: un config inválido (`config-invalid`, sin el arreglo `issues` del TS) y un `CODEX_HOME` relativo en un repo Codex cuyo registro está renderizado (`codex-home-relative`). Un caso que el port no modela sale con 69 y `{"ok":false,"error":"unmodeled","cause":"<id>"}`, donde `<id>` es uno de los `CauseId` en kebab-case de [crates/navori-cli/src/cause.rs](../crates/navori-cli/src/cause.rs) (por ejemplo, un registro de master plan o un plugin que declara hooks). En otro caso el código de salida es 0, 1 (`--strict` con drift) o 2 (no saludable). `provenance` describe el binario en ejecución: `invokedCli`, `resolvedCli` y `entrypointSha256` describen el archivo que respondió, y `host` no trae `node` ni `bun`.
+- **`doctor --json` es nativo.** Nunca delega en el CLI de TypeScript. Su informe conserva las 70 claves de primer nivel del `doctor` del TS, en el mismo orden, y la ejecución se decide antes del primer byte, así que nunca imprime un documento parcial. Una negativa imprime un cuerpo JSON y sale con 1: un config inválido (`config-invalid`, sin el arreglo `issues` del TS) y un `CODEX_HOME` relativo en un repo Codex cuyo registro está renderizado (`codex-home-relative`). Un caso que el port no modela sale con 69 y `{"ok":false,"error":"unmodeled","cause":"<id>"}`, donde `<id>` es uno de los `CauseId` en kebab-case de [crates/navori-cli/src/cause.rs](../crates/navori-cli/src/cause.rs) (por ejemplo, un plugin que declara hooks). `masterPlan` siempre es un arreglo vacío: los registros v1 ya no se escanean y una etapa v1 abierta solo recibe la pista de `navori master migrate`. En otro caso el código de salida es 0, 1 (`--strict` con drift) o 2 (no saludable). `provenance` describe el binario en ejecución: `invokedCli`, `resolvedCli` y `entrypointSha256` describen el archivo que respondió, y `host` no trae `node` ni `bun`.
 - **Hooks nativos.** Un hook renderizado para una implementación nativa empieza con una cabecera
   firmada, `# navori:native-hook v=1 file=sha256:<script renderizado> impl=sha256:<implementación>`,
   donde `impl` es el hash de las fuentes del hook en
@@ -339,6 +339,19 @@ Egreso de PII (#1445). La regla "nunca enviar datos personales del usuario a un 
   por rol. `auditor` lee y guarda (`mem_save`); `implementer`, `reviewer` y `scout` solo leen;
   `architect` y `scribe` no acceden; el resto, solo lectura. Un acceso denegado sale con
   `exit 2`. Sin `jq` ni `node` el hook también bloquea, y en repos sin engram es inerte.
+
+### 6.3 Windows (win32)
+
+- **Opt-in y versión mínima.** `win32` debe aparecer en `project.platforms`. `render --apply`, `init` y `sync --apply` salen con 69 antes de escribir nada cuando un host Windows no lo lista, o cuando lo lista y Claude Code falta o es anterior a 2.1.295.
+- **Carril de shell.** Los hooks de comando corren con Git Bash (`"shell": "bash"`) y `"onFailure": "block"`, así que un hook que no logra ejecutarse bloquea la llamada.
+- **El hook nativo cede (D6).** En Windows la sonda de hechos está apagada, así que el hook nativo cede y decide la guardia de shell `guard-destructive.sh`. El gemelo Rust se prueba en paridad con el shell.
+- **Escrituras de rutas con letra de unidad.** `C:\`, `C:/`, `/c/` y `\\?\C:\` se pliegan a una sola forma en el chequeo de destino de copia (en hosts Windows) y en la regla 6b, redirección o `tee` sobre rutas managed (cuando la raíz del proyecto es una ruta con unidad), tanto en shell como en Rust. La regla 6b también reconoce escrituras entrecomilladas con una sola barra invertida.
+- **PowerShell y cmd.** La herramienta PowerShell recibe una regla `ask`. `cmd`, `pwsh` y `powershell` invocados desde Bash se preguntan, y se niegan donde un `allow` los correría sin preguntar.
+- **Bloque de `.gitattributes`.** Se renderiza solo con win32; las líneas del usuario se conservan. Quitar el bloque cuando se retira win32 aún no está implementado.
+- **Límites declarados.**
+  - La regla `rm_drive` también bloquea en Unix destinos de `rm` como `a:` o `C:\Windows`, porque el patrón es compartido.
+  - Las reglas `rm_root` y `rm_home` no cubren raíces de unidad como `C:/`. Ampliarlas exige cambiar juntas las reglas de shell y de Rust.
+  - La rama Rust de la regla 6b no tiene un test de extremo a extremo propio. Su pliegue se prueba contra la línea `sed` viva del hook; el test de extremo a extremo es solo de Unix y necesita `jq`.
 
 ## 7. Retiro de plugins
 

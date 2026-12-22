@@ -176,7 +176,8 @@ describe("lanzador del paquete navori", () => {
     ).toMatchObject({ program: "/b/navori", args: ["hook"] });
     expect(launcher.callerEnv({ NODE_PATH: "/a/.pnpm/b:/a/.pnpm" })).toEqual({});
     expect(launcher.platformPackage("linux", "x64")).toBe("navori-linux-x64");
-    expect(launcher.platformPackage("win32", "x64")).toBeUndefined();
+    expect(launcher.platformPackage("win32", "x64")).toBe("navori-win32-x64");
+    expect(launcher.platformPackage("freebsd", "x64")).toBeUndefined();
     expect(launcher.PLATFORMS).toEqual(assemble.PLATFORMS);
   });
 
@@ -207,9 +208,9 @@ describe("lanzador del paquete navori", () => {
 describe("mensaje sin binario", () => {
   it("nombra la plataforma, las soportadas y la salida WSL2 / navori@0.13.1", () => {
     const root = installed();
-    expect(launcher.noBinaryMessage(root, "win32", "x64")).toBe(
-      "navori 9.9.9 has no native binary for win32-x64. Supported: darwin/linux arm64/x64. " +
-        "On Windows use WSL2, or pin navori@0.13.1 exactly (last release with the TypeScript CLI).\n",
+    expect(launcher.noBinaryMessage(root, "freebsd", "x64")).toBe(
+      "navori 9.9.9 has no native binary for freebsd-x64. Supported: darwin, linux and win32 on arm64/x64. " +
+        "Otherwise pin navori@0.13.1 exactly (last release with the TypeScript CLI).\n",
     );
   });
 });
@@ -258,8 +259,10 @@ describe("ensamblado", () => {
       "navori-darwin-x64": "1.2.3",
       "navori-linux-arm64": "1.2.3",
       "navori-linux-x64": "1.2.3",
+      "navori-win32-arm64": "1.2.3",
+      "navori-win32-x64": "1.2.3",
     });
-    expect(main.os).toEqual(["darwin", "linux"]);
+    expect(main.os).toEqual(["darwin", "linux", "win32"]);
     expect(main.bin).toEqual({
       navori: "bin/navori",
       "navori-native-hook": "bin/navori-native-hook",
@@ -291,12 +294,12 @@ describe("ensamblado", () => {
         cpu: [cpu],
       });
     }
-    // Today the list has no win32, so neither does the field.
-    expect(main.os).toEqual(["darwin", "linux"]);
+    // The list names win32, so the field does too.
+    expect(main.os).toEqual(["darwin", "linux", "win32"]);
   });
 
   it("una entrada win32 en la lista añade win32 a os y nombra el binario navori.exe", () => {
-    const withWin = [...launcher.PLATFORMS, "win32-x64"];
+    const withWin = [...new Set([...launcher.PLATFORMS, "win32-x64"])];
     const main = assemble.mainManifest("1.2.3", {}, withWin);
     expect(main.os).toEqual(["darwin", "linux", "win32"]);
     expect(main.optionalDependencies["navori-win32-x64"]).toBe("1.2.3");

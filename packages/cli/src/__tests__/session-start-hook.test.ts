@@ -11,10 +11,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { expandHookIncludes } from "../lib/render/hook-includes.ts";
-import { getCoreRoot } from "../lib/render/bundled-assets.ts";
-import { shellSingleQuote } from "../lib/primitives/shell-escape.ts";
-import { PROGRESS_SOFT_CAP_BYTES } from "../lib/assets/doc-budgets.ts";
+import { expandHookIncludes } from "../../../../scripts/js/hook-includes.mjs";
+import { getCoreRoot } from "./helpers/asset-roots.ts";
+import { shellSingleQuote } from "./helpers/shell-quote.ts";
+import { PROGRESS_SOFT_CAP_BYTES } from "../../scripts/doc-budgets.ts";
 import { sessionStartVars } from "../lib/__tests__/helpers/session-start-vars.ts";
 import { shellSensitive } from "../lib/__tests__/helpers/shells.ts";
 import { RUST_BIN } from "./helpers/rust-bin.ts";

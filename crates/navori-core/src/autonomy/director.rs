@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::decisions::{DecisionError, SECOND_REVIEW, Signer, locked};
 use super::flight_rules::{Class, FlightRules};
-use super::github::{Check, CheckState, PrState, PrSummary};
+use super::github::{Check, CheckState, PrState, PrSummary, closing_issues};
 use super::merge::{ReceiptState, ReviewState, Worktree};
 use crate::atomic;
 use crate::contain::Scope;
@@ -807,6 +807,47 @@ pub fn verify(
                 )),
             }
             out.extend(evidence_problems.iter().cloned());
+        }
+    }
+    out
+}
+
+/// `closes: #a, #b`: what the PR body says it closes, or `None` when it names nothing. Information
+/// only; GitHub links no closing keyword on a PR into a non-default base.
+#[must_use]
+pub fn closes_line(body: &str) -> Option<String> {
+    let issues = closing_issues(body);
+    (!issues.is_empty()).then(|| {
+        let list: Vec<String> = issues.iter().map(|n| format!("#{n}")).collect();
+        format!("closes: {}", list.join(", "))
+    })
+}
+
+/// The mismatches of `--issue` claims: each issue the PR body does not close, and, for a ready
+/// claim, each that is no longer open (an already-closed issue in a batch is a wrong claim).
+/// `is_open` answers from GitHub; a failed read is a mismatch, never a pass. `--merged` checks the
+/// body only: on a non-default base GitHub closes nothing, so the issue's state says nothing.
+#[must_use]
+pub fn issue_mismatches(
+    claim: Claim,
+    body: &str,
+    issues: &[u64],
+    is_open: &dyn Fn(u64) -> Result<bool, String>,
+) -> Vec<String> {
+    let closing = closing_issues(body);
+    let mut out = Vec::new();
+    for issue in issues {
+        if !closing.contains(issue) {
+            out.push(format!(
+                "the PR body does not close #{issue} (Closes/Fixes/Resolves #{issue})"
+            ));
+        }
+        if claim == Claim::Ready {
+            match is_open(*issue) {
+                Ok(true) => {}
+                Ok(false) => out.push(format!("issue #{issue} is already closed")),
+                Err(why) => out.push(format!("cannot read issue #{issue} ({why})")),
+            }
         }
     }
     out
@@ -1885,6 +1926,7 @@ mod tests {
             head_oid: "h".repeat(40),
             merged_at: merged.then(|| "2026-12-05T10:00:00Z".to_owned()),
             merge_commit: merged.then(|| "m".repeat(40)),
+            body: String::new(),
         }
     }
 
@@ -1896,6 +1938,41 @@ mod tests {
             linked: true,
             clean,
         }
+    }
+
+    #[test]
+    fn director_verify_issue_claims_need_the_body_and_an_open_issue() {
+        let body = "Batch.\n\nCloses #4\nFixes #5";
+        let open = |n: u64| Ok(n != 5);
+        // The body closes #4 and #5; #5 is already closed, so a ready claim names it.
+        assert_eq!(
+            issue_mismatches(Claim::Ready, body, &[4, 5], &open),
+            ["issue #5 is already closed"]
+        );
+        // A merged claim reads the body only: closed issues are what a merge leaves.
+        assert!(issue_mismatches(Claim::Merged, body, &[4, 5], &open).is_empty());
+        // An issue the body does not name is a mismatch in both claims.
+        for claim in [Claim::Ready, Claim::Merged] {
+            let got = issue_mismatches(claim, body, &[6], &|_| Ok(true));
+            assert_eq!(
+                got,
+                ["the PR body does not close #6 (Closes/Fixes/Resolves #6)"],
+                "{claim:?}"
+            );
+        }
+        // No --issue, no mismatch; an unreadable issue is never a pass.
+        assert!(issue_mismatches(Claim::Ready, "", &[], &open).is_empty());
+        let unreadable = issue_mismatches(Claim::Ready, body, &[4], &|_| Err("offline".to_owned()));
+        assert_eq!(unreadable, ["cannot read issue #4 (offline)"]);
+    }
+
+    #[test]
+    fn director_verify_prints_what_the_body_closes() {
+        assert_eq!(
+            closes_line("Closes #3, fixes #9").as_deref(),
+            Some("closes: #3, #9")
+        );
+        assert_eq!(closes_line("Refs #3"), None);
     }
 
     #[test]

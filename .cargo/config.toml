@@ -1,0 +1,4 @@
+# Static CRT on the Windows msvc targets: the released navori.exe must not depend on
+# VCRUNTIME*.dll (asserted by `dumpbin /dependents` in rust-release.yml).
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -12,7 +12,7 @@ metadata:
   maxWords: 1251
 ---
 
-<!-- navori:managed id="solution-design" hash="a6863c80" version="0.12.1" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="solution-design" hash="93bdb6c9" version="0.13.2" source="@navori/core" fmkeys="name,description,metadata" -->
 # solution-design — decide what to build, then try to break it
 
 ## When to use this skill
@@ -33,7 +33,8 @@ requirements through `quality-attributes`. Neither replaces this verdict.
 `auditor` **challenges** in fresh context (or the orchestrator, with `auditor` off) — falsify, never
 propose or polish. The orchestrator **decides**: READY / CONCERNS / BLOCKED, always its call
 regardless of who proposed or challenged — synthesis is never delegated. With planning tiers on, at
-level 2 the user picks among the surviving options before that verdict.
+level 2 a chooser picks among the surviving options before that verdict, following `navori plan
+classify`'s `Approval:` line: the orchestrator for a score-only level 2, the user when a floor applies.
 
 ## The three failures this exists to prevent
 

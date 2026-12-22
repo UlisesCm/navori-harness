@@ -23,7 +23,6 @@
 use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::{IsTerminal as _, Read as _, Write as _};
-use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 use std::sync::mpsc;
@@ -44,6 +43,7 @@ use navori_core::diagnose::doctor_local::{
 use navori_core::fs::{RealFs, write_file_atomic};
 use navori_core::i18n::{self, Add};
 use navori_core::manifest::Command;
+use navori_core::platform::proc;
 use navori_core::process::RealRunner;
 use navori_core::render::collect::DiskView;
 use navori_core::render::command::plan_render;
@@ -248,9 +248,7 @@ const fn step_glyph(clack: Clack, ok: bool) -> &'static str {
 /// # Errors
 /// The `InstallError` message of the TS's `runShellCommand`.
 fn run_shell(cmd: &str, capture: bool, timeout: Duration, ta: Add) -> Result<(), String> {
-    let mut child = Process::new("/bin/sh")
-        .arg("-c")
-        .arg(cmd)
+    let mut child = proc::run_shell_line(cmd)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(if capture {
@@ -282,7 +280,7 @@ fn run_shell(cmd: &str, capture: bool, timeout: Duration, ta: Add) -> Result<(),
             Err(error) => return Err(error.to_string()),
         }
     };
-    if let Some(signal) = status.signal() {
+    if let Some(signal) = proc::exit_signal(status) {
         return Err(ta.command_killed(&signal_name(signal)));
     }
     match status.code() {
@@ -801,10 +799,15 @@ fn execute(
                 o.stderr.push_str(&record);
                 o.stdout.push_str(&render_summary(clack, cwd_text, &plan));
             }
-            Err(message) => {
-                o.stdout.push_str(&clack.error(&message));
+            Err(error) => {
+                let refused = error.refused();
+                o.stdout.push_str(&clack.error(&error.message()));
                 o.stdout.push_str(&clack.outro(ta.render_crashed()));
-                o.code = 1;
+                o.code = if refused {
+                    crate::cause::EXIT_UNMODELED
+                } else {
+                    1
+                };
                 return Ok(o);
             }
         }
@@ -961,6 +964,7 @@ mod tests {
             std::fs::read_to_string(self.repo.join("navori.config.json")).expect("config")
         }
 
+        #[cfg(unix)]
         /// Puts an executable `name` on the host's `PATH`.
         fn install(&self, name: &str) {
             let path = self.base.join("bin").join(name);
@@ -1017,6 +1021,7 @@ mod tests {
     }
 
     // Covers: R3
+    #[cfg(unix)]
     #[test]
     fn the_post_install_of_an_installed_tool_needs_a_terminal() {
         let world = world("postinstall");
@@ -1048,6 +1053,7 @@ mod tests {
     }
 
     // Covers: R3
+    #[cfg(unix)]
     #[test]
     fn skip_install_never_offers_the_post_install() {
         let mut world = world("skip-post");
@@ -1103,6 +1109,7 @@ mod tests {
     }
 
     // Covers: R3
+    #[cfg(unix)]
     #[test]
     fn the_shell_step_reports_exit_signal_stderr_tail_and_timeout() {
         let ta = Add(Lang::En);

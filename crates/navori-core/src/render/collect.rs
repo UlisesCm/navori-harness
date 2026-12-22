@@ -131,6 +131,30 @@ pub struct Collected {
     pub collision: Option<Vec<String>>,
 }
 
+/// `attachMarkerlessResolution` for a markerless script: the whole-file replace, when the file
+/// is regular, mentions no marker and the fresh render is exactly one block that changes it.
+/// `input` is the render of the destination as if it were absent (`existing: None`).
+pub(crate) fn markerless_resolution(
+    view: &dyn RepoView,
+    rel_path: &str,
+    input: &RenderManagedFileInput<'_>,
+    basis: &str,
+) -> Option<String> {
+    if basis.contains("navori:managed") {
+        return None;
+    }
+    view.read_regular(rel_path)?;
+    let fresh = render_managed_file(input).ok()?;
+    let writes = !matches!(
+        fresh.status,
+        InjectStatus::Unchanged
+            | InjectStatus::UserModifiedSkipped
+            | InjectStatus::DowngradeSkipped
+    );
+    (writes && fresh.content.matches("navori:managed start").count() == 1 && fresh.content != basis)
+        .then_some(fresh.content)
+}
+
 /// Renders `input` (whose `existing` is the destination read through `view`) onto `rel_path`.
 ///
 /// # Errors

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { getCoreRoot } from "../lib/render/bundled-assets.ts";
+import { getCoreRoot } from "./helpers/asset-roots.ts";
 import { minimalConfig, pluginHookScripts, renderedClaudeHooks } from "./helpers/rust-render.ts";
 
 /**

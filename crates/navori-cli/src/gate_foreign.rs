@@ -38,6 +38,9 @@ fn parse(rest: &[OsString]) -> Option<Option<OsString>> {
 
 /// Runs `args` (`gate foreign …`); an argv it does not read is an unmodeled stop.
 pub fn run(call: &crate::NativeCall<'_>) -> crate::Outcome {
+    if let Some(help) = crate::gate::leaf_help(call.args) {
+        return crate::Outcome::Exit(help.emit());
+    }
     crate::outcome_or(run_args(call.args), crate::cause::CauseId::GateForeign)
 }
 

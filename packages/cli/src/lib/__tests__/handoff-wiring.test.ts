@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getCoreRoot } from "../render/bundled-assets.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
 import { RUST_BIN } from "../../__tests__/helpers/rust-bin.ts";
 import { minimalConfig, renderHarness, renderInto } from "../../__tests__/helpers/rust-render.ts";
 import { emptyRepo, type RepoTemplate } from "../../__tests__/helpers/repo-template.ts";

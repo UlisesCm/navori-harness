@@ -203,6 +203,42 @@ pub struct PrState {
     pub merged_at: Option<String>,
     /// The merge commit.
     pub merge_commit: Option<String>,
+    /// The PR body (a closing keyword in it is read by [`closing_issues`]).
+    pub body: String,
+}
+
+/// The issues a PR body closes: `Closes|Fixes|Resolves #N` (and their other tenses, any case, an
+/// optional colon). GitHub links nothing on a PR into a non-default base (`dev`), so the body is
+/// the only record of what the PR claims to close. Same-repo `#N` only, in order, once each.
+#[must_use]
+pub fn closing_issues(body: &str) -> Vec<u64> {
+    const KEYWORDS: [&str; 9] = [
+        "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved",
+    ];
+    let mut found: Vec<u64> = Vec::new();
+    // Per line: a keyword and its `#N` on different lines are not a closing reference.
+    for line in body.lines() {
+        let mut words = line
+            .split(|c: char| c.is_whitespace() || c == ',' || c == '(' || c == ')')
+            .filter(|word| !word.is_empty())
+            .peekable();
+        while let Some(word) = words.next() {
+            let keyword = word.trim_end_matches(':').to_ascii_lowercase();
+            if !KEYWORDS.contains(&keyword.as_str()) {
+                continue;
+            }
+            let Some(next) = words.peek() else { break };
+            let digits = next
+                .strip_prefix('#')
+                .map(|rest| rest.trim_end_matches(['.', ';']));
+            if let Some(number) = digits.and_then(|d| d.parse::<u64>().ok())
+                && !found.contains(&number)
+            {
+                found.push(number);
+            }
+        }
+    }
+    found
 }
 
 fn summary_of(value: &Value) -> Result<PrSummary, GhError> {
@@ -273,6 +309,7 @@ pub fn parse_pr_state(bytes: &[u8]) -> Result<PrState, GhError> {
             .get("mergeCommit")
             .map(|commit| text(commit, "oid"))
             .and_then(some),
+        body: text(&value, "body"),
     })
 }
 
@@ -352,7 +389,7 @@ impl Gh<'_> {
             "view",
             &number,
             "--json",
-            "number,state,isDraft,baseRefName,headRefOid,mergedAt,mergeCommit",
+            "number,state,isDraft,baseRefName,headRefOid,mergedAt,mergeCommit,body",
         ])?;
         parse_pr_state(&bytes)
     }
@@ -450,6 +487,24 @@ mod tests {
         assert!(open.merged_at.is_none() && open.merge_commit.is_none());
         assert!(parse_pr_state(br#"{"number":4}"#).is_err());
         assert!(parse_pr_state(b"nope").is_err());
+    }
+
+    #[test]
+    fn director_verify_reads_the_closing_keywords_of_a_body() {
+        let body = "Batch of the repo area.\n\nCloses #12\nfixes: #13, resolved #14.\nCLOSES #12 again\nSee #99 and closes the loop; Closes owner/repo#7; closing #5\n- Fixes\n#6";
+        assert_eq!(closing_issues(body), [12, 13, 14]);
+        assert!(closing_issues("no keyword, only #3").is_empty());
+        // GitHub closes only the ref right after each keyword: "To link multiple issues, use the
+        // full syntax for each issue" (docs, "Linking a pull request to an issue").
+        assert_eq!(closing_issues("Closes #12 and #13"), [12]);
+        assert_eq!(closing_issues("Fixes #12, #13"), [12]);
+        assert_eq!(closing_issues("Closes #12, closes #13"), [12, 13]);
+        assert!(closing_issues("").is_empty());
+        let state = parse_pr_state(
+            br#"{"number":4,"state":"OPEN","isDraft":false,"baseRefName":"dev","headRefOid":"abc","body":"Closes #8"}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(closing_issues(&state.body), [8]);
     }
 
     #[test]

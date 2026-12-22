@@ -32,7 +32,7 @@ Del objetivo al primer slice listo en horas, con estado visible sin archivos que
 
 ## Metas de tamaño
 
-`wc -l` sobre `lib/master/*.ts`, `commands/master.ts` y `diagnose/master-plan.ts`; `wc -w` para doctrina. Se miden tras T7 (T6 conserva la v1 en solo lectura).
+`wc -l` sobre `lib/master/*.ts`, `commands/master.ts` y `diagnose/master-plan.ts`; `wc -w` para doctrina. Se miden tras T7 (T6 conserva la v1 en solo lectura). T7 (20 dic 2026, #1470): con el CLI ya en Rust, `doctor` deja de escanear registros v1 y `masterPlan` queda vacío; `master migrate`, el rechazo de `init` sobre una etapa v1 y la regla `delivery-v1-workplan` se quedan hasta que jey cierre su etapa v1.
 
 | Medida | v1 | v2 |
 |---|---|---|

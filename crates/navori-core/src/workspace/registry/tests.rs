@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,11 +22,14 @@ impl Temp {
         let dir =
             std::env::temp_dir().join(format!("navori-reg-{label}-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).expect("create temp dir");
-        Self(fs::canonicalize(dir).expect("canonical temp dir"))
+        Self(PathBuf::from(crate::platform::paths::to_key(
+            &fs::canonicalize(dir).expect("canonical temp dir"),
+        )))
     }
 
     fn path(&self, rel: &str) -> PathBuf {
-        self.0.join(rel)
+        // `/` joins keep every path in the one form the registry stores.
+        PathBuf::from(format!("{}/{rel}", self.0.display()))
     }
 
     fn text(&self, rel: &str) -> String {
@@ -95,6 +99,7 @@ fn register(home: &Path, name: &str, repos: &[(&str, &str)]) {
     .expect("write workspace");
 }
 
+#[cfg(unix)]
 #[test]
 fn git_out_keeps_the_environment_but_the_pinning_variables() {
     let temp = Temp::new("gitenv");
@@ -150,6 +155,7 @@ fn git_out_is_none_on_failure() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn find_for_path_matches_by_canonical_equality_and_skips_broken_workspaces() {
     let temp = Temp::new("find");

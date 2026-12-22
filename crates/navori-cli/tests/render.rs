@@ -1,6 +1,6 @@
 //! Native `render` (spec 0058 E3 M6): what runs natively and what is handed to the TS (R39).
 //! `ENTRY` is the entry `crates/ported.json` lists (T17).
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"
@@ -376,6 +376,63 @@ fn render_without_apply_performs_no_real_operation() -> TestResult {
     Ok(())
 }
 
+/// #2129: a project `permissions.allow` rule that clashes with the autonomy doctrine stops
+/// `render --apply` before anything is written; the preview exits 0 and says what would happen.
+#[test]
+fn render_refuses_a_clashing_permission_rule_and_writes_nothing() -> TestResult {
+    let dir = scratch("permission-clash")?;
+    let repo = dir.join("repo");
+    let home = dir.join("home");
+    let backups = dir.join("backups");
+    for path in [&repo, &home.join(".navori"), &backups] {
+        fs::create_dir_all(path)?;
+    }
+    fs::write(
+        repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","gitignoreHarness":"full","permissions":{"allow":["Bash(gh pr merge *)","Bash(cd *)"]}}"#,
+    )?;
+    let canonical = fs::canonicalize(&repo)?;
+    fs::write(
+        home.join(".navori/registry.json"),
+        format!(r#"{{"repos":[{{"path":{canonical:?},"name":"demo"}}]}}"#),
+    )?;
+    let run = |args: &[&str]| {
+        Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+            .args(args)
+            .current_dir(&repo)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("NAVORI_BACKUP_ROOT", &backups)
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .output()
+    };
+    let before = [snapshot(&repo)?, snapshot(&backups)?];
+    let preview = run(&["render"])?;
+    assert_eq!(preview.status.code(), Some(0), "{preview:?}");
+    let stderr = String::from_utf8(preview.stderr)?;
+    assert!(stderr.contains("render --apply would refuse"), "{stderr}");
+    assert!(stderr.contains("Bash(gh pr merge *)"), "{stderr}");
+    let apply = run(&["render", "--apply"])?;
+    assert_eq!(apply.status.code(), Some(1), "{apply:?}");
+    let text = format!(
+        "{}{}",
+        String::from_utf8(apply.stdout)?,
+        String::from_utf8(apply.stderr)?
+    );
+    for needle in [
+        "permissions.allow",
+        "Bash(gh pr merge *)",
+        "Bash(gh pr merge*)",
+        "navori merge",
+    ] {
+        assert!(text.contains(needle), "{needle}: {text}");
+    }
+    assert_eq!(before, [snapshot(&repo)?, snapshot(&backups)?]);
+    Ok(())
+}
+
 /// With `claude` among the engines, `render`, `sync --dry-run` and `remove` stay native: the
 /// decoy TS CLI (exit 97, writes a marker) never runs.
 #[test]
@@ -591,50 +648,105 @@ fn a_foreign_local_skill_pointer_is_left_alone_with_a_warning() -> TestResult {
     Ok(())
 }
 
-/// A plugin script destination that navori does not own is the one Codex render this port stops
-/// on by design: exit 69, nothing written, and the stderr says what is unsupported.
-// Divergence: codex-plugin-script-not-owned-unmodeled
-#[test]
-fn a_plugin_script_navori_does_not_own_stops_with_its_own_cause() -> TestResult {
-    let world = LocalSkills::new("plugin-script-foreign", r#"["codex"]"#, "[]")?;
-    fs::write(
-        world.repo.join("navori.config.json"),
-        r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
-    )?;
-    let script = world.repo.join(".codex/scripts");
-    fs::create_dir_all(&script)?;
-    fs::write(
-        script.join("guard-search-routing.sh"),
-        "#!/bin/sh\necho mine\n",
-    )?;
-    let before = snapshot(&world.repo)?;
+const PLUGIN_SCRIPT: &str = ".codex/scripts/guard-search-routing.sh";
+const PLUGIN_CONFIG: &str = r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#;
+
+/// A codex repo with the `tgrep` plugin, rendered once, so its guard script is navori's.
+fn plugin_script_world(name: &str) -> Result<LocalSkills, Box<dyn Error>> {
+    let world = LocalSkills::new(name, r#"["codex"]"#, "[]")?;
+    fs::write(world.repo.join("navori.config.json"), PLUGIN_CONFIG)?;
     let out = world.run(&["render", "--apply"])?;
-    let stderr = String::from_utf8(out.stderr)?;
-    assert_eq!(out.status.code(), Some(69), "{stderr}");
+    assert_eq!(out.status.code(), Some(0), "setup render");
+    assert!(world.repo.join(PLUGIN_SCRIPT).exists());
+    Ok(world)
+}
+
+/// Case 2 of #2081: a plugin script that is not navori's is kept, byte for byte, with a visible
+/// warning naming it; the rest of the harness still renders, and neither a non-interactive
+/// `sync` nor `--prune` ever writes over or deletes it.
+#[test]
+fn a_plugin_script_navori_does_not_own_is_kept_with_a_warning() -> TestResult {
+    let world = LocalSkills::new("plugin-script-foreign", r#"["codex"]"#, "[]")?;
+    fs::write(world.repo.join("navori.config.json"), PLUGIN_CONFIG)?;
+    let scripts = world.repo.join(".codex/scripts");
+    fs::create_dir_all(&scripts)?;
+    fs::write(world.repo.join(PLUGIN_SCRIPT), "#!/bin/sh\necho mine\n")?;
+    for args in [
+        &["render", "--apply"][..],
+        &["sync", "--apply"],
+        &["render", "--apply", "--prune"],
+    ] {
+        let out = world.run(args)?;
+        let (stdout, stderr) = (
+            String::from_utf8(out.stdout)?,
+            String::from_utf8(out.stderr)?,
+        );
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stdout}{stderr}");
+        assert!(
+            stdout.contains(PLUGIN_SCRIPT) || stderr.contains(PLUGIN_SCRIPT),
+            "{args:?} does not name the kept script: {stdout}{stderr}"
+        );
+        assert_eq!(
+            fs::read_to_string(world.repo.join(PLUGIN_SCRIPT))?,
+            "#!/bin/sh\necho mine\n",
+            "{args:?} touched a foreign script"
+        );
+    }
     assert!(
-        stderr.contains("codex: a plugin script that navori does not own is not supported yet"),
-        "{stderr}"
+        world.repo.join(".codex/config.toml").exists(),
+        "the rest still renders"
     );
-    assert!(stderr.contains("(render-codex-plugin-script)"), "{stderr}");
-    assert_eq!(before, snapshot(&world.repo)?);
+    Ok(())
+}
+
+/// A rendered plugin script whose block was edited by hand is kept with a warning; a `newer`
+/// one stays the downgrade skip (the anti-rollback guard is untouched).
+#[test]
+fn an_edited_or_newer_plugin_script_is_kept() -> TestResult {
+    let world = plugin_script_world("plugin-script-edited")?;
+    let path = world.repo.join(PLUGIN_SCRIPT);
+    let rendered = fs::read_to_string(&path)?;
+    let edited = rendered.replacen(
+        "\n# navori:managed end",
+        "\necho edited\n# navori:managed end",
+        1,
+    );
+    assert_ne!(edited, rendered);
+    fs::write(&path, &edited)?;
+    let out = world.run(&["render", "--apply"])?;
+    let (stdout, stderr) = (
+        String::from_utf8(out.stdout)?,
+        String::from_utf8(out.stderr)?,
+    );
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(PLUGIN_SCRIPT) || stderr.contains(PLUGIN_SCRIPT),
+        "{stdout}{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&path)?, edited);
+
+    let newer = rendered.replacen("version=\"0.", "version=\"99.", 1);
+    assert_ne!(newer, rendered);
+    fs::write(&path, &newer)?;
+    let out = world.run(&["render", "--apply"])?;
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        newer,
+        "a newer navori's script is never downgraded"
+    );
     Ok(())
 }
 
 /// `render --apply --prune` over a dropped Pi: every stop is decided while planning, before the
-/// first delete. Here a foreign plugin script stops the render (exit 69) while a Pi file that IS
-/// navori's waits to be pruned: nothing is deleted, backed up or rewritten.
+/// first delete. Here a `constructor` model (left to the TS) stops the render (exit 69) while a Pi
+/// file that IS navori's waits to be pruned: nothing is deleted, backed up or rewritten.
 #[test]
 fn a_stop_while_planning_a_prune_leaves_the_tree_byte_identical() -> TestResult {
     let world = LocalSkills::new("prune-stop", r#"["codex"]"#, "[]")?;
     fs::write(
         world.repo.join("navori.config.json"),
-        r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
-    )?;
-    let scripts = world.repo.join(".codex/scripts");
-    fs::create_dir_all(&scripts)?;
-    fs::write(
-        scripts.join("guard-search-routing.sh"),
-        "#!/bin/sh\necho mine\n",
+        r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en","models":{"codexProfiles":{"implementer":{"model":"constructor"}}}}"#,
     )?;
     let pi = world.repo.join(".pi/extensions");
     fs::create_dir_all(&pi)?;
@@ -1289,7 +1401,7 @@ fn status_with_term_linux_stops_unmodeled_unless_json() -> TestResult {
 
 /// `status` of a rendered Claude+Codex repo stays native where the TS dry run degrades to an
 /// unknown pending count (a relative `CODEX_HOME`) or reads a broken model catalog as empty; a
-/// Codex home `config.toml` the two TOML parsers may read differently stops with its own cause.
+/// Codex home `config.toml` that cannot be read is absent (untrusted), not a stop.
 #[test]
 fn status_with_codex_survives_a_relative_codex_home_and_a_broken_catalog() -> TestResult {
     let fixture = Fixture::rendered("status-codex")?;
@@ -1313,8 +1425,48 @@ fn status_with_codex_survives_a_relative_codex_home_and_a_broken_catalog() -> Te
     fs::write(fixture.home.join(".codex/config.toml"), "= broken\n")?;
     let out = fixture.run(&["status"], &[])?;
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(69), "{stderr}");
-    assert!(stderr.contains("(status-codex-home-config)"), "{stderr}");
+    assert_ne!(out.status.code(), Some(69), "{stderr}");
+    assert!(!stderr.contains("not supported"), "{stderr}");
+    Ok(())
+}
+
+/// A `models_cache.json` this CLI cannot model (a `__proto__` key) is read like a broken one: no
+/// slugs, the family fallback, a warning, and no stop (#2081, case 4).
+// Divergence: codex-catalog-unmodeled-is-empty
+#[test]
+fn render_with_an_unmodelable_models_cache_falls_back_with_a_warning() -> TestResult {
+    let fixture = Fixture::rendered("codex-catalog-unmodeled")?;
+    fs::write(
+        fixture.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude","codex"],"language":"en","models":{"implementer":"sonnet"}}"#,
+    )?;
+    fs::create_dir_all(fixture.home.join(".codex"))?;
+    let cache = fixture.home.join(".codex/models_cache.json");
+    fs::write(
+        &cache,
+        r#"{"__proto__":{},"models":[{"slug":"gpt-99-luna"}]}"#,
+    )?;
+    let out = fixture.run(&["render", "--apply"], &[("NO_COLOR", "1")])?;
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        format!("{stdout}{stderr}").contains("uses JSON this CLI cannot read"),
+        "{stdout}{stderr}"
+    );
+    let agent = fs::read_to_string(fixture.repo.join(".codex/agents/implementer.toml"))?;
+    assert!(
+        agent.contains("model = \"gpt-6-luna\""),
+        "the discarded catalog must not choose a model"
+    );
+    // The same file without the unmodelable key resolves through the catalog.
+    fs::write(&cache, r#"{"models":[{"slug":"gpt-99-luna"}]}"#)?;
+    let out = fixture.run(&["render", "--apply"], &[("NO_COLOR", "1")])?;
+    assert_eq!(out.status.code(), Some(0));
+    let agent = fs::read_to_string(fixture.repo.join(".codex/agents/implementer.toml"))?;
+    assert!(agent.contains("model = \"gpt-99-luna\""));
     Ok(())
 }
 
@@ -2056,12 +2208,44 @@ fn render_apply_containment_prune_never_deletes_through_a_link() -> TestResult {
     )?;
     let outside = snapshot(&case.outside)?;
     let out = case.world.run(&["render", "--apply", "--prune"])?;
-    assert!(out.status.code().is_some(), "{out:?}");
+    // The prune of a linked directory is refused, not fatal: the render itself still succeeds.
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         outside,
         snapshot(&case.outside)?,
         "nothing outside was removed"
     );
+    Ok(())
+}
+
+/// #2077: a relative `HOME` is not a home. `render --apply` stops before any write (exit 69,
+/// "not supported"), and nothing lands outside the repo, not even under the relative path.
+#[test]
+fn render_apply_with_a_relative_home_stops_before_writing_anything() -> TestResult {
+    let case = Contained::new("contain-relative-home")?;
+    let before = snapshot(&case.world.repo)?;
+    let outside = snapshot(&case.outside)?;
+    let backups = snapshot(&case.world.backups)?;
+    let out = Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+        .args(["render", "--apply"])
+        .current_dir(&case.world.repo)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", "relative-home")
+        .env("NAVORI_BACKUP_ROOT", &case.world.backups)
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()?;
+    assert_eq!(out.status.code(), Some(69), "{out:?}");
+    let stderr = String::from_utf8(out.stderr)?;
+    assert!(
+        stderr.contains("this case is not supported") && stderr.contains("Nothing was written"),
+        "{stderr}"
+    );
+    assert!(out.stdout.is_empty());
+    assert_eq!(before, snapshot(&case.world.repo)?, "the repo is untouched");
+    assert_eq!(outside, snapshot(&case.outside)?);
+    assert_eq!(backups, snapshot(&case.world.backups)?, "no backup either");
     Ok(())
 }
 

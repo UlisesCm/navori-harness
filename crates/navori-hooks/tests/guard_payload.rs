@@ -1,6 +1,7 @@
 //! Spec 0057 T28 (R11, R12): guard-destructive's payload extraction (`payload_load` over its
 //! nine fields, `cmd=$(extract_cmd)`, `hook-input`'s project directory) and the Bash NUL
 //! diagnostics, against the rendered Claude copy run under each extraction cascade.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::fs;

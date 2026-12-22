@@ -1,5 +1,5 @@
 ---
-# navori:managed-file id="pi-agent-reviewer" hash="961fe0c5e1265927bd395500faa3543abf3aa5c7aa40f8db8be1e5292fa79bcf"
+# navori:managed-file id="pi-agent-reviewer" hash="b1644095863fd166a21c03bd62f65f15da19d39bf39380fa1b1dd53a3576daeb"
 name: "reviewer"
 description: "Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`), after the implementer and before integrating."
 tools: ["read","grep","find","ls","bash","write","navori_codegraph_explore","navori_mem_search","navori_mem_get_observation"]
@@ -41,6 +41,7 @@ Level 0/1 without critical area: you run in the background over the delivered co
 3. **Re-review** (a previous `review_<feature>.md` exists): From round 2 on read the prior `review_<feature>.md` (are its issues resolved?) and the delta in `impl_<feature>.md`; re-open `solution_<scope>.md` only on a prior `SPEC_MISS` or design finding, or when the delta touches files outside the prior diff. Don't re-review unchanged code; the Coverage table stays required on the signing round. A previous `APPROVED` whose diff only moved through a later edit is the **delta re-sign** below.
 4. Apply `.claude/skills/verify-before-done/SKILL.md` to every `[x]` that depends on evidence: verify it yourself, never from the implementer's report; a gate result may come from `navori gate probe --full` or the review gate, which reuse a cached green for the same bytes and mark it cached. Still review the diff yourself. The gate runs **in Pass 2**, never on a diff Pass 1 rejects.
 5. **Closing cycle** (spec deliveries only): when the encargo reads `spec: <spec> E<n> M<n>` and this is a delivery's closing milestone, read the whole delivery diff (`git diff "origin/dev"`; the Setup 3 narrowing does not apply), run `navori spec check <spec> --json` (must be `"ok":true`) and the full gate (Pass 2) over those bytes, even with `qualityGate.ci`. The receipt is then the main session's reusable verdict (via the `publish` skill).
+6. **Batch** (`batch/<area>`): review the delta `navori receipt batch <feature> --member <slug>=<branch>` prints and how the branches interact.
 
 ### Pass 1 — Spec compliance
 
@@ -107,7 +108,7 @@ Only after `APPROVED` and the sealed sidecar (below), run the command below with
 navori receipt sign --feature <feature> --target dev --dir .navori/state/handoffs --json
 ```
 
-Continue only on `"status":"ok"`; any other output is an error and no receipt is handed off. `CHANGES_REQUESTED` never signs.
+Continue only on `"status":"ok"`; any other output is an error and no receipt is handed off. `CHANGES_REQUESTED` never signs. A full sign needs `navori gate full` run in THIS worktree over the signed bytes; the literal chain or split steps leave no record: sign `--gate-ran ci` or report `BLOCKED`.
 
 ### Delta re-sign (post-APPROVED)
 

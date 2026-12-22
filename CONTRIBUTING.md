@@ -108,6 +108,14 @@ For **doc-only** changes (.md), `bun run format:check` and `bun run check:links`
 - **History:** `crates/ported-history.jsonl` is append-only (`rust-manifest-check.mjs`): a wrong line
   is not edited; a later line or the spec records the correction.
 
+## Windows (win32)
+
+- **Blocking CI job `windows`** (`.github/workflows/rust.yml`, `windows-latest`): `cargo check`, `cargo clippy -D warnings` and `cargo nextest` over the workspace without `navori-oracle-tests`, with `core.autocrlf=false`. `scripts/js/check-eol.mjs` checks the EOL state of the index and the working tree.
+- **Known-failing list.** `.config/windows-known-failing.txt` (54 entries) names tests whose fixtures assume Unix. `scripts/js/windows-skip-filter.mjs` leaves them out of the blocking run; an informational step runs only them. The list only shrinks: remove an entry when its test passes on Windows.
+- **Test floor.** `.config/windows-test-floor` holds the minimum test count (1247). `scripts/js/check-windows-test-floor.mjs` fails when the count is below it or a must-run test is missing (`platform::`, `deny_parity`, `pid_alive`, the key and CR checks). Raise the floor in the commit that un-gates tests; never lower it.
+- **Platform ratchet.** ast-grep rule `os-cfg-only-in-platform` forbids OS-specific `cfg` outside `crates/*/src/platform/`; its `ignores` list holds only `platform/**` and the test files, and must stay that way. Rule `no-lossy-path-key` forbids `to_string_lossy()` on `strip_prefix` or `join` results that become keys; use `platform::paths::to_key`.
+- Hooks run through Git Bash on Windows.
+
 ## Testing a locally built package
 
 Pack with `node scripts/js/dist-assemble.mjs ... --pack`, then install the packs into an empty directory:
@@ -166,6 +174,11 @@ migration branch; the notes on native commands and hooks describe the binary, an
   checked by `rendered_pi_extension_parses_as_typescript` in `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
 - **Checks:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`, `bun run oracle:rust` and `node scripts/js/rust-manifest-check.mjs`.
+- **Oracle tests while iterating:** `bun run oracle:affected` prints the `cargo test -p navori-oracle-tests --test …`
+  targets the branch's diff can reach (`--run` runs them in the foreground, `--json` prints the plan, files as
+  arguments replace the diff). It maps a `navori-core` module to the tests that reference it or one of its direct
+  dependents, so it is a subset, not a gate: run the whole crate once, in the foreground, before signing a receipt.
+  The local gate excludes the crate; CI's `quality` job runs it whole (#2179).
 - **Release guards:** `node scripts/js/dist-assemble.mjs check-release` runs in the `manifest` job of
   `.github/workflows/rust.yml` and in `.github/workflows/rust-release.yml`.
 - **`retired[]` in `scripts/js/test-preservation.config.json`:** each entry names a `rust` test, which
@@ -207,7 +220,7 @@ All prose navori sends lives in each session's resident context, so it grows cum
 | `.claude/context/*.md` | navori | **Not yet** (#919) | `navori doctor` (reports only) |
 | `AGENTS.md` (engine prose) | navori | **Consumers: No**, reported against the host's cap. **This repo's root `AGENTS.md`: yes**, a whole-file word ceiling | `bun run check:doc-budgets` for the root file; `navori doctor` (yellow warning from 80%) for consumers |
 
-The caps live in one place: `packages/cli/src/lib/assets/doc-budgets.ts`. It is under `src/lib/`, not in a JSON file under `scripts/`, because npm publishes `["dist", "README.md"]`. `doctor` must read the same values inside a consumer's repo, which is possible only if they are in the bundle. Policy: every cap has **at least 5% headroom** above the measured value, and any increase must be justified by the change requesting it. Setting a cap to the exact passing value is how `CLAUDE.md` reached 2548/2550.
+The repo gate reads its caps from `packages/cli/scripts/doc-budgets.ts`. `doctor` and `render` read the managed-block caps from `CEILINGS` in `crates/navori-core/src/render/doc_budget.rs`, compiled into the binary; a cap change updates both tables in the same change. Policy: every cap has **at least 5% headroom** above the measured value, and any increase must be justified by the change requesting it. Setting a cap to the exact passing value is how `CLAUDE.md` reached 2548/2550.
 
 Three decisions may not be obvious:
 
@@ -221,7 +234,7 @@ The prose surface (`AGENTS.md`, shared by `codex`, `agents-md`, `cursor`, and `c
 
 This repo's own root `AGENTS.md` is the exception to "not capped": it is a whole file with a word ceiling (`"AGENTS.md"` in `DOC_BUDGETS`), checked by the gate, because it is navori's file, not a consumer's.
 
-**Which layers land where.** The `agents-md` engine writes the shared doctrine plus the orchestrator layer, except when Pi is in `engines`: then the orchestrator layer goes to `.pi/navori/orchestrator.md` (parent-only, see [docs/pi.md](docs/pi.md)). Claude-only doctrine lives in the `claude-apendice` block of `CLAUDE.md`, which the Claude engine always renders, with or without `agents-md`. Ceilings for these files live in `packages/cli/src/lib/assets/doc-budgets.ts`; this document does not repeat their numbers.
+**Which layers land where.** The `agents-md` engine writes the shared doctrine plus the orchestrator layer, except when Pi is in `engines`: then the orchestrator layer goes to `.pi/navori/orchestrator.md` (parent-only, see [docs/pi.md](docs/pi.md)). Claude-only doctrine lives in the `claude-apendice` block of `CLAUDE.md`, which the Claude engine always renders, with or without `agents-md`. Ceilings for these files live in `packages/cli/scripts/doc-budgets.ts`; this document does not repeat their numbers.
 
 The distinction that determines what to do about a warning is: **"your file is large" is not the same as "your file is stale."** A `CLAUDE.md` rendered by an older version can contain blocks that have since shrunk. In `bonum-webapp`, `navori render --apply` removes 1175 words (−37%) without requiring an owner decision. That is why `doctor` reports staleness first: it is the only fix that requires no decision.
 

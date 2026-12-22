@@ -1,4 +1,5 @@
 //! D8 compilation hashes checked against the real Node implementation, without hook activation.
+#![cfg(unix)]
 
 #[path = "../build_support.rs"]
 mod build_support;

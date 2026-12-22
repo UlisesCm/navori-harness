@@ -13,12 +13,12 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
-import { expandHookIncludes } from "../render/hook-includes.ts";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { shellSingleQuote } from "../primitives/shell-escape.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { shellSingleQuote } from "../../__tests__/helpers/shell-quote.ts";
 import { acrossShells, shellSensitive } from "./helpers/shells.ts";
 import { sessionStartVars } from "./helpers/session-start-vars.ts";
-import { PROGRESS_SOFT_CAP_BYTES } from "../assets/doc-budgets.ts";
+import { PROGRESS_SOFT_CAP_BYTES } from "../../../scripts/doc-budgets.ts";
 import type { HookShell } from "./helpers/shells.ts";
 
 /** The hook consumes state on disk and builds the context with shell `printf`/glob expansion (#391). */

@@ -35,7 +35,7 @@ pub const LOCKFILES: [&str; 5] = [
 pub(super) const SCOPED_GATE: &str = "scoped";
 
 /// `PROGRESS_DIRS` (`primitives/progress-dirs.ts`).
-const PROGRESS_DIRS: [&str; 4] = [
+pub(super) const PROGRESS_DIRS: [&str; 4] = [
     ".claude/progress/",
     ".codex/progress/",
     ".navori/state/",
@@ -76,6 +76,45 @@ pub fn evidence_identity(cwd: &Path, gate: &str) -> Result<EvidenceIdentity, Unm
         gate: sha256(gate.as_bytes()),
         inputs: sha256(payload.as_bytes()),
     })
+}
+
+/// Why a branch's `qualityGate.full` is not the base's (#2110).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateMismatch {
+    /// The branch did not touch the gate; the base moved after the fork. Updating the branch fixes it.
+    BaseMoved,
+    /// The branch itself changed or removed the gate: only the owner merges that.
+    BranchChanged,
+}
+
+/// The gate a full receipt proves (#2110): the base's. `base` and `fork` are `qualityGate.full` at
+/// the base tip and at the fork point (`None` when absent), `working` the branch's. A base without
+/// a gate leaves the branch's to govern (a PR may add one); equal gates are the same gate; any
+/// other difference is a [`GateMismatch`], told apart by whether the branch still has the fork
+/// point's gate. `fork` is only called on a difference; its error (an unreadable fork) is the
+/// caller's. Blank text counts as no gate.
+///
+/// # Errors
+/// `E` from `fork`.
+pub fn governing_full_gate<E>(
+    base: Option<&str>,
+    working: &str,
+    fork: impl FnOnce() -> Result<Option<String>, E>,
+) -> Result<Result<String, GateMismatch>, E> {
+    let text = |gate: Option<&str>| match gate {
+        Some(gate) if !js_trim(gate).is_empty() => gate.to_owned(),
+        _ => String::new(),
+    };
+    let base = text(base);
+    let working = text(Some(working));
+    if base.is_empty() || base == working {
+        return Ok(Ok(working));
+    }
+    Ok(Err(if text(fork()?.as_deref()) == working {
+        GateMismatch::BaseMoved
+    } else {
+        GateMismatch::BranchChanged
+    }))
 }
 
 /// One `drift` entry.
@@ -520,7 +559,13 @@ pub(super) fn read_receipt(path: &str) -> Step<Receipt> {
         return Err(Stop::Message("receipt is absent".into()));
     }
     let bytes = std::fs::read(path).map_err(|_| Stop::Unmodeled)?;
-    let text = String::from_utf8(bytes).map_err(|_| Stop::Unmodeled)?;
+    parse_receipt(&bytes)
+}
+
+/// `readReceiptFile`'s parsing half, over bytes the caller already read (so it can hash the very
+/// bytes it parses).
+pub(super) fn parse_receipt(bytes: &[u8]) -> Step<Receipt> {
+    let text = String::from_utf8(bytes.to_vec()).map_err(|_| Stop::Unmodeled)?;
     let mut lines = text.split('\n');
     let malformed = || Stop::Message("receipt is malformed".into());
     let first = lines.next().unwrap_or_default();
@@ -669,7 +714,9 @@ fn check(options: &CheckOptions<'_>, write: bool) -> Step<ReceiptResult> {
     let mut stale = Vec::new();
     if header.version == 2.0 {
         let identity = evidence_identity(Path::new(cwd), options.gate)?;
-        if header.gate.as_deref() != Some(identity.gate.as_str()) {
+        // A `ci` receipt ran no local gate: CI decides its gate on the head (#2145).
+        let ci = header.gate.as_deref() == Some(CI_GATE);
+        if !ci && header.gate.as_deref() != Some(identity.gate.as_str()) {
             stale.push("gate");
         }
         if header.inputs.as_deref() != Some(identity.inputs.as_str()) {
@@ -736,6 +783,47 @@ mod tests {
 
     use super::*;
 
+    // Divergence: receipt-sign-requires-green-full
+    #[test]
+    fn governing_full_gate_follows_the_base() {
+        let gov = |base: Option<&str>, working: &str, fork: Option<&str>| {
+            governing_full_gate::<()>(base, working, || Ok(fork.map(str::to_owned)))
+                .expect("fork reads")
+        };
+        // No base gate (absent or blank): the branch's governs, a PR may add one.
+        assert_eq!(gov(None, "bun check", None), Ok("bun check".into()));
+        assert_eq!(gov(Some(" \n"), "bun check", None), Ok("bun check".into()));
+        assert_eq!(gov(None, "", None), Ok(String::new()));
+        // Equal gates.
+        assert_eq!(
+            gov(Some("bun check"), "bun check", None),
+            Ok("bun check".into())
+        );
+        // The base moved, the branch kept the fork's gate.
+        assert_eq!(
+            gov(Some("bun check && x"), "bun check", Some("bun check")),
+            Err(GateMismatch::BaseMoved)
+        );
+        // The branch changed or removed it.
+        assert_eq!(
+            gov(Some("bun check"), "true", Some("bun check")),
+            Err(GateMismatch::BranchChanged)
+        );
+        assert_eq!(
+            gov(Some("bun check"), "", Some("bun check")),
+            Err(GateMismatch::BranchChanged)
+        );
+        // The fork had none and the base added one: the branch is behind it.
+        assert_eq!(
+            gov(Some("bun check"), "", None),
+            Err(GateMismatch::BaseMoved)
+        );
+        // An unreadable fork is the caller's error; equal gates never ask for it.
+        let fails = governing_full_gate(Some("a"), "b", || Err::<Option<String>, _>("boom"));
+        assert_eq!(fails, Err("boom"));
+        assert!(governing_full_gate(Some("a"), "a", || Err::<Option<String>, _>("boom")).is_ok());
+    }
+
     #[test]
     fn raw_records_follow_the_ts_pattern() {
         assert!(raw_record(":100644 100644 abc def M").is_some());
@@ -771,6 +859,54 @@ mod tests {
             env: &repo.env,
         })
         .expect("modeled")
+    }
+
+    /// `check_receipt` with a v2 receipt whose header carries `gate` and the fixture's inputs.
+    fn receipt_check_v2(repo: &Repo, gate: &str) -> ReceiptResult {
+        let blob = repo.git(&["hash-object", "a.txt"]);
+        let inputs = evidence_identity(Path::new(&repo.cwd), "true")
+            .expect("identity")
+            .inputs;
+        let state = format!("{}/{DIR}", repo.cwd);
+        std::fs::write(
+            format!("{state}/receipt.txt"),
+            format!(
+                "# navori-receipt v2 feature=f base=main gate={gate} inputs={inputs}\n{blob}  a.txt\n"
+            ),
+        )
+        .expect("receipt");
+        check_receipt(&CheckOptions {
+            cwd: &repo.cwd,
+            process_cwd: &repo.cwd,
+            feature: "f",
+            target: "main",
+            dir: DIR,
+            gate: "true",
+            include_consumed: false,
+            deadline: None,
+            current_content: None,
+            runner: &RealRunner,
+            env: &repo.env,
+        })
+        .expect("modeled")
+    }
+
+    // Divergence: receipt-ci-gate-fresh
+    /// #2145: a `gate=ci` receipt proves no local gate, so it is not compared with the hash of
+    /// `qualityGate.full`; CI decides its gate on the head. A `scoped` one still is.
+    #[test]
+    fn receipt_check_a_ci_receipt_is_fresh_and_a_scoped_one_is_stale() {
+        let repo = Repo::new("receipt-ci");
+        let ci = receipt_check_v2(&repo, CI_GATE);
+        assert_eq!(
+            (ci.status, ci.fresh, ci.gate_kind),
+            ("ok", true, Some("ci"))
+        );
+        let scoped = receipt_check_v2(&repo, SCOPED_GATE);
+        assert!(!scoped.fresh);
+        assert_eq!(scoped.stale, vec!["gate"]);
+        let full = receipt_check_v2(&repo, &sha256(b"true"));
+        assert_eq!((full.fresh, full.gate_kind), (true, Some("full")));
     }
 
     #[test]

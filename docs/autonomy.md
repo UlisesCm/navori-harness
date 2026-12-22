@@ -20,19 +20,29 @@ about gaps in it (see "Merge and director log, E3").
   "mergeMethod": "merge",            // "merge" | "squash" | "rebase"; default "merge"
   "delivery": "pr",                  // "commit" | "pr" | "merge"; default "pr" (see "Delivery")
   "knownReds": [
-    { "workflow": "CI", "job": "e2e-macos", "issue": 1234, "expires": "2026-12-31" }
+    { "workflow": "CI", "job": "e2e-macos", "issue": 1234, "expires": "2026-12-31" },
+    { "job": "Workers Builds: my-app", "issue": 1240, "expires": "2026-12-31" }
   ]
 }
 ```
 
 - Any invalid value fails and names its key path, for example `autonomy.mode`.
+- `knownReds[].workflow` is optional (spec 0081). Leave it out for a check that has no workflow: a
+  check run posted by a GitHub app (for example Cloudflare's "Workers Builds") or a commit status.
+  Such an entry tolerates only a red check with no workflow and that exact name; an entry with
+  `workflow` never tolerates a check without one, and the other way round. When present, `workflow`
+  must be a non-empty string (`""` and `null` fail). The residual: any workflow-less check with that
+  exact name is tolerated, whichever app posts it; the open issue and the expiry still apply. Entries
+  with `workflow` are read like the others. A 0.13.1 binary requires `workflow`, so it reads such a
+  config as invalid and refuses the merge; it never misreads it.
 - `off`: nothing is granted. Without the key, render and behaviour are unchanged.
 - `routine`: accepted and validated, but in E1 it grants nothing beyond `off`. Its Pi extension
   behaviour belongs to Spec 0065 and is not shipped here.
 - `orchestrated`: the permission overlay (see "Permission overlay") and `navori merge` (E3, see
   below) act on this level.
 - The effective level is the consented level while consent is `Valid`. Otherwise it is `off`
-  (`crates/navori-core/src/autonomy/consent.rs:263-264` for the level check, `:290-297` for the valid result).
+  (`effective` in `crates/navori-core/src/autonomy/consent.rs:585`; the level and policy checks are in
+  `check_policy`, `:462`).
 
 ## Delivery
 
@@ -54,6 +64,11 @@ command passes an explicit `--base` equal to `prTarget`, targets the own repo (n
 no `--head`) and has no segment that changes the cwd or the repo. A PR opened ready still needs
 the full gate green. Anything else asks, and a subagent always asks.
 
+A first segment `cd <path> &&` is accepted only when the path is absolute and literal (no quotes,
+`$`, backtick, backslash, `~` or `..`) and its canonical form is the canonical form of an entry of
+`git worktree list --porcelain` run from the hook's cwd. The gates are then probed in that directory.
+A relative path, another repo, a `cd` later in the chain or `cd -` asks.
+
 In every engine, `guard-destructive` blocks a push to `main`, and a push with no refspec or with
 `HEAD` while the current branch is `main` or the base branch (reason `push-base`).
 
@@ -67,11 +82,6 @@ level 0/1 PR from the direct route qualifies once its background review is seale
 reports to the director, which runs its second review and merges with `navori merge` (see "Merge
 and director log, E3"). There is no merge without the director.
 
-The consent hash covers `delivery` only when the key declares it (`hash_autonomy`,
-`crates/navori-core/src/autonomy/mod.rs:424`): consents given before the key existed keep their
-hash. Declaring it, or changing it, makes the consent `Stale` until `navori autonomy consent` runs
-again.
-
 ## Repo identity
 
 `repoId = sha256(realpath(git common dir) + "\n" + normalised origin remote)[..16]`.
@@ -82,26 +92,48 @@ again.
 
 ## Consent
 
-Store: `~/.navori/autonomy/<repoId>/consent.json`.
+Store: `~/.navori/autonomy/<repoId>/consent.v2.json` (`crates/navori-core/src/autonomy/consent.rs:39`),
+schema 2:
 
 ```json
-{ "v": 1, "repo": { "commonDir": "...", "remote": "github.com/owner/name" },
-  "level": "orchestrated", "directorCheckout": "/abs/main/checkout",
-  "hashes": { "autonomy": "...", "knownReds": "...", "flightRules": "...", "binary": "..." },
+{ "v": 2, "repo": { "commonDir": "...", "remote": "github.com/owner/name" },
+  "level": "orchestrated", "directorCheckout": "/abs/main/checkout", "navoriVersion": "0.13.2",
+  "policy": {
+    "integrationBranches": ["dev"],
+    "directorRules": { "merge-integration": "sha256 of the rule text" },
+    "ownerFloor": { "main": "sha256 of the rule text" },
+    "knownReds": { "dev": [ { "workflow": "CI", "job": "e2e-macos", "expires": "2026-12-31" } ] }
+  },
   "at": "2026-12-04T...Z" }
 ```
 
-Hashes:
+The consent binds the repo (common dir, remote, main checkout), the navori version and the policy as
+it was consented, as values, not as hashes. `knownReds` is read from `origin/<integration branch>`;
+the local checkout's list does not count. `mergeMethod` and `delivery` do not bind, and `delivery`
+needs no consent.
 
-- `autonomy`: canonical JSON of the `autonomy` subtree without `knownReds`; `delivery` enters it
-  only when declared (see "Delivery").
-- `knownReds`: canonical JSON of the list read from `origin/<integration branch>:navori.config.json`.
-  The `knownReds` in the local checkout does not count.
-- `flightRules`: bytes of `.navori/flight-rules.json`.
-- `binary`: sha256 of the running `navori-rust` executable.
+A checkout is granted only what fits inside the consent. Each component is checked in this order:
 
-Validity: all four hashes match, and the common dir, the remote and the main checkout are the stored
-ones. Otherwise the state is `Stale(component)` and nothing is granted.
+| Component | Checked against | Stale deletes the file |
+|---|---|---|
+| `file` | the file reads as schema 2 | only when malformed, from the main checkout with an identity resolved without degrading; a read error other than not-found (permissions, I/O) never deletes |
+| `remote`, `commonDir` | the origin remote and the git common dir are the stored ones | yes |
+| `checkout` | the main checkout is the stored one | only from the main checkout with an identity resolved without degrading; a linked worktree, or a `git worktree list` that failed, never deletes |
+| `version` | the running navori version is `navoriVersion` | no |
+| `level` | the config level is not below the consented one | only when lowered in the director checkout (the key is declared and the checkout is the main one) |
+| `autonomy` | every `integrationBranches` entry was consented | no |
+| `flightRules` | every class (a) rule was consented with the same text, and the text of each owner floor rule is unchanged; a missing file is narrower, an invalid file is stale | no |
+| `knownReds` | every entry on `origin/<branch>` was consented and does not expire later | no |
+
+Narrowing stays valid: removing or shortening a `knownReds` entry, or removing a flight rule. Form-only
+edits stay valid too: whitespace, a re-dated origin, and the text of a non-floor owner rule. A rule or
+entry that is new, changed, or expires later is wider and grants nothing in the checkout that holds it.
+
+The legacy `consent.json` (schema 1) is never honored. It reads as `Stale(version)`, "consented with an
+earlier navori", nothing deletes it, and `consent` removes it once the v2 file is written.
+
+Accepted risk: the consent binds the navori version, not the bytes. Any build with the same version
+(a dev or branch build, or `NAVORI_RUST_BIN`) inherits the consent. The owner accepted this risk.
 
 Running `navori autonomy consent`:
 
@@ -114,15 +146,43 @@ Running `navori autonomy consent`:
 
 Lowering takes effect at once. `effective()` compares the config level with the consented level on
 every call; a config level below the consented one gives `Stale(level)` and the effective level `off`.
-Raising the level, or any other hash change, gives `Stale` too and needs new consent.
+In the director checkout (the main checkout, with the key declared) a lowered level also deletes the
+consent. In a linked worktree, or with the key missing or invalid in the main checkout, it only pauses:
+nothing is granted for that call and the stored consent is kept. Raising the level, or widening any
+other component, gives `Stale` too and needs new consent.
 
-Stale consent file: `navori autonomy status` deletes it through `reconcile`
-(`crates/navori-cli/src/autonomy.rs:341`). `doctor`, `render` and the hooks do not delete it (no hook
-calls `effective` or `reconcile`). If the deletion fails, the error is reported (exit 1) and the state
-stays `Stale`. A stale file left on disk grants nothing, because `effective()` never reads it as valid.
+Only one consent exists per repo: the last `consent` wins. A build of another navori version reads it
+as `Stale(version)` and keeps the file.
+
+Deletion: `navori autonomy status` and the merge and director role run `reconcile`
+(`crates/navori-cli/src/autonomy.rs:375`, `crates/navori-core/src/autonomy/live.rs:296`), and delete a
+stale consent only when the table above marks it. `doctor` and the hooks never delete it: the native
+comment-draft-confirm hook calls `effective` (read-only, `autonomy_grant` in
+`crates/navori-cli/src/publish_confirm_hook.rs:156`), `doctor` calls `effective` too, and no hook calls
+`reconcile`. If a deletion fails, the error is reported (exit 1) and the state stays `Stale`. A stale
+file left on disk grants nothing, because `effective()` never reads it as valid.
+
+`navori autonomy revoke` deletes the v2 file and the legacy `consent.json` of the repo. Like `consent`,
+it needs an interactive terminal (stdin and stdout) and refuses without one; the Bash tools of Claude
+Code and Pi have neither.
 
 `navori autonomy status` reads the state, shows the effective level and names the component that
-changed.
+changed:
+
+- `consent: stale (<component>): <why>`, then `the stale consent was deleted` when it deleted the file.
+- `consent: not applied here (<component>): <why>`, then `the stored consent is kept` otherwise.
+
+A linked worktree never loses the consent for what it lacks: `.navori/` is gitignored, so a worktree has
+no flight rules file, which is narrower; a branch without the `autonomy` key only pauses it there.
+
+State-change log: `~/.navori/autonomy/<repoId>/consent-log.jsonl`, append-only JSON lines. One line per
+change, written only by the paths that already write: `granted` (`consent`), `revoked` (`revoke`) and
+`deleted` (a `reconcile` that deleted the file, with its `component`). Fields: `at`, `event`,
+`component`, `navoriVersion` and `checkout`, relative to `HOME` as `~/...` (a path outside `HOME` keeps
+only its last component); no absolute path and no remote URL. `effective()` never logs, and a failed
+write never fails `consent`, `revoke` or `status`. The log is informative, not tamper-evident: the
+agent cannot edit the store with a file tool, but a shell can. Read it with
+`navori autonomy status --log`; with no line it prints `no consent state changes recorded`.
 
 ## Flight rules
 
@@ -153,17 +213,21 @@ allow. Without the key nothing is added.
 | Rule | Effect |
 |---|---|
 | deny `Edit(~/.navori/autonomy/**)`, `Write(~/.navori/autonomy/**)` | agents cannot edit the consent store |
-| ask `Bash(navori autonomy consent*)` | consent always asks |
+| ask `Bash(navori autonomy consent*)` | consent always asks; `navori autonomy revoke` also refuses without a terminal (it is not in this overlay) |
 | ask `Bash(gh pr merge*)` | every `gh pr merge`, including `--auto` and `-R`, asks |
 | ask `Edit(/.navori/flight-rules.json)`, `Write(/.navori/flight-rules.json)` | editing flight rules asks |
 | ask `Edit(/navori.config.json)`, `Write(/navori.config.json)` | editing the project config asks |
 | allow `Bash(navori autonomy status*)` | status is read-only |
+| allow `Bash(navori director log*)`, `report*`, `queue add*` and `Bash(navori worktree reclaim*)`, only with `mode: orchestrated` | Claude Code only: the director logs, reports, queues and cleans worktrees without a dialog; `autonomy-guard` refuses them from a subagent. Pi keeps asking for the three writers |
+| ask `Bash(navori director queue resolve*)`, `release*`, only with `mode: orchestrated` | owner-only commands keep asking and also check for a terminal |
 | allow `Bash(gh issue create:*)`, and removed from ask, only with `mode: orchestrated` | creating an issue does not ask at the permission level; the `comment-draft-confirm` hook still runs per call (see below) |
 
 The rules are copied as rendered (`overlay.rs:20-26`), with the leading `/`. Editing
-`.navori/flight-rules.json` invalidates consent through its hash. Editing the `autonomy` key does too.
-Editing other keys of `navori.config.json` does not. The local `knownReds` does not count: the hash
-uses the list on `origin`.
+Editing `.navori/flight-rules.json` or the `autonomy` key invalidates consent only when the edit widens
+what is granted: a new or changed director rule, a changed owner floor rule text, an added integration
+branch or a wider level. In that checkout such an edit grants nothing and does not delete the consent.
+Narrowing either file does not matter. Editing other keys of `navori.config.json` does not. The local
+`knownReds` does not count: the check reads the list on `origin`.
 
 ### Pi file lane
 
@@ -283,8 +347,8 @@ answer, the message starts with `Sin conexion` and nothing is merged.
 
 The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merge.rs`):
 
-1. Role: a valid consent at `orchestrated`, unchanged `knownReds` of the base (`known-reds-hash`),
-   run from the director checkout (`director-checkout`), and a live lease of this session
+1. Role: a valid consent at `orchestrated` (a `knownReds` entry the consent does not cover refuses as
+   `consent`), run from the director checkout (`director-checkout`), and a live lease of this session
    (`director-lease`). The lease is renewed, never taken.
 2. Config: a valid key (`config`).
 3. PR: open, not a draft, not from a fork (`pr-state`). Base is an integration branch
@@ -292,7 +356,11 @@ The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merg
 4. Worktree: exactly one clean linked worktree on the PR head branch, at the PR head (`worktree`).
 5. Review: `review_<feature>.json` is APPROVED and sealed against the PR base (`review`,
    `review-target`, `review-content`).
-6. Receipt: covers the delivery and is ok and not stale (`receipt`).
+6. Receipt: covers the delivery and is ok and not stale (`receipt`). The gate that governs is the
+   base's `qualityGate.full` (`origin/<base>`), never the branch's: a branch that changes its own
+   gate is merged by the owner, and a base that changed its gate after the fork leaves the receipt
+   stale until the branch is updated. A full receipt also needs a green `navori gate full` record
+   on the same bytes; that record is a guard against mistakes, not a security boundary.
 7. Second review: a `second-review` row for this PR and head sha (`second-review`).
 8. Policy: the PR touches neither the flight rules nor the autonomy key (`policy`). The changed
    paths come from git, not from `gh pr view --json files` (capped at 100 files): `git fetch origin
@@ -300,7 +368,8 @@ The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merg
    --no-renames origin/<base>...<sha>`, so both sides of a rename count. A failed fetch, another
    commit or a failed diff refuses.
 9. Checks: every red is an exact, unexpired `knownReds` entry of the base whose issue is open
-   (`red-outside-known-reds`, `red-expired`, `red-issue-closed`). Pending checks (`pending-checks`)
+   (`red-outside-known-reds`, `red-expired`, `red-issue-closed`). A refusal names the check as
+   `workflow/job`, or by its job alone when it has no workflow. Pending checks (`pending-checks`)
    and a PR with no checks (`no-checks`) refuse. So does a list of 100 checks or more
    (`checks-unreadable`): `gh pr view` pages `statusCheckRollup`, and a red could be past the page.
 
@@ -347,7 +416,7 @@ The permission overlay allows `Bash(navori merge:*)` only under `mode: orchestra
 - a layer other than the project file (a preset) declares `autonomy`, which is ignored;
 - a user settings file keeps `gh issue create` in `permissions.ask`, so it keeps asking;
 - `crossSessionInbound` is `hold` or `refuse`, so the work sessions' reports do not reach the director;
-- the consent is stale, and grants nothing until `navori autonomy consent` runs again;
+- the consent grants nothing in this checkout (stale or wider than consented);
 - the flight rules are missing or invalid;
 - Pi's render is pending: the manifest or the extension lacks the autonomy file lane (only when
   `engines` lists `pi`).
@@ -385,14 +454,22 @@ the director checkout and a live lease of this session.
 - `navori director release`: owner only, needs a terminal. It releases the lease after a y/n answer.
   It prints `Released the director lease.` or `There was no director lease.`
 
-The permission overlay, under `mode: orchestrated`, allows only the commands that read:
-`Bash(navori director status*)`, `Bash(navori director inbox*)` and `Bash(navori director verify*)`.
-The ones that write stay in `ask`: `log`, `queue add`, `report`, `queue resolve` and `release`.
-`queue resolve` and `release` also check for a terminal themselves.
+The permission overlay, under `mode: orchestrated`, allows on Claude Code the commands that read
+(`status`, `inbox`, `verify`) and the director's writers `log`, `report` and `queue add` (spec 0082
+R4). `queue resolve` and `release` stay in `ask` and also check for a terminal themselves. Pi keeps
+asking for the three writers.
 
 `autonomy-guard` denies every `navori director` call from a subagent (a hook input with `agent_id`)
-except `inbox`, with the rule `merge-from-agent`. A subagent inherits the director's session id, so
-without this it could write the director's second review and `navori merge` would accept it. The
+except `inbox`, and `navori worktree reclaim`, with the rule `merge-from-agent`. A subagent inherits
+the director's session id, so without this it could write the director's second review and
+`navori merge` would accept it.
+
+Accepted limit (spec 0082 R4, chosen by the owner): the guard is the only barrier between a subagent
+and the director's writers. It protects against a subagent's mistake, not against one that evades the
+hook on purpose (`sh -c`, a script file) or an engine without the hook (Codex). It also relies on
+the host sending `agent_id`: Claude Code does since 2.1.69, and `navori doctor` warns in orchestrated
+mode when the `claude` on PATH is older (other machines and IDE hosts are not checked). A host that
+stops sending `agent_id` is not detected. The
 program may be named with a path (`/abs/navori`, `./target/debug/navori-rust`); a program word that
 starts with `$` before `merge` or `director` asks, because the hook cannot read it.
 

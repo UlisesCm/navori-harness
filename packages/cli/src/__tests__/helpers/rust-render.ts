@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { getPluginAssetsRoot } from "../../lib/render/bundled-assets.ts";
+import { getPluginAssetsRoot } from "./asset-roots.ts";
 import { renderWithRust, type RenderRun } from "./rust-bin.ts";
 
 /**

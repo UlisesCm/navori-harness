@@ -10,10 +10,10 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use navori_core::gate::cache::{ProbeMode, probe_env};
+use navori_core::platform::{fsmeta, proc};
 use navori_hooks::hooks::quality_gate_pre_commit::{
     self as quality_gate, Context, Gate, GateRun, Rendered, Step, after_foreign, after_gate,
 };
@@ -57,37 +57,22 @@ fn env_text<'e>(env: &'e [(OsString, OsString)], name: &str) -> Option<&'e OsStr
     prepare::env_value(env, name)
 }
 
-/// One `PATH` entry joined to `dir` (an empty entry is the working directory).
-fn entries<'p>(path: &'p OsStr, dir: &'p str) -> impl Iterator<Item = PathBuf> + 'p {
-    std::env::split_paths(path).map(move |entry| {
-        if entry.as_os_str().is_empty() {
-            PathBuf::from(dir)
-        } else if entry.is_absolute() {
-            entry
-        } else {
-            Path::new(dir).join(entry)
-        }
-    })
-}
-
 fn executable(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && fsmeta::is_executable(&meta).unwrap_or(true))
 }
 
-/// The program Bash runs for `name` from `dir`: the first executable along `PATH`.
+/// The program Bash runs for `name` from `dir`: the first executable along `PATH` (with the
+/// `PATHEXT` extensions on Windows).
 pub(crate) fn resolve(env: &[(OsString, OsString)], name: &str, dir: &str) -> Option<PathBuf> {
-    let path = env_text(env, "PATH")?;
-    entries(path, dir)
-        .map(|d| d.join(name))
-        .find(|c| executable(c))
+    proc::resolve_program(env, Path::new(dir), name)
 }
 
 /// `command -v name` for a name without `/` and no function or builtin: any non-directory
-/// file along `PATH` from `dir`.
+/// file along `PATH` from `dir` (with the `PATHEXT` extensions on Windows).
 pub(crate) fn on_path(env: &[(OsString, OsString)], name: &str, dir: &str) -> bool {
-    env_text(env, "PATH").is_some_and(|path| {
-        entries(path, dir).any(|d| fs::metadata(d.join(name)).is_ok_and(|meta| !meta.is_dir()))
-    })
+    proc::candidates(env, Path::new(dir), name, proc::EmptyEntry::Cwd)
+        .any(|candidate| fs::metadata(candidate).is_ok_and(|meta| !meta.is_dir()))
 }
 
 impl SystemGate<'_> {

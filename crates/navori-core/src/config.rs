@@ -44,6 +44,33 @@ impl Config {
         Lang::resolve(string_at(&self.data, "language").as_deref())
     }
 
+    /// `project.platforms`: the OSes the harness is rendered for, empty when the key is absent.
+    #[must_use]
+    pub fn platforms(&self) -> Vec<String> {
+        let JsValue::Object(root) = &self.data else {
+            return Vec::new();
+        };
+        let Some(JsValue::Object(project)) = root.get("project") else {
+            return Vec::new();
+        };
+        match project.get("platforms") {
+            Some(JsValue::Array(items)) => items
+                .iter()
+                .filter_map(|item| match item {
+                    JsValue::String(text) => text.to_rust(),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether `project.platforms` lists `win32`, the opt-in of the Windows harness.
+    #[must_use]
+    pub fn win32(&self) -> bool {
+        self.platforms().iter().any(|os| os == "win32")
+    }
+
     /// `config.harnessVersion`, the anti-rollback floor.
     #[must_use]
     pub fn harness_version(&self) -> Option<String> {
@@ -381,6 +408,31 @@ pub fn reuse_green(data: &JsValue) -> bool {
         return true;
     };
     gate.get("reuseGreen") != Some(&JsValue::Bool(false))
+}
+
+/// `qualityGate.full` is present but not text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotText;
+
+/// `qualityGate.full` of a parsed config: `Ok(None)` when the config, `qualityGate` or `full` is
+/// absent or null, the text as written (blank included) when it is a string, and [`NotText`] for
+/// any other type or a string Rust cannot represent.
+///
+/// # Errors
+/// [`NotText`] as described above.
+pub fn full_gate(data: &JsValue) -> Result<Option<String>, NotText> {
+    let JsValue::Object(root) = data else {
+        return Err(NotText);
+    };
+    match root.get("qualityGate") {
+        None | Some(JsValue::Undefined | JsValue::Null) => Ok(None),
+        Some(JsValue::Object(gates)) => match gates.get("full") {
+            None | Some(JsValue::Undefined | JsValue::Null) => Ok(None),
+            Some(JsValue::String(text)) => text.to_rust().map(Some).ok_or(NotText),
+            Some(_) => Err(NotText),
+        },
+        Some(_) => Err(NotText),
+    }
 }
 
 /// One entry of `RETIRED_CONFIG_KEYS`.
@@ -755,7 +807,7 @@ mod unknown_keys {
             // about them. They stay out of the schema below like `autonomy`: the render reads
             // them raw and handles an invalid value itself.
             ("codex", &rule(&["sandboxMode"])),
-            ("permissions", &rule(&["denySecretReads"])),
+            ("permissions", &rule(&["denySecretReads", "allow", "ask"])),
             (
                 "project",
                 &Rule {
@@ -780,6 +832,7 @@ mod unknown_keys {
                         "extraLibraries",
                         "libraryMigrations",
                         "codeLanguage",
+                        "platforms",
                     ])
                 },
             ),
@@ -1315,6 +1368,9 @@ mod schema {
             .optional("extraLibraries", non_empty_strings)?
             .defaulted("libraryMigrations", empty_array(), library_migrations)?
             .optional("codeLanguage", string)?
+            .optional("platforms", |v| {
+                array_of(v, |item| one_of(item, &["darwin", "linux", "win32"]))
+            })?
             .passthrough())
     }
 

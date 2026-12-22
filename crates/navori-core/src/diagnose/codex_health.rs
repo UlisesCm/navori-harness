@@ -10,9 +10,9 @@
 //!
 //! Every spot where the TS throws, or where Rust cannot tell what the TS would read, answers
 //! [`Unmodeled`] so the caller delegates before any output: a `config.toml` or `hooks` directory
-//! that cannot be read, a non-UTF-8 name, a plugin that declares hooks, a `HOME` Node resolves
-//! differently, and a machine-global `config.toml` the TOML parser
-//! of this crate and the TS's might read differently ([`read_codex_home_config`]).
+//! that cannot be read, a non-UTF-8 name, a plugin that declares hooks and a `HOME` Node resolves
+//! differently. A machine-global `config.toml` that cannot be read reads as absent, so untrusted
+//! ([`read_home_config`]).
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -23,12 +23,15 @@ use regex::Regex;
 use crate::config::Config;
 use crate::diagnose::health::{Unmodeled, configured_engines};
 use crate::js_json::JsValue;
+use crate::platform::fsmeta;
 use crate::posix::{self, js_trim};
 use crate::process::{Env, ProcessRunner, Request};
 use crate::render::codex_engine::MIN_CODEX_VERSION;
 use crate::render::codex_hooks::{ResolvedCodexHook, resolve_codex_hooks};
 use crate::render::codex_profile::{ProfileRow, ProfileRowOrigin, project_codex_profiles};
-use crate::render::codex_trust::{CodexTrustState, TrustStatus, trust_state_from};
+use crate::render::codex_trust::{
+    CodexTrustState, TrustStatus, read_home_config, trust_state_from,
+};
 use crate::render::harness_plan::resolve_harness_plan;
 use crate::render::plugins::PluginsLoadResult;
 use crate::render::presets::load_preset;
@@ -120,7 +123,7 @@ pub(crate) fn codex_home(env: &Env) -> Result<Result<String, String>, Unmodeled>
         .map(|(_, value)| value.to_str().ok_or(Unmodeled))
         .transpose()?;
     if let Some(dir) = value.filter(|dir| !dir.is_empty()) {
-        return Ok(if dir.starts_with('/') {
+        return Ok(if crate::posix::is_absolute(dir) {
             Ok(dir.to_owned())
         } else {
             Err(format!(
@@ -138,35 +141,6 @@ pub(crate) fn codex_home(env: &Env) -> Result<Result<String, String>, Unmodeled>
         )),
         Err(Stop::Delegate(_)) => Err(Unmodeled),
     }
-}
-
-/// `readCodexHomeConfig(path)`: `Ok(None)` for a file that is absent, unreadable or that no
-/// parser reads (every hook is then `Untrusted`).
-///
-/// # Errors
-/// [`Unmodeled`] for a file whose TOML this crate's parser and the TS's (`smol-toml`) may read
-/// differently: it parses here but holds a construct only one of them takes, or it does not parse
-/// here. `codex_trust_toml_parity.rs` pins the classes against the TS.
-pub fn read_codex_home_config(path: &Path) -> Result<Option<toml::Table>, Unmodeled> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return Ok(None);
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    match text.parse::<toml::Table>() {
-        Ok(table) if home_config_is_unambiguous(&text) => Ok(Some(table)),
-        _ => Err(Unmodeled),
-    }
-}
-
-/// Whether the TS's TOML reader and this crate's agree on a text this crate parses. They read the
-/// same on every class `codex_trust_toml_parity.rs` pins (dates, dotted, quoted and literal keys,
-/// duplicate tables, inline tables, a BOM, non-UTF-8 bytes) but one: a leap second (`23:59:60`)
-/// parses here and `smol-toml` rejects it, which would turn an untrusted project into a trusted
-/// one. Any `:60` time delegates, wherever it sits in the file.
-fn home_config_is_unambiguous(text: &str) -> bool {
-    static LEAP_SECOND: LazyLock<Option<Regex>> =
-        LazyLock::new(|| Regex::new(r"[0-9]{2}:[0-9]{2}:60").ok());
-    LEAP_SECOND.as_ref().is_some_and(|re| !re.is_match(text))
 }
 
 /// `scanCodexHealth(cwd, config)`: `Ok(None)` unless the config enables `codex` and `.codex/`
@@ -217,11 +191,10 @@ pub fn scan_codex_health(
     let mut hooks_not_executable = Vec::new();
     for name in &hook_scripts {
         // `statSync` failing skips the file rather than guess.
-        if let Ok(meta) = std::fs::metadata(hooks_dir.join(name)) {
-            use std::os::unix::fs::PermissionsExt as _;
-            if meta.permissions().mode() & 0o111 == 0 {
-                hooks_not_executable.push(format!(".codex/hooks/{name}"));
-            }
+        if let Ok(meta) = std::fs::metadata(hooks_dir.join(name))
+            && fsmeta::is_executable(&meta) == Some(false)
+        {
+            hooks_not_executable.push(format!(".codex/hooks/{name}"));
         }
     }
 
@@ -246,8 +219,7 @@ pub fn scan_codex_health(
     let toml_text = posix::join(&[cwd_text, ".codex", "config.toml"]);
     let (trust, trust_read_error) = match codex_home(env)? {
         Ok(home) => {
-            let home_config =
-                read_codex_home_config(Path::new(&posix::join(&[&home, "config.toml"])))?;
+            let home_config = read_home_config(Path::new(&posix::join(&[&home, "config.toml"])));
             let state = trust_state_from(home_config.as_ref(), &root, &toml_text, &hooks, "")
                 .ok_or(Unmodeled)?;
             (state, None)
@@ -418,7 +390,7 @@ impl Probe<'_> {
             if !Path::new(&toml_path).exists() {
                 continue;
             }
-            let home_config = read_codex_home_config(Path::new(&home_config_path))?;
+            let home_config = read_home_config(Path::new(&home_config_path));
             let state = trust_state_from(home_config.as_ref(), path, &toml_path, hooks, "")
                 .ok_or(Unmodeled)?;
             for hook in state.hooks {
@@ -502,8 +474,18 @@ fn scan_stale_codex_models(
 
 #[cfg(test)]
 mod tests {
+    #![cfg_attr(
+        not(unix),
+        allow(
+            unused_imports,
+            dead_code,
+            reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+        )
+    )]
     use std::ffi::OsString;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
+    #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt as _;
     use std::path::PathBuf;
     use std::process::ExitStatus;
@@ -557,7 +539,9 @@ mod tests {
         calls: Mutex<Vec<String>>,
     }
 
+    #[cfg(unix)]
     impl ProcessRunner for Scripted {
+        #[cfg(unix)]
         fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
             if let Ok(mut calls) = self.calls.lock() {
                 calls.push(format!("{} {}", request.program, request.args.join(" ")));
@@ -583,6 +567,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn scan(
         project: &Temp,
         home: &Temp,
@@ -621,6 +606,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn a_failed_worktree_listing_is_modeled_as_a_scan_error() -> Result<(), Unmodeled> {
         let (project, home) = (Temp::new(), Temp::new());
@@ -638,6 +624,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn only_a_codex_repo_with_a_codex_directory_is_scanned() {
         let (project, home) = (Temp::new(), Temp::new());
@@ -665,6 +652,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn marker_balance_exec_bit_and_trust_flip_their_findings() -> Result<(), Unmodeled> {
         let (project, home) = (Temp::new(), Temp::new());
@@ -696,6 +684,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn the_codex_version_is_checked_against_the_minimum_and_the_last_verified()
     -> Result<(), Unmodeled> {
@@ -725,6 +714,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn a_relative_codex_home_degrades_without_flipping_the_trust() -> Result<(), Unmodeled> {
         let (project, home) = (Temp::new(), Temp::new());
@@ -751,6 +741,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn untracked_hooks_are_reported_only_inside_a_work_tree() -> Result<(), Unmodeled> {
         let (project, home) = (Temp::new(), Temp::new());

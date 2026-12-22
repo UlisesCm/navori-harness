@@ -2,6 +2,8 @@
 //! locale and with non-ASCII paths, `HOME` falls back to the passwd entry, and `add` / `remove`
 //! refresh the registry name instead of stopping. Every case runs in its own temp HOME.
 
+#![cfg(unix)]
+// a Windows host refuses a repo without `project.platforms` win32 (69), pinned by win32_gate (#2095)
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

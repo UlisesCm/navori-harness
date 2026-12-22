@@ -1,6 +1,6 @@
-// navori:managed-file id="pi-extension" hash="b5f1d494d5921afddf0b67f1e07eb586d6de12d6231ccf97eca03e6b3387c9bc"
+// navori:managed-file id="pi-extension" hash="826cba07751cd7edb513993e477a832580e3df144f5d388651fefeedc79de43b"
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
@@ -248,6 +248,37 @@ function holdsFeature(checkout: string, feature: string): boolean {
   return ["workplan_" + feature + ".json", "impl_" + feature + ".json", "impl_" + feature + ".md",
     "review_" + feature + ".json", "review_" + feature + ".md"].some((name) => existsSync(join(checkout, HANDOFF_DIR, name)));
 }
+/** Physical path of the worktree the checkout's impl handoff registers (json "worktree", md "- Worktree:"); undefined when none is readable. */
+function registeredWorktree(checkout: string, feature: string): string | undefined {
+  try {
+    const json = join(checkout, HANDOFF_DIR, "impl_" + feature + ".json");
+    if (existsSync(json)) {
+      const parsed: unknown = JSON.parse(readFileSync(json, "utf8"));
+      return isRecord(parsed) && typeof parsed.worktree === "string" ? realPath(parsed.worktree) : undefined;
+    }
+    const md = join(checkout, HANDOFF_DIR, "impl_" + feature + ".md");
+    if (!existsSync(md)) return undefined;
+    const path = /^- Worktree: (\/[^\n]+)$/m.exec(readFileSync(md, "utf8"))?.[1]?.trim();
+    return path ? realPath(path) : undefined;
+  } catch { return undefined; }
+}
+/**
+ * Moves every <kind>_<feature>.* file of the session checkout's handoff dir into worktree's (#2159). Refuses, moving
+ * nothing, when any of them already exists there; a rename never copies, so no second copy is left behind.
+ */
+function moveFeatureState(checkout: string, worktree: string, feature: string): void {
+  const from = join(checkout, HANDOFF_DIR);
+  const to = join(worktree, HANDOFF_DIR);
+  const own = (name: string): boolean => /^[a-z]+_/.test(name) && name.startsWith(feature + ".", name.indexOf("_") + 1);
+  const names = readdirSync(from).filter((name) => own(name));
+  const clash = names.filter((name) => existsSync(join(to, name)));
+  if (clash.length) {
+    throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree " + worktree
+      + " (" + clash.join(", ") + "); the session checkout's copy is extra: archive it, or start the session in the worktree");
+  }
+  mkdirSync(to, { recursive: true });
+  for (const name of names) renameSync(join(from, name), join(to, name));
+}
 /**
  * Linked worktrees under .claude/worktrees that git itself ties to this checkout's repository, proven by the two-way
  * link it keeps: the worktree's .git file names <root>/.git/worktrees/<id>, whose gitdir names that .git file back.
@@ -312,6 +343,13 @@ function featureCheckout(cwd: string, feature: string): string {
     if (owners.length) {
       throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree "
         + owners.join(", ") + "; the session checkout's copy is extra: archive it, or start the session in the worktree");
+    }
+    // #2159: a child working in the registered worktree seals its review there, so the feature's state moves there
+    // once and is created, validated and sealed in that one directory from then on.
+    const registered = registeredWorktree(cwd, feature);
+    if (registered && linkedWorktrees(cwd).includes(registered)) {
+      moveFeatureState(cwd, registered, feature);
+      return registered;
     }
     return cwd;
   }
@@ -1857,6 +1895,42 @@ export default function (pi: ExtensionAPI): void {
         hasUI: ctx.hasUI === true }, ctx.signal);
       if (bridged.block !== undefined) return { block: true, reason: bridged.block };
       asks = bridged.asks;
+      // Autonomy key (spec 0073): the overlay's Edit/Write rules, checked on the path Pi will write. Fails closed.
+      if (event.toolName === "edit" || event.toolName === "write") {
+        try {
+          const autonomyRules: unknown = {"deny":["Edit(~/.navori/autonomy/**)","Write(~/.navori/autonomy/**)"],"ask":["Edit(/.navori/flight-rules.json)","Write(/.navori/flight-rules.json)","Edit(/navori.config.json)","Write(/navori.config.json)"]};
+          if (!isRecord(autonomyRules) || !Array.isArray(autonomyRules.deny) || !Array.isArray(autonomyRules.ask)) throw new Error("malformed autonomy file rules");
+          const autonomyInput: unknown = event.input;
+          const autonomyGiven = isRecord(autonomyInput) ? (typeof autonomyInput.path === "string" ? autonomyInput.path : typeof autonomyInput.file_path === "string" ? autonomyInput.file_path : "") : "";
+          if (autonomyGiven.length === 0) throw new Error("no path");
+          // Pi's order: @ strip, unicode spaces, ~, then file:// (fileURLToPath via dynamic import; a failure blocks).
+          const autonomyExpanded = laneExpand(autonomyGiven);
+          const autonomyExpand = autonomyExpanded.startsWith("file://") ? (await import("node:url")).fileURLToPath(autonomyExpanded) : autonomyExpanded;
+          // `..` is resolved textually (resolve), as Pi does, BEFORE links are followed.
+          const autonomyResolved = laneReal(resolve(ctx.cwd, autonomyExpand));
+          const autonomyTarget = autonomyResolved.normalize("NFC").toLowerCase();
+          const autonomyHome = process.env.HOME || process.env.USERPROFILE || "";
+          const autonomyMatches = (rule: unknown): boolean => {
+            const parsed = typeof rule === "string" ? /^(Edit|Write)\((.+)\)$/.exec(rule) : null;
+            if (!parsed || parsed[1] === undefined || parsed[2] === undefined) throw new Error("unknown autonomy file rule shape: " + JSON.stringify(rule) + "; re-render with navori render --apply");
+            if (parsed[1].toLowerCase() !== event.toolName) return false;
+            const pattern = parsed[2];
+            if (pattern.startsWith("~/") && pattern.endsWith("/**") && !pattern.slice(2, -3).includes("*")) {
+              if (!autonomyHome) throw new Error("HOME is not set");
+              const rel = relative(laneReal(resolve(join(autonomyHome, pattern.slice(2, -3)))).normalize("NFC").toLowerCase(), autonomyTarget);
+              return rel === "" || !(rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel));
+            }
+            if (pattern.startsWith("/") && !pattern.includes("*")) return laneReal(resolve(ctx.cwd, pattern.slice(1))).normalize("NFC").toLowerCase() === autonomyTarget;
+            throw new Error("unknown autonomy file rule shape: " + pattern + "; re-render with navori render --apply");
+          };
+          const autonomyDeny = autonomyRules.deny.filter(autonomyMatches);
+          const autonomyAsk = autonomyRules.ask.filter(autonomyMatches);
+          if (autonomyDeny.length) return { block: true, reason: "Navori autonomy block: " + event.toolName + " " + autonomyGiven + " (resolved: " + autonomyResolved + ") matches " + String(autonomyDeny[0]) + ". Do not retry; the user edits this outside the agent." };
+          if (autonomyAsk.length) asks = [...asks, event.toolName + " " + autonomyGiven + " (resolved: " + autonomyResolved + ") matches " + String(autonomyAsk[0]) + " and needs the operator's approval"];
+        } catch (error) {
+          return { block: true, reason: "Navori autonomy block: cannot evaluate the autonomy file rules for " + event.toolName + " (" + (error instanceof Error ? error.message : String(error)) + "), so it is blocked." };
+        }
+      }
       bodyFiles = bridged.bodyFiles;
     }
     if (claim || asks.length) {

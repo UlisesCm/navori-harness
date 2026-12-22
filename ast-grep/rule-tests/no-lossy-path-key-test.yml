@@ -1,0 +1,25 @@
+id: no-lossy-path-key
+valid:
+  - |
+    fn key(root: &Path, abs: &Path) -> String {
+        paths::to_key(abs.strip_prefix(root).unwrap())
+    }
+  - |
+    fn name(path: &Path) -> String {
+        path.file_name().unwrap().to_string_lossy().into_owned()
+    }
+  - |
+    mod tests {
+        fn rel(root: &Path, abs: &Path) -> String {
+            abs.strip_prefix(root).unwrap().to_string_lossy().into_owned()
+        }
+    }
+invalid:
+  - |
+    fn key(root: &Path, abs: &Path) -> String {
+        abs.strip_prefix(root).unwrap().to_string_lossy().into_owned()
+    }
+  - |
+    fn key(root: &Path) -> String {
+        root.join("a").to_string_lossy().into_owned()
+    }

@@ -4,8 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -15,6 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::content_identity::{IDENTITY_EXCLUDES, hex};
 use crate::js_json::JsValue;
 use crate::plan::expected::{Expected, parse_expected};
+use crate::platform::{fsmeta, os_str};
 use crate::process::{Env, ProcessRunner, Request};
 
 /// `FINGERPRINT_VERSION`: the `fp` an evidence line records for the current exclude set.
@@ -306,9 +305,9 @@ pub fn fingerprint_tree(
         let entry = if file_type.is_symlink() {
             std::fs::read_link(&absolute)
                 .ok()
-                .map(|target| ("120000", format.blob(target.as_os_str().as_bytes())))
+                .map(|target| ("120000", format.blob(os_str::to_bytes(target.as_os_str()))))
         } else if file_type.is_file() {
-            let mode = if meta.permissions().mode() & 0o111 != 0 {
+            let mode = if fsmeta::is_executable(&meta).unwrap_or(false) {
                 "100755"
             } else {
                 "100644"
@@ -927,6 +926,67 @@ fn index_coverage(
     })
 }
 
+/// The other checkouts of this repository (`git worktree list`), real paths, `cwd` excluded.
+fn other_checkouts(git: &Git<'_>, cwd: &Path) -> Vec<PathBuf> {
+    let Some(out) = git.run(cwd, &["worktree", "list", "--porcelain"]) else {
+        return Vec::new();
+    };
+    let here = real(cwd);
+    String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .filter_map(|path| real(Path::new(path)))
+        .filter(|path| Some(path) != here.as_ref())
+        .collect()
+}
+
+/// #1625: where the state of `feature` lives when this checkout recorded no run of `id`. Names a
+/// checkout whose evidence log has the criterion, or else the checkouts without an acceptance
+/// index for it (a run there records nothing), with the command to go on. `None` when no other
+/// checkout explains it.
+fn other_checkout_hint(
+    git: &Git<'_>,
+    root: &crate::state_files::StateRoot,
+    feature: &str,
+    id: &str,
+) -> Option<String> {
+    let others = other_checkouts(git, Path::new(&root.cwd));
+    let state = |checkout: &Path| checkout.join(&root.dir);
+    for checkout in &others {
+        let log = state(checkout).join(format!("workplan_{feature}.evidence.jsonl"));
+        let has_run = read_evidence_log(&log)
+            .is_some_and(|lines| lines.iter().any(|l| l.feature == feature && l.id == id));
+        if has_run {
+            return Some(format!(
+                "the run of {id} was recorded in {}, another checkout of this repository: close it there with `navori plan update {feature} --progress {id}=cumplido --cwd {}`",
+                checkout.display(),
+                checkout.display()
+            ));
+        }
+    }
+    let unindexed: Vec<String> = others
+        .iter()
+        .filter(|checkout| {
+            let index = checkout.join(".navori/state/handoffs/acceptance-index");
+            !std::fs::read_to_string(index).is_ok_and(|text| {
+                text.split('\n').any(|line| {
+                    let cols: Vec<&str> = line.split('\t').collect();
+                    cols.get(1) == Some(&feature) && cols.get(2) == Some(&id)
+                })
+            })
+        })
+        .map(|checkout| checkout.display().to_string())
+        .collect();
+    if unindexed.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "a run in another checkout of this repository records nothing there, because it has no acceptance index for {feature}: {}. To verify in one of them, copy workplan_{feature}.json into its {} and run `navori plan render {feature} --cwd <that checkout>` before the command",
+        unindexed.join(", "),
+        root.dir
+    ))
+}
+
 /// `VERBATIM_RULE`: why a command run from the host would not match.
 const VERBATIM_RULE: &str = "the hook matches the command verbatim — no pipe, redirection (`2>&1`), env-var prefix, subshell or relative `cd` around it";
 
@@ -1005,6 +1065,10 @@ pub fn validate_evidence(git: &Git<'_>, input: &ValidateInput<'_>) -> Option<Evi
                 "{}\n       ({VERBATIM_RULE}; a wrapped command records nothing. Large repos: the hook computes a tree fingerprint after the run and can be killed mid-way, leaving no line; rerun the command, or check the evidence log exists)",
                 rerun(&tree_root)
             ),
+        };
+        let fix = match other_checkout_hint(git, root, feature, id) {
+            Some(hint) => format!("{fix}\n       {hint}"),
+            None => fix,
         };
         return fail("no run recorded", fix);
     }

@@ -2,7 +2,7 @@
 //! `gh` on `PATH` (a script that answers from files and logs `pr merge`), a local bare origin, a
 //! main checkout that consented, a lease, and a linked worktree whose review and receipt are
 //! produced by the real `navori receipt` commands.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"
@@ -23,10 +23,16 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const SESSION: &str = "session-director";
 
-/// `{mergeMethod}` is filled in by the world.
-fn config(method: &str) -> String {
+/// `{mergeMethod}` is filled in by the world; `ci` is the `qualityGate.ci.untrustedPaths` of a
+/// world whose receipt is signed with `--gate-ran ci`.
+fn config(method: &str, ci: Option<&str>) -> String {
+    let gate = ci.map_or_else(String::new, |untrusted| {
+        format!(
+            r#""qualityGate":{{"fast":"true","full":"true","ci":{{"workflow":".github/workflows/ci.yml","jobs":["checks"],"label":"full","untrustedPaths":[{untrusted}],"hookPaths":["hooks/**"],"hooksCommand":"bun run hooks:replay"}}}},"#
+        )
+    });
     format!(
-        r#"{{"name":"x","version":"1.0.0","harnessVersion":"0.12.2","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es","autonomy":{{"mode":"orchestrated","integrationBranches":["dev"],"mergeMethod":"{method}","knownReds":[{{"workflow":"CI","job":"e2e","issue":7,"expires":"2999-01-01"}}]}}}}"#
+        r#"{{"name":"x","version":"1.0.0","harnessVersion":"0.12.2","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es",{gate}"autonomy":{{"mode":"orchestrated","integrationBranches":["dev"],"mergeMethod":"{method}","knownReds":[{{"workflow":"CI","job":"e2e","issue":7,"expires":"2999-01-01"}},{{"job":"Workers Builds","issue":8,"expires":"2999-01-01"}}]}}}}"#
     )
 }
 
@@ -94,6 +100,16 @@ impl World {
     /// A consenting main checkout on `dev` (pushed to a bare origin), a lease of `SESSION`, a
     /// linked worktree on `feat/x` with a commit, and its sealed APPROVED review and receipt.
     fn new(name: &str, method: &str) -> Result<Self, Box<dyn Error>> {
+        Self::build(name, method, None)
+    }
+
+    /// A world whose receipt is signed with `--gate-ran ci`; `untrusted` is the JSON list of
+    /// `qualityGate.ci.untrustedPaths`.
+    fn with_ci(name: &str, untrusted: &str) -> Result<Self, Box<dyn Error>> {
+        Self::build(name, "merge", Some(untrusted))
+    }
+
+    fn build(name: &str, method: &str, ci: Option<&str>) -> Result<Self, Box<dyn Error>> {
         let root = fs::canonicalize(env!("CARGO_TARGET_TMPDIR"))?
             .join(format!("merge-{name}-{}", std::process::id()));
         if root.exists() {
@@ -120,7 +136,7 @@ impl World {
                 root.join("origin.git").to_str().ok_or("utf8")?,
             ],
         )?;
-        fs::write(repo.join("navori.config.json"), config(method))?;
+        fs::write(repo.join("navori.config.json"), config(method, ci))?;
         let mut world = Self {
             root,
             home,
@@ -136,7 +152,7 @@ impl World {
         git(&world.repo, &["commit", "-q", "-m", "init"])?;
         git(&world.repo, &["push", "-q", "origin", "dev"])?;
         let prepared = consent::prepare(&world.repo).map_err(|e| e.to_string())?;
-        prepared.commit(&world.home, Path::new(BIN), "2026-12-05T00:00:00Z")?;
+        prepared.commit(&world.home, "2026-12-05T00:00:00Z")?;
         world.take_lease(SESSION)?;
         git(
             &world.repo,
@@ -158,7 +174,8 @@ impl World {
             &world.wt,
             &["push", "-q", "origin", "HEAD:refs/pull/9/head"],
         )?;
-        world.review_and_receipt()?;
+        world.review_and_receipt(if ci.is_some() { "ci" } else { "full" })?;
+        world.ci_run("success", "success")?;
         world.gh_ok(&PrFacts {
             state: "OPEN",
             base: "dev",
@@ -220,14 +237,18 @@ impl World {
     }
 
     /// `receipt review begin`, the reviewer's sidecar, `seal`, and `receipt sign`, in the worktree.
-    fn review_and_receipt(&self) -> TestResult {
+    fn review_and_receipt(&self, gate_ran: &str) -> TestResult {
         let begin = self.run(
             &self.wt,
             &["receipt", "review", "begin", "x", "--target", "dev"],
             &[],
         );
         let text = String::from_utf8_lossy(&begin.stdout).into_owned();
-        assert!(begin.status.success(), "begin: {text}");
+        assert!(
+            begin.status.success(),
+            "begin: {text}{}",
+            String::from_utf8_lossy(&begin.stderr)
+        );
         let nonce = text
             .split("nonce=")
             .nth(1)
@@ -263,7 +284,7 @@ impl World {
                 "--target",
                 "dev",
                 "--gate-ran",
-                "full",
+                gate_ran,
             ],
             &[],
         );
@@ -290,11 +311,32 @@ impl World {
              case \"$1 $2\" in\n\
                \"pr view\") cat '{stub}/pr.json' ;;\n\
                \"issue view\") cat '{stub}/issue-open.json' ;;\n\
+               \"api repos/{{owner}}/{{repo}}/actions/workflows/\"*) cat '{stub}/runs.json' ;;\n\
+               \"api repos/{{owner}}/{{repo}}/actions/runs/\"*) cat '{stub}/jobs.json' ;;\n\
                \"pr merge\") echo \"$@\" >> '{stub}/merge.log' ;;\n\
                *) exit 1 ;;\n\
              esac\n"
         );
         executable(&self.bin.join("gh"), &body)
+    }
+
+    /// What the recorded `gh api` answers for the CI run of the head: its conclusion and the
+    /// conclusion of the required job `checks`. An empty `run` means no run of that SHA.
+    fn ci_run(&self, run: &str, job: &str) -> TestResult {
+        let runs = if run.is_empty() {
+            r#"{"workflow_runs":[]}"#.to_owned()
+        } else {
+            format!(
+                r#"{{"workflow_runs":[{{"id":1,"run_attempt":1,"head_sha":"{}","status":"completed","conclusion":"{run}"}}]}}"#,
+                self.head
+            )
+        };
+        fs::write(self.stub.join("runs.json"), runs)?;
+        fs::write(
+            self.stub.join("jobs.json"),
+            format!(r#"{{"jobs":[{{"name":"checks","conclusion":"{job}"}}]}}"#),
+        )?;
+        Ok(())
     }
 
     fn gh_offline(&self) -> TestResult {
@@ -401,6 +443,43 @@ fn merge_defaults_to_the_merge_method_and_tolerates_a_known_red() -> TestResult 
 }
 
 #[test]
+fn merge_tolerates_a_workflowless_known_red_for_an_app_check_and_a_status() -> TestResult {
+    let world = World::new("red-app", "merge")?;
+    world.second_review()?;
+    world.gh_ok(&PrFacts {
+        state: "OPEN",
+        base: "dev",
+        head_oid: world.head.clone(),
+        checks: r#"[{"__typename":"CheckRun","name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"Workers Builds","workflowName":"","status":"COMPLETED","conclusion":"FAILURE"}]"#.to_owned(),
+    })?;
+    let out = world.merge(&world.repo);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Workers Builds#8"));
+    Ok(())
+}
+
+#[test]
+fn merge_refuses_a_workflowless_name_under_a_real_workflow() -> TestResult {
+    let world = World::new("red-app-ci", "merge")?;
+    world.second_review()?;
+    world.gh_ok(&PrFacts {
+        state: "OPEN",
+        base: "dev",
+        head_oid: world.head.clone(),
+        checks: r#"[{"__typename":"CheckRun","name":"Workers Builds","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE"}]"#.to_owned(),
+    })?;
+    let out = world.merge(&world.repo);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("CI/Workers Builds is red"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(world.merge_log().is_empty());
+    Ok(())
+}
+
+#[test]
 fn merge_refuses_a_red_outside_the_known_reds_and_never_runs_gh_pr_merge() -> TestResult {
     let world = World::new("unknown-red", "merge")?;
     world.second_review()?;
@@ -478,7 +557,7 @@ fn merge_without_gh_says_sin_conexion() -> TestResult {
 fn merge_refuses_without_consent() -> TestResult {
     let world = World::new("noconsent", "merge")?;
     world.second_review()?;
-    fs::remove_file(world.store_dir()?.join("consent.json"))?;
+    fs::remove_file(world.store_dir()?.join("consent.v2.json"))?;
     let out = world.merge(&world.repo);
     assert!(!out.status.success());
     assert!(stderr(&out).contains("[consent]"), "{}", stderr(&out));
@@ -645,4 +724,104 @@ fn merge_and_director_are_native_roots_with_usage() {
         .unwrap_or_else(|error| panic!("cannot run the binary: {error}"));
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("PR"));
+}
+
+#[test]
+fn merge_reports_a_moved_base_gate_as_stale() -> TestResult {
+    let world = World::new("gatemoved", "merge")?;
+    world.second_review()?;
+    // The base gains a gate after the branch forked and after the receipt was signed.
+    let config = fs::read_to_string(world.repo.join("navori.config.json"))?.replacen(
+        "\"autonomy\"",
+        "\"qualityGate\":{\"fast\":\"true\",\"full\":\"true\"},\"autonomy\"",
+        1,
+    );
+    fs::write(world.repo.join("navori.config.json"), config)?;
+    git(&world.repo, &["commit", "-q", "-am", "chore: gate"])?;
+    git(&world.repo, &["push", "-q", "origin", "dev"])?;
+    let out = world.merge(&world.repo);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("the receipt is stale (gate)"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(world.merge_log().is_empty());
+    Ok(())
+}
+
+#[test]
+fn merge_accepts_a_ci_receipt_when_the_ci_run_is_green_on_the_head() -> TestResult {
+    let world = World::with_ci("ci-green", r#"".github/**""#)?;
+    world.second_review()?;
+    let out = world.merge(&world.repo);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(world.merge_log().contains("--merge --match-head-commit"));
+    Ok(())
+}
+
+#[test]
+fn merge_refuses_a_ci_receipt_not_backed_by_a_green_run_naming_the_cause() -> TestResult {
+    for (name, run, job, cause) in [
+        (
+            "ci-red",
+            "success",
+            "failure",
+            "required jobs not green: checks=failure",
+        ),
+        ("ci-none", "", "success", "no CI run found for this SHA"),
+    ] {
+        let world = World::with_ci(name, r#"".github/**""#)?;
+        world.second_review()?;
+        world.ci_run(run, job)?;
+        let out = world.merge(&world.repo);
+        assert!(!out.status.success(), "{name}");
+        let text = stderr(&out);
+        assert!(
+            text.contains("the ci receipt is not backed by a green CI run") && text.contains(cause),
+            "{name}: {text}"
+        );
+        assert!(world.merge_log().is_empty(), "{name}");
+    }
+    Ok(())
+}
+
+// #2168: `director verify` reads a ci receipt against the PR's CI run, as `navori merge` does.
+#[test]
+fn director_verify_reads_a_ci_receipt_against_the_ci_run_of_the_pr() -> TestResult {
+    let world = World::with_ci("verify-ci", r#"".github/**""#)?;
+    let verify = |world: &World| {
+        let out = world.run(
+            &world.repo,
+            &["director", "verify", "--pr", "9", "--feature", "x"],
+            &[],
+        );
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), stderr(&out))
+    };
+    let green = verify(&world);
+    assert!(!green.contains("the ci receipt is not backed"), "{green}");
+    world.ci_run("success", "failure")?;
+    let red = verify(&world);
+    assert!(
+        red.contains("the ci receipt is not backed by a green CI run")
+            && red.contains("required jobs not green: checks=failure"),
+        "{red}"
+    );
+    Ok(())
+}
+
+#[test]
+fn merge_refuses_a_ci_receipt_when_the_diff_touches_an_untrusted_path() -> TestResult {
+    let world = World::with_ci("ci-untrusted", r#""feature.txt""#)?;
+    world.second_review()?;
+    let out = world.merge(&world.repo);
+    assert!(!out.status.success());
+    let text = stderr(&out);
+    assert!(
+        text.contains("the ci receipt is not backed by a green CI run")
+            && text.contains("feature.txt"),
+        "{text}"
+    );
+    assert!(world.merge_log().is_empty());
+    Ok(())
 }

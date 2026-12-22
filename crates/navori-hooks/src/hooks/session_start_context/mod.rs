@@ -169,6 +169,73 @@ fn substitution(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
+/// Spec 0082 R7: the integration branch to merge when this checkout is a linked worktree whose
+/// `navori.config.json` lacks the `autonomy` key the main checkout declares; `None` otherwise and
+/// on any unreadable fact (the script's node block, byte for byte).
+///
+/// `facts` is `git rev-parse --git-dir --git-common-dir --show-toplevel`: a linked worktree is the
+/// one whose git dir differs from the common dir, and the main checkout is the common dir's parent.
+fn autonomy_gap(host: &dyn Host, facts: Option<(i32, Vec<u8>)>) -> Option<String> {
+    use navori_core::js_json::{JsObject, JsValue, parse};
+    if !host.on_path("node") {
+        return None;
+    }
+    let (0, out) = facts? else {
+        return None;
+    };
+    let text = String::from_utf8(substitution(out)).ok()?;
+    let [git_dir, common, top] = text.split('\n').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    if git_dir == common || common.len() < 6 || !common.starts_with('/') {
+        return None;
+    }
+    let main = common.strip_suffix("/.git")?;
+    let read = |path: String| -> Option<JsObject> {
+        let bytes = host.read(&path)?;
+        match parse(&String::from_utf8_lossy(&bytes))? {
+            JsValue::Object(object) => Some(object),
+            _ => None,
+        }
+    };
+    let current = read(format!("{top}/navori.config.json"))?;
+    let main = read(format!("{main}/navori.config.json"))?;
+    if current.has("autonomy") || !main.has("autonomy") {
+        return None;
+    }
+    let first = match main.get("autonomy") {
+        Some(JsValue::Object(autonomy)) => match autonomy.get("integrationBranches") {
+            Some(JsValue::Array(list)) => match list.first() {
+                Some(JsValue::String(branch)) => branch.to_rust(),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+    let branch = match first {
+        Some(branch)
+            if !branch.is_empty()
+                && branch.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-')
+                }) =>
+        {
+            branch
+        }
+        _ => "dev".to_owned(),
+    };
+    // Issue #2166: the advice is only useful when the local `origin/<branch>` ref declares the
+    // key; run after the on-disk gap, never fetching.
+    let shown = host.git(&["show", &format!("origin/{branch}:navori.config.json")])?;
+    let (0, content) = shown else {
+        return None;
+    };
+    let JsValue::Object(origin) = parse(&String::from_utf8_lossy(&content))? else {
+        return None;
+    };
+    origin.has("autonomy").then_some(branch)
+}
+
 /// `${#text}`: characters under a UTF-8 locale (an invalid byte counts as one), bytes under C.
 fn chars(text: &[u8], locale: Locale) -> i64 {
     let count = if locale == Locale::C {
@@ -495,9 +562,16 @@ pub fn evaluate(
             &["rev-parse", "--is-inside-work-tree"],
             &["rev-parse", "--abbrev-ref", "HEAD"],
             &["log", "--oneline", "-15"],
+            &[
+                "rev-parse",
+                "--git-dir",
+                "--git-common-dir",
+                "--show-toplevel",
+            ],
         ])
         .into_iter();
-    let (inside, branch_call, log_call) = (
+    let (inside, branch_call, log_call, worktree_call) = (
+        facts.next().flatten(),
         facts.next().flatten(),
         facts.next().flatten(),
         facts.next().flatten(),
@@ -515,6 +589,12 @@ pub fn evaluate(
             ctx.add(format!("Branch: {branch}  ⚠️ on the base branch — create a working branch before committing.").as_bytes());
         } else {
             ctx.add(format!("Branch: {branch}  (base: {base})").as_bytes());
+        }
+        if let Some(target) = autonomy_gap(host, worktree_call) {
+            ctx.add_bounded(
+                format!("[navori] la autonomía NO se aplica en este worktree: su navori.config.json no tiene la clave autonomy y el checkout principal sí la declara. Haz merge de origin/{target} en esta rama.").as_bytes(),
+                format!("[navori] worktree sin la clave autonomy del checkout principal: haz merge de origin/{target} en esta rama.").as_bytes(),
+            );
         }
         let log = substitution(log_call.map(|(_, o)| o).unwrap_or_default());
         if !log.is_empty() {

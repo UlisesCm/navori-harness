@@ -12,13 +12,13 @@ use crate::js_json::JsValue;
 use crate::markers::{CommentStyle, InjectStatus};
 use crate::render::assets;
 use crate::render::collect::{
-    PendingWrite, RepoView, SkippedFile, collect_managed, read_if_exists,
+    PendingWrite, RepoView, SkippedFile, collect_managed, markerless_resolution, read_if_exists,
 };
 use crate::render::context::Lang;
 use crate::render::harness_files::asset_text;
 use crate::render::harness_plan::{normalize_rel, preset_hooks};
 use crate::render::interpolate::{InterpolateOptions, interpolate};
-use crate::render::managed_file::{RenderManagedFileInput, render_managed_file};
+use crate::render::managed_file::RenderManagedFileInput;
 use crate::render::plan::CORE_SOURCE_ID;
 use crate::render::plugin_scripts::{
     ScriptEngine, ScriptPlacement, legacy_script_content, matches_legacy_fingerprint,
@@ -217,30 +217,6 @@ fn preset_hook_files(
     Ok(())
 }
 
-/// `attachMarkerlessResolution` for a markerless script: the whole-file replace, when the file
-/// is regular, mentions no marker and the fresh render is exactly one block that changes it.
-fn markerless_resolution(
-    view: &dyn RepoView,
-    target: &ManagedTarget<'_>,
-    basis: &str,
-    config: &JsValue,
-    ambient_floor: Option<&str>,
-) -> Option<String> {
-    if basis.contains("navori:managed") {
-        return None;
-    }
-    view.read_regular(target.rel)?;
-    let fresh = render_managed_file(&managed_input(target, config, ambient_floor)).ok()?;
-    let writes = !matches!(
-        fresh.status,
-        InjectStatus::Unchanged
-            | InjectStatus::UserModifiedSkipped
-            | InjectStatus::DowngradeSkipped
-    );
-    (writes && fresh.content.matches("navori:managed start").count() == 1 && fresh.content != basis)
-        .then_some(fresh.content)
-}
-
 /// Step 7 for one placement, with the #637 migration of markerless scripts.
 fn script_file(
     view: &dyn RepoView,
@@ -271,7 +247,8 @@ fn script_file(
     if let Some(basis) = legacy {
         let pristine = legacy_script_content(template, config).ok_or(ClaudeFilesDelegate)?;
         if basis != pristine && !matches_legacy_fingerprint(placement.file_name(), basis) {
-            let resolution = markerless_resolution(view, &target, basis, config, ambient_floor);
+            let input = managed_input(&target, config, ambient_floor);
+            let resolution = markerless_resolution(view, target.rel, &input, basis);
             files.skipped.push(SkippedFile {
                 rel_path: rel.clone(),
                 reason: if resolution.is_some() {

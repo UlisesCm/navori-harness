@@ -1,6 +1,7 @@
 //! Spec 0060 T14 (R70, R72): comment-draft-confirm and pr-publisher-confirm against the shell's
 //! recorded verdicts. Policy parity only: registration and shadow run elsewhere; the end-to-end
 //! replay of every corpus case through the binary is `hook-verdict-replay --impl rust`.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::fs;
@@ -85,11 +86,15 @@ impl pr_publisher_confirm::Host for ToolHost {
             .is_ok_and(|status| status.success())
     }
 
-    fn full_green(&self) -> bool {
+    fn worktree_dir(&self, _path: &str) -> Option<String> {
+        None
+    }
+
+    fn full_green(&self, _dir: Option<&str>) -> bool {
         false
     }
 
-    fn fast_green(&self) -> bool {
+    fn fast_green(&self, _dir: Option<&str>) -> bool {
         false
     }
 
@@ -233,11 +238,15 @@ impl pr_publisher_confirm::Host for GateHost {
         ToolHost.on_path(name)
     }
 
-    fn full_green(&self) -> bool {
+    fn worktree_dir(&self, _path: &str) -> Option<String> {
+        None
+    }
+
+    fn full_green(&self, _dir: Option<&str>) -> bool {
         self.0
     }
 
-    fn fast_green(&self) -> bool {
+    fn fast_green(&self, _dir: Option<&str>) -> bool {
         false
     }
 
@@ -740,11 +749,15 @@ impl pr_publisher_confirm::Host for Greens {
         ToolHost.on_path(name)
     }
 
-    fn full_green(&self) -> bool {
+    fn worktree_dir(&self, _path: &str) -> Option<String> {
+        None
+    }
+
+    fn full_green(&self, _dir: Option<&str>) -> bool {
         self.full
     }
 
-    fn fast_green(&self) -> bool {
+    fn fast_green(&self, _dir: Option<&str>) -> bool {
         self.fast
     }
 
@@ -777,7 +790,7 @@ fn verdict_rendered(
     rendered: pr_publisher_confirm::Rendered,
     command: &str,
     agent: bool,
-    greens: &Greens,
+    greens: &dyn pr_publisher_confirm::Host,
 ) -> Result<&'static str, Box<dyn Error>> {
     let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
     let context = pr_publisher_confirm::Context {
@@ -918,6 +931,97 @@ fn every_other_gh_pr_create_still_asks() -> TestResult {
     Ok(())
 }
 
+/// A host whose only worktree is `/wt/ok` and whose gates are green only when probed there.
+struct WorktreeHost;
+
+impl DraftHost for WorktreeHost {
+    fn read_head(&self, path: &str) -> Option<Vec<u8>> {
+        ToolHost.read_head(path)
+    }
+
+    fn output(&self, program: &str, args: &[&str]) -> Result<Vec<u8>, Failure> {
+        ToolHost.output(program, args)
+    }
+}
+
+impl pr_publisher_confirm::Host for WorktreeHost {
+    fn on_path(&self, name: &str) -> bool {
+        ToolHost.on_path(name)
+    }
+
+    fn worktree_dir(&self, path: &str) -> Option<String> {
+        (path == "/wt/ok").then(|| "/canon/wt".to_owned())
+    }
+
+    fn full_green(&self, dir: Option<&str>) -> bool {
+        dir == Some("/canon/wt")
+    }
+
+    fn fast_green(&self, dir: Option<&str>) -> bool {
+        dir == Some("/canon/wt")
+    }
+
+    fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
+        ToolHost.request_approval(program, payload)
+    }
+}
+
+// Covers: spec 0082 R5. A first segment `cd <worktree of this repo> &&` passes and probes the gates
+// in that directory; any other cd (relative, quoted, expanded, nested, later, unknown) still asks.
+#[test]
+fn a_leading_cd_to_a_worktree_of_this_repo_passes_and_probes_there() -> TestResult {
+    let run = |command: &str, agent: bool| -> Result<&'static str, Box<dyn Error>> {
+        verdict_rendered(rendered_for("pr", "dev")?, command, agent, &WorktreeHost)
+    };
+    for command in [
+        "cd /wt/ok && gh pr create --draft --base dev --title x",
+        "  cd   /wt/ok  &&gh pr create --draft --base dev",
+        "cd /wt/ok&& gh pr create --draft --base dev",
+        "cd /wt/ok && gh pr ready",
+        "cd /wt/ok && git push -u origin HEAD && gh pr create --draft --base dev",
+        "cd /wt/ok && gh pr create --title x",
+    ] {
+        assert_eq!(run(command, false)?, "allow", "{command}");
+        assert_eq!(run(command, true)?, "ask", "subagent: {command}");
+    }
+    for command in [
+        "cd /wt/other && gh pr create --draft --base dev",
+        "cd wt/ok && gh pr create --draft --base dev",
+        "cd ./wt/ok && gh pr create --draft --base dev",
+        "cd /wt/ok/../ok && gh pr create --draft --base dev",
+        "cd \"/wt/ok\" && gh pr create --draft --base dev",
+        "cd '/wt/ok' && gh pr create --draft --base dev",
+        "cd $HOME && gh pr create --draft --base dev",
+        "cd ~/wt && gh pr create --draft --base dev",
+        "cd /wt/ok\\ x && gh pr create --draft --base dev",
+        "cd - && gh pr create --draft --base dev",
+        "cd /wt/ok; gh pr create --draft --base dev",
+        "cd /wt/ok || gh pr create --draft --base dev",
+        "git status && cd /wt/ok && gh pr create --draft --base dev",
+        "cd /wt/ok && cd /wt/ok && gh pr create --draft --base dev",
+        "cd /wt/ok && cd /x && gh pr ready",
+        "cd /wt/ok && cd /x && gh pr create --title x",
+    ] {
+        assert_eq!(run(command, false)?, "ask", "{command}");
+    }
+    // A leading cd that is no worktree of this repo is not covered by the hook directory's green.
+    let full = Greens {
+        full: true,
+        fast: true,
+    };
+    for command in [
+        "cd /elsewhere && gh pr create --title x",
+        "cd sub && gh pr create --title x",
+    ] {
+        assert_eq!(verdict("pr", command, false, &full)?, "ask", "{command}");
+    }
+    assert_eq!(
+        verdict("pr", "gh pr create --title x", false, &full)?,
+        "allow"
+    );
+    Ok(())
+}
+
 // Covers: issue #1999. Companion segments are an allowlist: a segment that is not empty, `git add`/
 // `commit`/`status`, `git push -u origin HEAD` or an output filter makes `ready`/`edit` and the draft
 // ask, so `builtin cd`, `command cd`, `declare -x` and `if ...; then cd ..; fi` no longer slip past.
@@ -951,6 +1055,44 @@ fn only_allowed_companion_segments_keep_the_no_dialog_branches() -> TestResult {
         "git push -u origin HEAD --force && gh pr ready",
         "git -C ../o add . && gh pr ready",
         "echo x && gh pr ready",
+    ] {
+        assert_eq!(verdict("pr", command, false, &FAST)?, "ask", "{command}");
+    }
+    Ok(())
+}
+
+// Covers: issue #2173. A read-only `gh pr view` is a companion of the draft create and the
+// ready/edit chains (also after `cd <worktree> &&`); a browser, another repo or a URL still asks.
+#[test]
+fn a_read_only_pr_view_is_a_companion_but_web_and_repo_forms_ask() -> TestResult {
+    for command in [
+        "gh pr ready && gh pr view --json number,isDraft,state",
+        "gh pr edit 1 --title x && gh pr view 12 --json state | head -3",
+        "gh pr create --draft --base dev --title x && gh pr view --json number",
+        "gh pr ready && gh pr view -c",
+    ] {
+        assert_eq!(verdict("pr", command, false, &FAST)?, "allow", "{command}");
+    }
+    let run =
+        |command: &str| verdict_rendered(rendered_for("pr", "dev")?, command, false, &WorktreeHost);
+    assert_eq!(
+        run("cd /wt/ok && gh pr ready && gh pr view --json number,isDraft,state")?,
+        "allow"
+    );
+    assert_eq!(
+        run("cd /wt/other && gh pr ready && gh pr view --json number")?,
+        "ask"
+    );
+    for command in [
+        "gh pr ready && gh pr view --web",
+        "gh pr ready && gh pr view -w",
+        "gh pr ready && gh pr view -R o/r",
+        "gh pr ready && gh pr view -Ro/r",
+        "gh pr ready && gh pr view 12 --repo o/r",
+        "gh pr ready && gh pr view --repo=o/r",
+        "gh pr ready && gh pr view https://github.com/o/r/pull/1",
+        "gh pr create --draft --base dev --title x && gh pr view --web",
+        "gh pr ready && gh pr merge 1",
     ] {
         assert_eq!(verdict("pr", command, false, &FAST)?, "ask", "{command}");
     }

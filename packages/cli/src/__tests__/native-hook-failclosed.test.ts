@@ -6,19 +6,14 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  nativeRunnerShell,
-  type NativeEngine,
-  type NativeHook,
-} from "../lib/render/native-hook.ts";
-import { readCliVersion } from "../lib/render/bundled-assets.ts";
-import { loadNativeHooks } from "../lib/render/native-hook.ts";
+import { loadNativeHooks, type NativeEngine, type NativeHook } from "./helpers/native-manifest.ts";
 import { acrossShells, type HookShell } from "../lib/__tests__/helpers/shells.ts";
 import { renderFresh, type RenderedHarness } from "./helpers/rust-render.ts";
 
@@ -30,14 +25,6 @@ const sensitive = {
   sensitive:
     "native hook POSIX wrapper must preserve stdin, argv, exit status and trailing newlines under bash/zsh",
 };
-const entry = (gating = true): NativeHook => ({
-  mode: "shadow",
-  gating,
-  blocks: { "example-base": `sha256:${"a".repeat(64)}` },
-  deps: {},
-  optionalBlocks: {},
-  impl: `sha256:${"a".repeat(64)}`,
-});
 
 /**
  * Spawn with `stdin` read from a regular file instead of a pipe. A hook that dies or exits before
@@ -80,14 +67,9 @@ function run(
   engine: NativeEngine,
   gating = true,
   forced?: "rust" | "shell",
+  mode: NativeHook["mode"] = "active",
 ): { code: number | null; stdout: string; stderr: string } {
-  const fragment = nativeRunnerShell({
-    engine,
-    hook: "example",
-    descriptor: entry(gating),
-    invocation: '--via-script "$0"',
-    args: '"$@"',
-  });
+  const fragment = shippedWrapper(engine, gating, mode);
   const result = spawnWithStdin(
     shell,
     ["-c", `set -e\n${fragment}\nprintf 'shell:%s' "$(cat)"`, "fixture.sh", "first", "second"],
@@ -112,6 +94,18 @@ const targetsOf = (hook: string): Readonly<Record<NativeEngine, string>> => ({
   pi: `.pi/navori/hooks/${hook}.sh`,
 });
 
+const CONFIG = {
+  name: "failclosed",
+  version: "1.0.0",
+  engines: ["claude", "codex", "pi"],
+  preset: "custom",
+  language: "es",
+  branchBase: "main",
+  commits: "conventional-es",
+  qualityGate: { full: "exit 0", fast: "exit 0" },
+  project: { codeLanguage: "js" },
+};
+
 let rendered: RenderedHarness | undefined;
 /**
  * The harness the Rust binary ships for the three engines, rendered once per file: the hook files
@@ -121,23 +115,34 @@ let rendered: RenderedHarness | undefined;
  */
 function harness(): RenderedHarness {
   if (rendered !== undefined) return rendered;
-  rendered = renderFresh(
-    {
-      name: "failclosed",
-      version: "1.0.0",
-      harnessVersion: readCliVersion(),
-      engines: ["claude", "codex", "pi"],
-      preset: "custom",
-      language: "es",
-      branchBase: "main",
-      commits: "conventional-es",
-      qualityGate: { full: "exit 0", fast: "exit 0" },
-      project: { codeLanguage: "js" },
-    },
-    {},
-  );
+  rendered = renderFresh(CONFIG, {});
   spawnSync("git", ["init", "-q"], { cwd: rendered.cwd });
   return rendered;
+}
+
+let orchestrated: RenderedHarness | undefined;
+/**
+ * The native-runtime wrapper the Rust render writes into the `engine` copy of a shipped hook with
+ * this `gating` and `mode`, cut from the file between its start and end lines. Orchestrated
+ * autonomy is on so the one shadow hook (`autonomy-guard`) is rendered too. Codex and Pi get the
+ * same wrapper (only Claude's gating verdict differs, `native_safe_failure`), so a shape one of them
+ * does not render (Pi ships no advisory hook, Codex no shadow one) is read from the other.
+ */
+function shippedWrapper(engine: NativeEngine, gating: boolean, mode: NativeHook["mode"]): string {
+  orchestrated ??= renderFresh({ ...CONFIG, autonomy: { mode: "orchestrated" } }, {});
+  const sources: readonly NativeEngine[] =
+    engine === "claude" ? ["claude"] : [engine, engine === "pi" ? "codex" : "pi"];
+  for (const source of sources)
+    for (const [hook, descriptor] of Object.entries(loadNativeHooks())) {
+      if (descriptor.gating !== gating || descriptor.mode !== mode) continue;
+      const path = orchestrated.path(targetsOf(hook)[source]);
+      if (!existsSync(path)) continue;
+      const found = /^# navori:native-runtime start\n[\s\S]*?\n# navori:native-runtime end$/m.exec(
+        readFileSync(path, "utf8"),
+      );
+      if (found !== null) return found[0];
+    }
+  throw new Error(`no shipped ${mode} hook with gating=${String(gating)} renders for ${engine}`);
 }
 
 /** The command a host runs for `hook` on `engine`, from the rendered registration; undefined when not rendered. */
@@ -325,12 +330,7 @@ describe("native hook fail-closed wrapper", (): void => {
     const dir = project("printf 'complete'; exit 0");
     for (const gating of [true, false])
       for (const engine of ["claude", "codex", "pi"] as const) {
-        const fragment = nativeRunnerShell({
-          engine,
-          hook: "example",
-          descriptor: entry(gating),
-          invocation: '--via-script "$0"',
-        });
+        const fragment = shippedWrapper(engine, gating, "active");
         const result = acrossShells((shell: HookShell): number | null => {
           const value = spawnSync(shell, ["-c", `exec 1>&-\n${fragment}\nexit 0`], {
             env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, NAVORI_HOOK_IMPL: "" },
@@ -389,7 +389,10 @@ describe("native hook fail-closed wrapper", (): void => {
   // Covers: R11, R13
   it("preserva stdout con saltos finales, exit code y orden de argumentos shadow", (): void => {
     const dir = project("printf '%s\\n' \"$@\"; printf 'end\\n\\n'; exit 2");
-    const result = acrossShells((shell: HookShell) => run(shell, dir, "codex"), sensitive);
+    const result = acrossShells(
+      (shell: HookShell) => run(shell, dir, "codex", true, undefined, "shadow"),
+      sensitive,
+    );
     expect(result.code).toBe(2);
     expect(result.stdout).toBe("hook\n--via-script\nfixture.sh\n--shadow\nfirst\nsecond\nend\n\n");
   });

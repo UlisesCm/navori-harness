@@ -35,13 +35,13 @@
 #   - everything else asks (exit 0 with an `ask` answer): the call can still be confirmed.
 set -euo pipefail
 
-nv_payload_fields="tool_input.command"
+nv_payload_fields="permission_mode tool_input.command"
 payload_load() { :; }
 # navori:include extract-cmd
 
 # THE CHEAP GATE: a payload mentioning none of these words has nothing to classify.
 case "$payload" in
-  *push* | *tag* | *publish* | *merge* | *release* | *api* | *flight-rules* | *navori.config* | *settings* | *hooks* | *autonomy* | *director* | *--repo* | *-R* | *repos/*) ;;
+  *push* | *tag* | *publish* | *merge* | *release* | *api* | *flight-rules* | *navori.config* | *settings* | *hooks* | *autonomy* | *director* | *reclaim* | *--repo* | *-R* | *repos/*) ;;
   *) exit 0 ;;
 esac
 
@@ -71,7 +71,7 @@ case "$payload" in *'"agent_id"'*) nv_agent=1 ;; esac
 GIT='(^|[[:space:]])git([[:space:]]+(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+'
 GH='(^|[[:space:]])gh([[:space:]]+(-R|--repo)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+'
 OPAQUE='\$\(|`|(^|[;&|(]|[[:space:]])(sh|bash|zsh|dash|ksh)[[:space:]]+-[a-z]*c|(^|[;&|(]|[[:space:]])eval([[:space:]]|$)'
-RAW_TRIGGER='git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+(merge|director)|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy'
+RAW_TRIGGER='git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+(merge|director|worktree[[:space:]]+reclaim)|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy'
 GRAPHQL_MERGE='mergePullRequest|enablePullRequestAutoMerge'
 PROTECTED='(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)'
 WRITE='(>|(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i)'
@@ -337,6 +337,9 @@ while IFS= read -r seg; do
   if [ "$nv_agent" = 1 ] && M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director([[:space:]]|$)' \
     && ! M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director[[:space:]]+inbox([[:space:]]|$)'; then
     nv_deny merge-from-agent "navori director is for the director only (only inbox is read-only); ask the director"
+  fi
+  if [ "$nv_agent" = 1 ] && M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+worktree[[:space:]]+reclaim([[:space:]]|$)'; then
+    nv_deny merge-from-agent "navori worktree reclaim is for the director only; ask the director"
   fi
 
   if [ "$nv_merge" = 1 ]; then

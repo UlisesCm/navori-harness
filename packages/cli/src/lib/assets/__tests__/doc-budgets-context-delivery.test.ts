@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { simulateContextDelivery, SESSION_CONTEXT_DELIVERY_BUDGET_CHARS } from "../doc-budgets.ts";
+import {
+  simulateContextDelivery,
+  SESSION_CONTEXT_DELIVERY_BUDGET_CHARS,
+} from "../../../../scripts/doc-budgets.ts";
 
 /**
  * #919 — `simulateContextDelivery` mirrors `add_bounded`
