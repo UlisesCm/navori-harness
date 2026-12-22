@@ -413,7 +413,7 @@ export function generatePayloads(seed, count, hook = "subagent-no-background.sh"
   if (hook === "model-advisor.sh") {
     // Spec 0059 T16: the fields its node block reads, under the mode `argsFor` assigns.
     const pick = (list) => list[(next() >>> 16) % list.length];
-    const models = ["claude-opus-4", "claude-fable-5", "gpt-6-astra", "claude-sonnet-4", "OPUS-x", ""];
+    const models = ["claude-opus-4", "claude-fable-5", "claude-fable-5-2", "claude-opus-5-6", "gpt-6-astra", "claude-sonnet-4", "OPUS-x", ""];
     const levels = ["high", "medium", "xhigh", "max", 5, null];
     const malformed = ["", "{", "[]", "{}", '"text"', "5"];
     return Array.from({ length: count }, (_, index) => {

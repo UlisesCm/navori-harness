@@ -93,7 +93,7 @@ Pi resuelve su modelo desde `models.piMap` (opus/sonnet/haiku como `provider/id`
 
 ```json
 {
-  "models": { "piMap": { "sonnet": "anthropic/claude-sonnet-5-5", "opus": "anthropic/claude-opus-5-5" } }
+  "models": { "piMap": { "sonnet": "anthropic/claude-sonnet-5-6", "opus": "anthropic/claude-opus-5-6" } }
 }
 ```
 

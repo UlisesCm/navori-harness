@@ -1,8 +1,8 @@
 ---
-# navori:managed-file id="pi-agent-implementer" hash="f264e86ed3134502b3d07d6a82681efbd41ac2887a097305791b31cf595598f5"
+# navori:managed-file id="pi-agent-implementer" hash="2c6531bd93576cff379df2b38ff2be4c0a65ae251dc049445aefd03774ca0c68"
 name: "implementer"
 description: "Implements ONE scoped task with its tests, respects CLAUDE.md conventions and leaves the quality gate green. Use when a change touches a critical area, is level >= 2, or is level 1 at scale (4+ files, parallel work); the main session implements level 0/1 itself."
-model: "anthropic/claude-sonnet-5-5"
+model: "anthropic/claude-sonnet-5-6"
 tools: ["read","grep","find","ls","bash","edit","write","navori_codegraph_explore","navori_mem_search","navori_mem_get_observation"]
 ---
 # Implementer Agent

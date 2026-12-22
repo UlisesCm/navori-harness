@@ -5,7 +5,7 @@ The harness already assigns cost-aware profiles to subagents. This feature advis
 
 ## Requirements (EARS)
 - **R1** — WHEN Claude reports an Opus model and `high`, `xhigh`, or `max` effort at a main-thread tool-use event, the system SHALL show the approved recommendation once for that session, including when the user raises the effort after an earlier event evaluated to no recommendation.
-- **R2** — WHEN Claude reports `claude-fable-5` for the main session, the system SHALL show the approved recommendation once for that session regardless of effort.
+- **R2** — WHEN Claude reports any Claude Fable version for the main session, the system SHALL show the approved recommendation once for that session regardless of effort.
 - **R3** — WHEN Codex SessionStart reports `gpt-6-astra`, the system SHALL show the approved recommendation once for that session.
 - **R4** — The recommendation SHALL explain token efficiency and the harness safeguards, and SHALL tell the user how to open the native `/model` selector to change to medium effort.
 - **R5** — IF the host metadata is absent, malformed, unsupported, or belongs to a subagent THEN the system SHALL not emit a recommendation.

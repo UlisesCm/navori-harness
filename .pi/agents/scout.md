@@ -1,8 +1,8 @@
 ---
-# navori:managed-file id="pi-agent-scout" hash="b08b952d60e3e83b6c2a9f7204c3634bc72da06583af5398aded5f10ec28400f"
+# navori:managed-file id="pi-agent-scout" hash="e03e676926f028b7827f2ba622fd850f24debd0a3ee950483cee2dc97d1803df"
 name: "scout"
 description: "Read-only reconnaissance — maps a broad area or answers one scoped question, with cited evidence. Does not modify code. Use when a sub-question is worth running in parallel, or a lookup is worth isolating from the coordinator's own context — not a proxy for a Code discovery routing call the coordinator can make itself this turn."
-model: "anthropic/claude-sonnet-5-5"
+model: "anthropic/claude-sonnet-5-6"
 tools: ["read","grep","find","ls","write","navori_codegraph_explore","navori_mem_search","navori_mem_get_observation"]
 ---
 # Scout Agent
