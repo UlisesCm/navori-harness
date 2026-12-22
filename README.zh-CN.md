@@ -114,7 +114,7 @@ Codex 已**冻结**：该引擎作为需显式启用的选项保留在 CLI 中�
 
 - 你的仓库无需任何改动。执行 `npm i -g navori@0.13` 后，`navori --version` 应输出 `0.13.4`。
 - 从全局安装的 0.12.x 升级时，请使用 `npm i -g navori@latest`，不要用 `navori update`：在 macOS 和 Linux 上，0.12.x 的 `navori update` 识别不出全局安装，它会用新版本重新渲染 harness，CLI 却仍停留在 0.12.x。如果已经发生，先运行 `npm i -g navori@latest`，再运行 `navori render --apply`。从 0.13.1 起，`navori update` 可以更新全局安装。
-- CLI 现在是 macOS（arm64、x64）和 Linux（arm64、x64）上的原生二进制程序，npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它。自 0.13.4 起，原生 Windows（x64、arm64）处于 beta 阶段：需要 Git Bash、Claude Code 2.1.295 或更高版本，并在 `project.platforms` 中声明 `win32`；Pi 扩展暂不支持。在其他平台上，启动器会报错并退出：请精确固定 `navori@0.13.1`（最后一个包含 TypeScript CLI 的版本）。
+- CLI 现在是 macOS（arm64、x64）和 Linux（arm64、x64）上的原生二进制程序，npm 通过可选的平台包（`navori-<os>-<cpu>`，Windows 为 `@buleex/navori-win32-<cpu>`）安装它。自 0.13.4 起，原生 Windows（x64、arm64）处于 beta 阶段：需要 Git Bash、Claude Code 2.1.295 或更高版本，并在 `project.platforms` 中声明 `win32`；Pi 扩展暂不支持。在其他平台上，启动器会报错并退出：请精确固定 `navori@0.13.1`（最后一个包含 TypeScript CLI 的版本）。
 - 使用 npm 12 或更高版本时，除非 `allow-scripts` 包含 `navori`，否则会跳过该包的 postinstall（npm 11 仅发出警告并仍会执行）。三个 bin 会保持为 Node 启动器：navori 仍可工作，但每个钩子都会多耗时约 30 毫秒的 Node 启动开销，`navori doctor` 会报告此情况。修复 A：执行 `npm config set allow-scripts=navori --location=user` 后重新安装，或执行 `npm i -g navori --allow-scripts=navori`。修复 B：运行一次 `navori self-link`。它会用 `navori-<os>-<cpu>` 二进制文件替换三个 bin（全部替换或全部不替换）；运行即表示同意，不会弹出提示。在 pnpm 布局下、开发检出目录中、`bin/` 只读，或 bin 是符号链接或属于其他用户时，它会拒绝执行并说明原因。钩子从不运行它。之后再执行 `npm i -g navori` 会恢复启动器，因此需要重新运行。`npm rebuild navori` 不会运行被阻止的 postinstall。当 `node_modules` 在多个操作系统间共享时，`self-link` 会链接运行它的操作系统的二进制文件。
 - 安装了二进制的平台上，没有任何命令会交给这个冻结的 TypeScript CLI，无需另行安装任何东西。`NAVORI_TS_CLI` 会被静默忽略。二进制未建模的情形以退出码 69 停止，输出的消息会指明命令和原因，并写明 `Nothing was written`；退出码 72 表示可能已写入内容。
 - `navori doctor --json` 为原生实现，从不委托给 TS。它未建模的情形以 JSON 正文和退出码结束：无效配置被拒绝（`config-invalid`，退出码 1）；在注册项已渲染的 Codex 仓库中使用相对路径的 `CODEX_HOME` 被拒绝（`codex-home-relative`，退出码 1）；存在 master plan 注册表、插件声明了钩子或移植版缺少某项扫描时，以退出码 69 和 `{"ok":false,"error":"unmodeled","cause":"<id>"}` 停止。`provenance` 描述正在运行的二进制文件，不含 `host.node` 或 `host.bun`。
@@ -223,7 +223,7 @@ Rust 工具链固定在 `rust-toolchain.toml` 中（1.99.1，含发布所需的�
    如需手动执行：`git tag -a vX.Y.Z <第 6 步之后 main 的 HEAD> && git push origin vX.Y.Z`。在 `dev` → `main` 流程启用前发布的 tag 直接指向 `chore(release)` 提交，例如 `v0.8.2` → `285fa51` 和 `v0.8.3` → `6f32a00`。
 8. 合并后在 `main` 上，从发布提交对应的 `rust-release.yml` 运行产物（`navori-<platform>`、`npm-packages`）发布，而不是从 `packages/cli` 发布（先执行 `npm login`）。每个包都以 `--tag next` 发布，因此 `npm i -g navori` 不会拿到发布到一半的版本；`latest` 只在最后移动，顺序如下：
    1. `node scripts/js/dist-assemble.mjs check-release` 输出 `release guards hold`。
-   2. 从 `npm-packages/` 发布六个平台包（`navori-darwin-arm64`、`navori-darwin-x64`、`navori-linux-arm64`、`navori-linux-x64`、`@buleex/navori-win32-arm64`、`@buleex/navori-win32-x64`）。
+   2. 从 `npm-packages/` 发布六个平台包（`navori-darwin-arm64`、`navori-darwin-x64`、`navori-linux-arm64`、`navori-linux-x64`、`@buleex/navori-win32-arm64`、`@buleex/navori-win32-x64`），并加上 `--access public`（带 scope 的包需要）。npm 上的新包名要最先发布：若被 npm 拒绝，其他包都还未发布。
    3. 对这六个包执行 `npm view <package>@X.Y.Z version`。缺少任何一个都不要发布 `navori`。
    4. `navori`：`dist-assemble.mjs --out <dir> --pack` 加上每个平台一个 `--binary <platform>=<path>`；然后发布该 tarball。
    5. 在临时目录中做冒烟测试：`npm i navori@next`；`npx navori --version` 输出 `X.Y.Z`，`npx navori doctor --json` 可正常响应。

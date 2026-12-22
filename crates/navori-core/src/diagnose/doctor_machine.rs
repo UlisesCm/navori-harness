@@ -1389,8 +1389,8 @@ fn is_package_launcher(head: &[u8]) -> bool {
 }
 
 /// The platform package that carries the binary for an OS/CPU pair (Rust's `std::env::consts`
-/// names), as the `navori` npm package declares it: `navori-<os>-<cpu>`, never `@navori/...`.
-/// `None` for a platform without a binary (those run the frozen TS).
+/// names), as `packageName` in `packaging/npm/lib/launcher.js` spells it: `navori-<os>-<cpu>`,
+/// scoped `@buleex/` on Windows. `None` for a platform without a binary.
 #[must_use]
 pub fn platform_package(os: &str, arch: &str) -> Option<&'static str> {
     match (os, arch) {
@@ -1398,6 +1398,8 @@ pub fn platform_package(os: &str, arch: &str) -> Option<&'static str> {
         ("macos", "x86_64") => Some("navori-darwin-x64"),
         ("linux", "aarch64") => Some("navori-linux-arm64"),
         ("linux", "x86_64") => Some("navori-linux-x64"),
+        ("windows", "aarch64") => Some("@buleex/navori-win32-arm64"),
+        ("windows", "x86_64") => Some("@buleex/navori-win32-x64"),
         _ => None,
     }
 }
@@ -1599,7 +1601,14 @@ mod tests {
             platform_package("linux", "x86_64"),
             Some("navori-linux-x64")
         );
-        assert_eq!(platform_package("windows", "x86_64"), None);
+        assert_eq!(
+            platform_package("windows", "aarch64"),
+            Some("@buleex/navori-win32-arm64")
+        );
+        assert_eq!(
+            platform_package("windows", "x86_64"),
+            Some("@buleex/navori-win32-x64")
+        );
         assert_eq!(platform_package("linux", "riscv64"), None);
     }
 

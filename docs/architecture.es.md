@@ -10,7 +10,7 @@
 ## Ejecución del CLI (0.13): binario de Rust y TypeScript congelado
 
 - **El CLI es `navori-rust`** ([crates/navori-cli](../crates/navori-cli)), publicado como el
-  paquete `navori` de npm. Su postinstall pone el binario de la plataforma (`navori-<os>-<cpu>`) en
+  paquete `navori` de npm. Su postinstall pone el binario de la plataforma (`navori-<os>-<cpu>`; en Windows, `@buleex/navori-win32-<cpu>`) en
   lugar de los bins `navori`, `navori-native-hook` y `navori-rust` cuando responde `--version` con la
   versión del paquete ([packaging/npm/lib/install.js](../packaging/npm/lib/install.js)); si no, se
   quedan los bins JS y lo lanzan con Node.
