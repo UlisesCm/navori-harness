@@ -1,9 +1,7 @@
 /**
- * Single source for YAML-frontmatter splitting and field reads.
- *
- * Three call sites each carried their own `^---\n...---\n` regex — issue #11:
- * parse-asset.ts (full asset parse), the engine's local stripFrontmatter, and
- * skill-meta.ts. This module is the shared implementation they delegate to.
+ * YAML-frontmatter splitting and field reads for the asset suites that validate the shipped
+ * agents and skills. Test tooling only: the product parser is
+ * `crates/navori-core/src/render/frontmatter.rs`.
  */
 
 // CRLF-tolerant (`\r?\n`): a file saved on Windows must strip the same as LF.
@@ -139,45 +137,6 @@ function unquoteInlineScalar(value: string): string {
 }
 
 /**
- * Serialize one `key: value` frontmatter line, the counterpart to
- * `parseFrontmatterFields`'s block-value read: a value that starts with `\n`
- * (a nested map, e.g. `metadata` — see the leading-`\n` marker documented
- * there) is written as `key:` followed by its lines verbatim, never squashed
- * onto one line with the key.
- */
-export function formatFrontmatterField(key: string, value: string): string {
-  return formatFrontmatterFieldRaw(key, quoteIfUnsafePlain(value));
-}
-
-/**
- * Same as `formatFrontmatterField` but never adds quotes: the value is written
- * exactly as held. For intermediate serialize→interpolate→parse rounds, where
- * wrapping quotes would leak into the parsed value; the final write quotes.
- */
-export function formatFrontmatterFieldRaw(key: string, value: string): string {
-  return value.startsWith("\n") ? `${key}:${value}` : `${key}: ${value}`;
-}
-
-// First chars that make a scalar non-plain (quote, flow, block, anchor, alias,
-// tag, directive, reserved) — such values are left exactly as authored.
-const NON_PLAIN_START = /^['"[{|>&*!%@`]/;
-// A plain scalar breaks YAML when it holds `: `, ` #`, or ends in `:`.
-const UNSAFE_PLAIN = /: | #|:$/;
-
-/** Single-quote an inline plain scalar that YAML would misparse; else unchanged. */
-function quoteIfUnsafePlain(value: string): string {
-  if (value.startsWith("\n") || NON_PLAIN_START.test(value) || !UNSAFE_PLAIN.test(value)) {
-    return value;
-  }
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
-/** Strip the frontmatter and return the trimmed body. */
-export function stripFrontmatter(raw: string): string {
-  return splitFrontmatter(raw).body.trim();
-}
-
-/**
  * Read a scalar out of a nested map field, e.g. `metadata:` followed by
  * indented `key: value` lines — the shape navori's own skill fields
  * (`type`/`maxWords`/`maxWordsComposed`) use under the host's `metadata` map
@@ -203,33 +162,6 @@ export function getFrontmatterMapField(
     if (trimmed.slice(0, colon).trim() === fieldKey) return trimmed.slice(colon + 1).trim();
   }
   return null;
-}
-
-/**
- * Drop one top-level frontmatter field (and its nested block, if it has one),
- * leaving every other field, order, and the body untouched.
- *
- * #823: a field can be real for one rendering surface and meaningless for
- * another — Claude Code's `disable-model-invocation` has no bearing on the
- * Codex render, which expresses the same intent through a sidecar file
- * instead. Rebuilding via `parseFrontmatterFields`/`formatFrontmatterField`
- * (rather than a line-skip regex) reuses the same block-aware parse the rest
- * of this module already trusts, so a multi-line value under the dropped key
- * can never leave orphaned indented lines behind.
- *
- * Returns `raw` unchanged when there is no frontmatter or the key is absent —
- * the common case, so a caller can call this unconditionally per render.
- */
-export function removeFrontmatterField(raw: string, key: string): string {
-  const { frontmatter, body } = splitFrontmatter(raw);
-  if (frontmatter === "") return raw;
-  const fields = parseFrontmatterFields(frontmatter);
-  if (!(key in fields)) return raw;
-  const rebuilt = Object.entries(fields)
-    .filter(([k]) => k !== key)
-    .map(([k, v]) => formatFrontmatterField(k, v))
-    .join("\n");
-  return `---\n${rebuilt}\n---\n${body}`;
 }
 
 /**

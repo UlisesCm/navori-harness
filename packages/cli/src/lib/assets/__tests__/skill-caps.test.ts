@@ -10,8 +10,8 @@ import {
   skillListingChars,
   SKILL_TYPE_CAPS,
   SKILL_LISTING_CHAR_CAP,
-} from "../skill-meta.ts";
-import { splitFrontmatter } from "../../render/frontmatter.ts";
+} from "../../../__tests__/helpers/skill-meta.ts";
+import { splitFrontmatter } from "../../../__tests__/helpers/frontmatter.ts";
 
 /**
  * Spec 0003 §3.2.1 — every bundled SKILL.md must declare a recognized `type`

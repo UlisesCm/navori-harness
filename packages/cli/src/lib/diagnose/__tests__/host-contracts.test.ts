@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
-import { getCoreRoot } from "../../render/bundled-assets.ts";
+import { getCoreRoot } from "../../../__tests__/helpers/asset-roots.ts";
 
 /**
  * #647 — doctrine that asserts something the host does not do.

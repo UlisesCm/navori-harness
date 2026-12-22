@@ -193,7 +193,7 @@ navori 注入的所有文案都留在每个会话的常驻上下文中，因此�
 | `.claude/context/*.md` | navori | **暂不设上限**（#919） | `navori doctor`（只报告） |
 | `AGENTS.md`（各 engine 的文案） | navori | **消费者侧不设上限**，按 host 上限报告；**本仓库根目录的 `AGENTS.md`：设上限**，整文件词数上限 | 根文件用 `bun run check:doc-budgets`；消费者用 `navori doctor`（达到 80% 后显示黄色警告） |
 
-上限只定义在一个位置：`packages/cli/src/lib/assets/doc-budgets.ts`。它放在 `src/lib/`，而不是 `scripts/` 下的 JSON 文件中，因为 npm 发布 `["dist", "README.md"]`。使用方仓库中的 `doctor` 必须读取相同的数值，因此这些数值必须包含在发布 bundle 中。政策是：每个上限都要比实测值至少高 **5%**，并且提出上调的改动必须说明理由。把上限设成刚好通过的数值，最终导致 `CLAUDE.md` 达到 2548/2550。
+仓库 gate 从 `packages/cli/scripts/doc-budgets.ts` 读取上限。`doctor` 和 `render` 从 `crates/navori-core/src/render/doc_budget.rs` 中的 `CEILINGS` 读取托管块的上限，这些值已编译进二进制文件；修改上限时，必须在同一改动中更新这两张表。政策是：每个上限都要比实测值至少高 **5%**，并且提出上调的改动必须说明理由。把上限设成刚好通过的数值，最终导致 `CLAUDE.md` 达到 2548/2550。
 
 有三项决定可能不太直观：
 
@@ -207,7 +207,7 @@ navori 注入的所有文案都留在每个会话的常驻上下文中，因此�
 
 本仓库自身的根目录 `AGENTS.md` 是“不设上限”这一说法的例外：它是整文件词数上限（`DOC_BUDGETS` 中的 `"AGENTS.md"`），由 gate 检查，因为它是 navori 自己的文件，而不是消费者的文件。
 
-**各层的去向。** `agents-md` engine 写入共享文案，以及 orchestrator 层；但当 Pi 位于 `engines` 中时例外：orchestrator 层改写入 `.pi/navori/orchestrator.md`（仅供父会话，见 [docs/pi.zh-CN.md](docs/pi.zh-CN.md)）。仅供 Claude 的文案位于 `CLAUDE.md` 的 `claude-apendice` 区块中，Claude engine 始终会渲染它，无论是否启用 `agents-md`。这些文件的上限位于 `packages/cli/src/lib/assets/doc-budgets.ts`；本文不重复其数值。
+**各层的去向。** `agents-md` engine 写入共享文案，以及 orchestrator 层；但当 Pi 位于 `engines` 中时例外：orchestrator 层改写入 `.pi/navori/orchestrator.md`（仅供父会话，见 [docs/pi.zh-CN.md](docs/pi.zh-CN.md)）。仅供 Claude 的文案位于 `CLAUDE.md` 的 `claude-apendice` 区块中，Claude engine 始终会渲染它，无论是否启用 `agents-md`。这些文件的上限位于 `packages/cli/scripts/doc-budgets.ts`；本文不重复其数值。
 
 决定如何处理警告时，必须区分：**“文件太大”和“文件已过期”不是一回事。** 旧版本渲染的 `CLAUDE.md` 可能还保留已经缩减的区块。在 `bonum-webapp` 中，运行 `navori render --apply` 会减少 1175 个词（−37%），且不需要仓库所有者作出决定。因此 `doctor` 会优先报告过期状态：这是唯一不需要决策就能处理的问题。
 

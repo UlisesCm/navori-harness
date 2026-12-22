@@ -13,8 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
-import { expandHookIncludes } from "../render/hook-includes.ts";
-import { getCoreRoot } from "../render/bundled-assets.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
 import { acrossShells, HOOK_SHELLS } from "./helpers/shells.ts";
 import {
   createHookBatch,

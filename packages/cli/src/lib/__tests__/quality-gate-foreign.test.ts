@@ -3,9 +3,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { cleanupTempDirs, git, mkTemp } from "./helpers/tmp-git.ts";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { shellSingleQuote } from "../primitives/shell-escape.ts";
-import { expandHookIncludes } from "../render/hook-includes.ts";
+import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
+import { shellSingleQuote } from "../../__tests__/helpers/shell-quote.ts";
+import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
 import { RUST_BIN } from "../../__tests__/helpers/rust-bin.ts";
 
 /**

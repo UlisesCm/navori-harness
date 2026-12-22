@@ -12,8 +12,8 @@ import { frozenStepEnv } from "./frozen-ts.mjs";
  * the repo tooling that stays live (scripts/js and the workflows), not the frozen TS commands,
  * engines and libraries. The list is
  * explicit on purpose: a glob would bring the whole TS suite back. Each entry imports from the
- * source tree only the asset readers (`bundled-assets`, `hook-includes`, `harness-assets`, the
- * roster and the skill parsers). Paths are relative to `packages/cli`. The artifact suites run in
+ * source tree only test helpers (`src/__tests__/helpers`, `src/lib/__tests__/helpers`) and repo
+ * tooling (`scripts/js`, `packages/cli/scripts`). Paths are relative to `packages/cli`. The artifact suites run in
  * `check:post-cutover` (`ARTIFACT_SUITES`) and are not repeated here.
  */
 export const ASSET_SUITES = [
@@ -35,7 +35,6 @@ export const ASSET_SUITES = [
   "src/lib/__tests__/always-on-delta-wiring.test.ts",
   "src/lib/__tests__/analysis-cascade-wiring.test.ts",
   "src/lib/__tests__/bash-outcome-watch.test.ts",
-  "src/lib/__tests__/bundled-assets-freshness.test.ts",
   "src/lib/__tests__/claude-md-read-mandate.test.ts",
   "src/lib/__tests__/closeout-asset.test.ts",
   "src/lib/__tests__/commit-pr-pilot-contract.test.ts",
@@ -64,7 +63,6 @@ export const ASSET_SUITES = [
   "src/lib/__tests__/subagent-no-background.test.ts",
   "src/lib/__tests__/verify-before-done-asset.test.ts",
   "src/lib/__tests__/worktree-reclaim.test.ts",
-  "src/lib/assets/__tests__/library-skills.test.ts",
   "src/lib/assets/__tests__/skill-caps.test.ts",
   // The shell bodies of the shipped hooks: they still decide in Codex, for the permanent shell
   // hooks, on platforms without a binary and when the native runtime falls through (R83).
@@ -153,7 +151,7 @@ export const ASSET_SUITES = [
   "src/lib/__tests__/plugin-invariants-contract.test.ts",
   // Suites that ran in no CI list although they pass on the Rust binary and import only what
   // survives: repo tooling, the Rust oracle gates, rendered-asset contracts and the residual
-  // asset readers (frontmatter, shell-escape, doc-budgets, skill-meta, bundled-assets).
+  // asset readers, now test helpers.
   "src/__tests__/agents-md-layers.e2e.test.ts",
   "src/__tests__/citty-parse.test.ts",
   "src/__tests__/compact-reporter.test.ts",
@@ -166,7 +164,6 @@ export const ASSET_SUITES = [
   "src/__tests__/run-test-coverage.test.ts",
   "src/__tests__/test-affected.test.ts",
   "src/lib/__tests__/agent-prompt-bytes.test.ts",
-  "src/lib/__tests__/cli-version.test.ts",
   "src/lib/__tests__/color-env.test.ts",
   "src/lib/__tests__/conditioned-asset-parity.test.ts",
   "src/lib/__tests__/global-layer-removed.test.ts",
@@ -176,12 +173,7 @@ export const ASSET_SUITES = [
   "src/lib/__tests__/pr-target-render.test.ts",
   "src/lib/__tests__/shells.test.ts",
   "src/lib/assets/__tests__/doc-budgets-context-delivery.test.ts",
-  "src/lib/assets/__tests__/local-skill-path.test.ts",
-  "src/lib/assets/__tests__/skill-trigger.test.ts",
   "src/lib/diagnose/__tests__/host-contracts.test.ts",
-  "src/lib/gate/__tests__/summary.test.ts",
-  "src/lib/primitives/__tests__/shell-escape.test.ts",
-  "src/lib/render/__tests__/frontmatter.test.ts",
 ];
 
 /**
