@@ -40,7 +40,8 @@ struct SystemHost<'a> {
 impl SystemHost<'_> {
     /// What the writes under the scratchpad `dir` may touch: the repository when `dir` is in it,
     /// otherwise `dir` alone. A relative or `..` path, and one whose ancestor resolves into the
-    /// repository (a link leading out of it included), stays under the repository rule.
+    /// repository (a link leading out of it included), stays under the repository rule. A path
+    /// through any `.git`, this checkout's or another's, is refused (#2189).
     fn scope(&self, dir: &str) -> Result<Scope, Failure> {
         // The hook may run from a subdirectory: the rule covers the whole checkout, `.git` included.
         let root = self
@@ -51,6 +52,11 @@ impl SystemHost<'_> {
         let repo = RepoRoot::new(root).map_err(|e| thrown(&e))?;
         // Rebuilt from components: a trailing separator would make the link check follow.
         let full: PathBuf = self.path(dir).components().collect();
+        if crosses_git_dir(&full) {
+            return Err(Failure(format!(
+                "node would throw: the scratchpad is inside a .git directory: {dir}"
+            )));
+        }
         if full.components().any(|c| c == Component::ParentDir)
             || full
                 .ancestors()
@@ -78,6 +84,19 @@ impl SystemHost<'_> {
     fn path(&self, path: &str) -> PathBuf {
         self.cwd.join(path)
     }
+}
+
+/// Whether `path`, as written or once its existing part is resolved, goes through a `.git`.
+fn crosses_git_dir(path: &Path) -> bool {
+    let named = |p: &Path| {
+        p.components()
+            .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
+    };
+    named(path)
+        || path
+            .ancestors()
+            .find_map(|a| fs::canonicalize(a).ok())
+            .is_some_and(|real| named(&real))
 }
 
 fn thrown(error: &io::Error) -> Failure {
@@ -353,6 +372,52 @@ mod tests {
         host.write_state(dir, &format!("{dir}/f.json"), "{}")
             .expect("state");
         assert!(pad.join("f.json").is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Asserts that neither the state file nor a sentinel lands in `pad` for a hook run from `cwd`.
+    fn assert_git_dir_refused(cwd: &Path, pad: &Path) {
+        let host = SystemHost { cwd, shadow: false };
+        let dir = pad.to_str().expect("utf-8");
+        let Failure(message) = host
+            .write_state(dir, &format!("{dir}/f.json"), "{}")
+            .expect_err("a scratchpad inside .git");
+        assert!(message.contains("inside a .git directory"), "{message}");
+        assert!(host.sentinel(dir, Some(SENTINELS[0])).is_err(), "{dir}");
+        assert!(!pad.join("f.json").exists(), "{dir}");
+        assert!(!pad.join(SENTINELS[0]).exists(), "{dir}");
+    }
+
+    /// From a linked worktree (its `.git` is a file) the main checkout's `.git` is refused: by path,
+    /// before the directory exists, and through a link.
+    #[test]
+    fn containment_a_linked_worktree_refuses_the_main_git_dir() {
+        let (base, main) = fixture("linked-worktree");
+        std::fs::create_dir_all(main.join(".git/y")).expect("git dir");
+        let worktree = main.join("wt");
+        std::fs::create_dir_all(worktree.join("s")).expect("worktree");
+        std::fs::write(worktree.join(".git"), "gitdir: ../.git/worktrees/wt\n").expect("git file");
+        std::os::unix::fs::symlink(main.join(".git"), base.join("alias")).expect("link");
+        for pad in [
+            main.join(".git/y"),
+            main.join(".git/new/pad"),
+            base.join("alias/y"),
+            base.join("alias/new"),
+        ] {
+            assert_git_dir_refused(&worktree.join("s"), &pad);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A nested repository and the one around it refuse each other's `.git`.
+    #[test]
+    fn containment_nested_repos_refuse_each_others_git_dir() {
+        let (base, outer) = fixture("nested");
+        let inner = outer.join("inner");
+        std::fs::create_dir_all(outer.join(".git/y")).expect("outer git dir");
+        std::fs::create_dir_all(inner.join(".git/y")).expect("inner git dir");
+        assert_git_dir_refused(&inner, &outer.join(".git/y"));
+        assert_git_dir_refused(&outer, &inner.join(".git/y"));
         let _ = std::fs::remove_dir_all(&base);
     }
 
