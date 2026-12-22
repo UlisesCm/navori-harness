@@ -31,6 +31,16 @@ function binaryName(platform = process.platform) {
   return platform === "win32" || platform.startsWith("win32-") ? "navori.exe" : "navori";
 }
 
+/**
+ * The npm name of a platform package. The win32 ones are scoped because npm's spam filter refused
+ * the new unscoped name `navori-win32-arm64` (E403); the others keep the names already published.
+ * @param {string} key `<os>-<cpu>`
+ * @returns {string}
+ */
+function packageName(key) {
+  return key.startsWith("win32-") ? `@buleex/navori-${key}` : `navori-${key}`;
+}
+
 /** Exit code of `navori-native-hook` and `navori-rust` without a binary: the hook prologue runs its shell body. */
 const NO_NATIVE_HOOK = 127;
 
@@ -42,7 +52,7 @@ const NO_NATIVE_HOOK = 127;
  */
 function platformPackage(platform = process.platform, arch = process.arch) {
   const key = `${platform}-${arch}`;
-  return PLATFORMS.includes(key) ? `navori-${key}` : undefined;
+  return PLATFORMS.includes(key) ? packageName(key) : undefined;
 }
 
 /**
@@ -129,4 +139,4 @@ function launch(name, root) {
   process.exit(result.status ?? 1);
 }
 
-module.exports = { PLATFORMS, NO_NATIVE_HOOK, loadPlatforms, binaryName, platformPackage, findBinary, noBinaryMessage, callerEnv, plan, launch };
+module.exports = { PLATFORMS, NO_NATIVE_HOOK, loadPlatforms, binaryName, packageName, platformPackage, findBinary, noBinaryMessage, callerEnv, plan, launch };

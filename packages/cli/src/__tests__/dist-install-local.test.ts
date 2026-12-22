@@ -72,6 +72,10 @@ describe("dist-install-local", () => {
     const dir = join(f.main, "..");
     writeFileSync(join(dir, "navori-darwin-arm64-0.13.0.tgz"), "x");
     expect(local.findPacks(dir, PLATFORM)).toEqual({ main: f.main, platform: f.platform });
+    // the scoped win32 package: npm pack flattens `@buleex/` into the file name
+    const win = join(dir, "buleex-navori-win32-x64-0.13.0.tgz");
+    writeFileSync(win, "w");
+    expect(local.findPacks(dir, "win32-x64")).toEqual({ main: f.main, platform: win });
   });
 
   it("refuses a target that already has node_modules, a lockfile or dependencies", () => {

@@ -176,7 +176,7 @@ describe("lanzador del paquete navori", () => {
     ).toMatchObject({ program: "/b/navori", args: ["hook"] });
     expect(launcher.callerEnv({ NODE_PATH: "/a/.pnpm/b:/a/.pnpm" })).toEqual({});
     expect(launcher.platformPackage("linux", "x64")).toBe("navori-linux-x64");
-    expect(launcher.platformPackage("win32", "x64")).toBe("navori-win32-x64");
+    expect(launcher.platformPackage("win32", "x64")).toBe("@buleex/navori-win32-x64");
     expect(launcher.platformPackage("freebsd", "x64")).toBeUndefined();
     expect(launcher.PLATFORMS).toEqual(assemble.PLATFORMS);
   });
@@ -259,8 +259,8 @@ describe("ensamblado", () => {
       "navori-darwin-x64": "1.2.3",
       "navori-linux-arm64": "1.2.3",
       "navori-linux-x64": "1.2.3",
-      "navori-win32-arm64": "1.2.3",
-      "navori-win32-x64": "1.2.3",
+      "@buleex/navori-win32-arm64": "1.2.3",
+      "@buleex/navori-win32-x64": "1.2.3",
     });
     expect(main.os).toEqual(["darwin", "linux", "win32"]);
     expect(main.bin).toEqual({
@@ -286,7 +286,9 @@ describe("ensamblado", () => {
     expect(assemble.PLATFORMS).toEqual(listed);
     const main = assemble.mainManifest("1.2.3", {});
     expect(new Set(main.os)).toEqual(new Set(listed.map((p) => p.split("-")[0])));
-    expect(Object.keys(main.optionalDependencies)).toEqual(listed.map((p) => `navori-${p}`));
+    expect(Object.keys(main.optionalDependencies)).toEqual(
+      listed.map((p) => (p.startsWith("win32-") ? `@buleex/navori-${p}` : `navori-${p}`)),
+    );
     for (const platform of listed) {
       const [os, cpu] = platform.split("-");
       expect(assemble.platformManifest(platform, "1.2.3", {})).toMatchObject({
@@ -302,7 +304,7 @@ describe("ensamblado", () => {
     const withWin = [...new Set([...launcher.PLATFORMS, "win32-x64"])];
     const main = assemble.mainManifest("1.2.3", {}, withWin);
     expect(main.os).toEqual(["darwin", "linux", "win32"]);
-    expect(main.optionalDependencies["navori-win32-x64"]).toBe("1.2.3");
+    expect(main.optionalDependencies["@buleex/navori-win32-x64"]).toBe("1.2.3");
     expect(launcher.binaryName("win32")).toBe("navori.exe");
     expect(assemble.binaryName("win32-x64")).toBe("navori.exe");
     expect(assemble.binaryName("linux-x64")).toBe("navori");

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { PLATFORMS, binaryName } from "./dist-assemble.mjs";
+import { PLATFORMS, binaryName, platformPackage as packageName } from "./dist-assemble.mjs";
 import { isScript } from "./dist-probe.mjs";
 import { isMain } from "./is-main.mjs";
 
@@ -40,9 +40,11 @@ export function sha256(file) {
 export function findPacks(dir, platform) {
   const files = readdirSync(dir);
   const main = files.filter((f) => /^navori-\d[^/]*\.tgz$/.test(f));
-  const plat = files.filter((f) => f.startsWith(`navori-${platform}-`) && f.endsWith(".tgz"));
+  // `npm pack` names the tarball of `@scope/name` as `scope-name-<version>.tgz`.
+  const prefix = `${packageName(platform).replace("@", "").replace("/", "-")}-`;
+  const plat = files.filter((f) => f.startsWith(prefix) && f.endsWith(".tgz"));
   if (main.length !== 1 || plat.length !== 1) {
-    throw new Error(`${dir} must hold exactly one navori-<version>.tgz and one navori-${platform}-<version>.tgz (found ${main.length} and ${plat.length})`);
+    throw new Error(`${dir} must hold exactly one navori-<version>.tgz and one ${prefix}<version>.tgz (found ${main.length} and ${plat.length})`);
   }
   return { main: join(dir, main[0]), platform: join(dir, plat[0]) };
 }
@@ -89,7 +91,7 @@ export function verifyInstall({ project, platformPackage, binary }) {
     lines.push(`${got === want ? "ok  " : "FAIL"} ${got.slice(0, 16)} ${file}`);
     if (got !== want) failures.push(`${file} sha256 ${got} != ${want} (the binary under test)`);
   };
-  check(join(project, "node_modules", platformPackage, "bin", binaryName(platformPackage.slice("navori-".length))));
+  check(join(project, "node_modules", platformPackage, "bin", binaryName(platformPackage.replace(/^(@[^/]+\/)?navori-/, ""))));
   let scripts = 0;
   for (const name of BIN_NAMES) {
     const file = join(project, "node_modules", "navori", "bin", name);
@@ -133,7 +135,7 @@ export function installLocal({ main, platform, binary, into, platformName = `${p
   if (install.status !== 0) {
     throw new Error(`npm ${args.join(" ")} failed (exit ${install.status}): ${install.output.trim().slice(-400)}`);
   }
-  const result = verifyInstall({ project: into, platformPackage: `navori-${platformName}`, binary });
+  const result = verifyInstall({ project: into, platformPackage: packageName(platformName), binary });
   const report = [`installed ${main} and ${platform} into ${into} with one npm install`, `binary under test sha256 ${sha256(binary)}`, ...result.lines, `bins: ${result.case}`];
   return { failures: result.failures, report };
 }

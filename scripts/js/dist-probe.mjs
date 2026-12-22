@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PLATFORMS, assemble, binaryName, pack, workspaceVersion } from "./dist-assemble.mjs";
+import { PLATFORMS, assemble, binaryName, pack, platformPackage as packageName, workspaceVersion } from "./dist-assemble.mjs";
 import { readCorpus } from "./hook-verdict-replay.mjs";
 import { runRustHook } from "./rust-hook-adapter.mjs";
 import { writeSignedAssets } from "./rust-replay-assets.mjs";
@@ -50,7 +50,7 @@ export const MANAGERS = ["npm", "pnpm", "bun"];
  * @param {"npm" | "pnpm" | "bun"} manager
  * @param {boolean} scripts
  * @param {string[]} tarballs the main package, then the platform package
- * @param {string} [platformPackage] the platform package's name (`navori-<os>-<cpu>`)
+ * @param {string} [platformPackage] the platform package's npm name
  * @returns {{ argv: string[], manifest: Record<string, unknown>, linked: boolean, env?: Record<string, string>, files?: Record<string, string> }}
  */
 export function installPlan(manager, scripts, tarballs, platformPackage) {
@@ -71,7 +71,7 @@ export function installPlan(manager, scripts, tarballs, platformPackage) {
         manifest: base,
         linked: false,
         ...(scripts ? { env: { PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS: "true" } } : {}),
-        ...(local === undefined ? {} : { files: { "pnpm-workspace.yaml": `overrides:\n  ${platformPackage}: ${JSON.stringify(local)}\n` } }),
+        ...(local === undefined ? {} : { files: { "pnpm-workspace.yaml": `overrides:\n  ${JSON.stringify(platformPackage)}: ${JSON.stringify(local)}\n` } }),
       };
     case "bun":
       // bun blocks dependency scripts unless the project trusts the package.
@@ -249,7 +249,7 @@ function onPath(name) {
 export function resolvedBinary(project, platformPackage) {
   try {
     const root = realpathSync(join(project, "node_modules", "navori"));
-    return createRequire(join(root, "package.json")).resolve(`${platformPackage}/bin/${binaryName(platformPackage.slice("navori-".length))}`);
+    return createRequire(join(root, "package.json")).resolve(`${platformPackage}/bin/${binaryName(platformPackage.replace(/^(@[^/]+\/)?navori-/, ""))}`);
   } catch {
     return undefined;
   }
@@ -393,7 +393,7 @@ export function checkBlocked({ prefix, platform, installOutput, readOnly, npm })
     // Only the note's own line: the rest of doctor's output legitimately names `@navori/core`.
     const noteOf = (output) => output.split("\n").find((line) => /lanzador de Node|Node launcher/.test(line)) ?? "";
     const before = noteOf(doctor());
-    for (const part of ["allow-scripts=navori", `navori-${platform}`, "navori self-link"]) {
+    for (const part of ["allow-scripts=navori", packageName(platform), "navori self-link"]) {
       if (!before.includes(part)) failures.push(`doctor, before: the launcher note lacks ${JSON.stringify(part)}`);
     }
     if (before.includes("npm rebuild") || before.includes("@navori/")) failures.push("doctor, before: the note still suggests 'npm rebuild' or '@navori/'");
@@ -486,7 +486,7 @@ function main(argv) {
       const failures = install.status === 0 ? check(project, `${install.stdout}${install.stderr}`) : [`${argv.slice(0, 2).join(" ")} failed (exit ${install.status}): ${(install.stderr || install.stdout || String(install.error ?? "")).trim().slice(-400)}`];
       results.push({ name, failures });
     };
-    const platformPackage = `navori-${platform}`;
+    const platformPackage = packageName(platform);
     for (const manager of options.managers) {
       for (const scripts of [true, false]) {
         const plan = installPlan(manager, scripts, [main, plat], platformPackage);
