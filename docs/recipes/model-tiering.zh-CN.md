@@ -60,7 +60,7 @@ Pi 从 `models.piMap` 解析模型（opus/sonnet/haiku 对应 `provider/id`）�
 
 ```json
 {
-  "models": { "piMap": { "sonnet": "anthropic/claude-sonnet-5-5", "opus": "anthropic/claude-opus-5-5" } }
+  "models": { "piMap": { "sonnet": "anthropic/claude-sonnet-5-6", "opus": "anthropic/claude-opus-5-6" } }
 }
 ```
 

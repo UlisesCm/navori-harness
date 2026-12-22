@@ -70,7 +70,7 @@
     "modelAdvisor": true
   },
   "models": {
-    "piMap": { "sonnet": "anthropic/claude-sonnet-5-5" },
+    "piMap": { "sonnet": "anthropic/claude-sonnet-5-6" },
     "orchestrator": "opus",
     "implementer": "sonnet",
     "reviewer": "opus",
