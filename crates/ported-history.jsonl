@@ -111,3 +111,4 @@
 {"date":"2026-12-11","op":"port","id":"master reject","reason":"master reject nativo: igual que accept, con --notes obligatorio. PR #2040","pr":2040}
 {"date":"2026-12-11","op":"port","id":"master status","reason":"master status nativo (tabla, detalle, --qa, --json, --line). PR #2040","pr":2040}
 {"date":"2026-12-11","op":"port","id":"master","reason":"el grupo master se responde nativo con cualquier argv; los subcomandos v1 (mode, ux, advance, part, close, delivery-*, template) se retiran (exit 1 con el reemplazo, antes del manifiesto). PR #2040","pr":2040}
+{"date":"2026-12-21","op":"resign","id":"model-advisor","reason":"el hook reconoce cualquier version de Claude Fable, no solo claude-fable-5. PR #2185","pr":2185}
