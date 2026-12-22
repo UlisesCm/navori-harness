@@ -1,4 +1,4 @@
-// navori:managed-file id="pi-extension" hash="8df933e393b30cd4830539d4c184b9d3b56512d71afd5ff93db43890c864a80c"
+// navori:managed-file id="pi-extension" hash="826cba07751cd7edb513993e477a832580e3df144f5d388651fefeedc79de43b"
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -269,8 +269,8 @@ function registeredWorktree(checkout: string, feature: string): string | undefin
 function moveFeatureState(checkout: string, worktree: string, feature: string): void {
   const from = join(checkout, HANDOFF_DIR);
   const to = join(worktree, HANDOFF_DIR);
-  const own = new RegExp("^[a-z]+_" + feature.replace(/[-.]/g, "\\$&") + "\\.");
-  const names = readdirSync(from).filter((name) => own.test(name));
+  const own = (name: string): boolean => /^[a-z]+_/.test(name) && name.startsWith(feature + ".", name.indexOf("_") + 1);
+  const names = readdirSync(from).filter((name) => own(name));
   const clash = names.filter((name) => existsSync(join(to, name)));
   if (clash.length) {
     throw new Error("Navori: feature " + feature + " has state in the session checkout and in linked worktree " + worktree

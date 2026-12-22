@@ -373,7 +373,7 @@ their Pi tool lists (from `crates/navori-core/src/render/pi_roles.rs`):
 
 The tool requires `role` and a non-empty `task`; `feature` is optional except for `reviewer`, which
 requires an explicit Navori feature slug for its handoff check; `implementer`, `reviewer` and `scribe` all require `feature`. Role instructions and descriptions are
-preserved. A role model comes from `models.piMap` (opus/sonnet/haiku as `provider/id`, e.g. `anthropic/claude-sonnet-5-5`, `ollama/llama3`); a tier without an entry inherits the selected Pi model. `models.codexMap` is not read by Pi. Each role has an explicit Pi tool list; missing or unknown mappings fail
+preserved. A role model comes from `models.piMap` (opus/sonnet/haiku as `provider/id`, e.g. `anthropic/claude-sonnet-5-6`, `ollama/llama3`); a tier without an entry inherits the selected Pi model. `models.codexMap` is not read by Pi. Each role has an explicit Pi tool list; missing or unknown mappings fail
 closed rather than enabling default tools. Children never receive Pi MCP grants (see `child-mcp-grants`); the only
 extra tools a role may hold are the read-only `navori_*` knowledge tools below.
 

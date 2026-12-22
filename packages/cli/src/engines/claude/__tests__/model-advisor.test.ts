@@ -128,6 +128,22 @@ describe("Claude model advisor", () => {
     ).toBe("");
   });
 
+  // Covers: R2, R9
+  it.each(["claude-fable-5-1", "claude-fable-5-2"])(
+    "advises any Fable version at any effort: %s",
+    (model) => {
+      const { cwd, scratchpadDir } = session();
+      const payload = { session_id: "fable_version", cwd, scratchpad_dir: scratchpadDir };
+      runHook(cwd, "claude-session-start", { ...payload, model });
+
+      expect(sentinel(scratchpadDir, "skip")).toBe(false);
+      expect(sentinel(scratchpadDir, "effort-gated")).toBe(false);
+      expect(runHook(cwd, "claude-stop", { ...payload, effort: { level: "low" } })).toContain(
+        model,
+      );
+    },
+  );
+
   // Covers: R5, R8
   it("never spawns a subprocess for a subagent firing", () => {
     const cwd = mkdtempSync(join(tmpdir(), "navori-model-advisor-"));

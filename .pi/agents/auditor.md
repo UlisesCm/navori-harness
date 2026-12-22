@@ -1,8 +1,8 @@
 ---
-# navori:managed-file id="pi-agent-auditor" hash="f4ac0e085f924c46e25f3c9018cbd36940abeaa17f127c0a4efb573388478a1f"
+# navori:managed-file id="pi-agent-auditor" hash="c0618d0b22bf076b566b326967edf744e33dc7dc1ec15b0539f3380f7f82ad84"
 name: "auditor"
 description: "Read-only analysis with a verdict — area audit (security/performance/SOLID + plan), ticket audit (root cause + decomposition plan) or challenge (falsify a `solution_<scope>.md`, no verdict). Never edits code. Use when auditing an area or ticket, before refactoring one with no ticket, or to challenge a design."
-model: "anthropic/claude-sonnet-5-5"
+model: "anthropic/claude-sonnet-5-6"
 tools: ["read","grep","find","ls","bash","write","navori_codegraph_explore","navori_mem_search","navori_mem_get_observation"]
 ---
 # Auditor Agent

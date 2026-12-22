@@ -106,7 +106,7 @@ plane" no longer applies. These rules hold after the cutover:
   `packages/cli/src`, a reason and its origin; it expires when the pin moves, a patch that does not
   apply fails the preparation, and its hash rebuilds the reference. The reference commit in
   `packaging/legacy.json` is used only by the oracle.
-- **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori` and the four `navori-<os>-<cpu>` platform packages, with no TypeScript. Platforms without a binary get an error from the launcher: use WSL2 on Windows, or pin `navori@0.13.1` exactly. `packaging/legacy.json` is `{ commit, purpose }`, the oracle's reference commit only; the owner keeps the tag `oracle-ref/0.13.1` on it. `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag), not a package.
+- **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori` and the six `navori-<os>-<cpu>` platform packages (Windows in beta since 0.13.3), with no TypeScript. Platforms without a binary get an error from the launcher: pin `navori@0.13.1` exactly. `packaging/legacy.json` is `{ commit, purpose }`, the oracle's reference commit only; the owner keeps the tag `oracle-ref/0.13.1` on it. `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag), not a package.
 - **`crates/ported.json` decides what runs natively,** and `crates/ported-history.jsonl` records
   every port and activation. The history is append-only (`scripts/js/rust-manifest-check.mjs`).
 - **A change to `crates/ported.json` no longer forces a release because of the legacy,** since navori-legacy is no longer shipped (spec 0062 D53, D54).

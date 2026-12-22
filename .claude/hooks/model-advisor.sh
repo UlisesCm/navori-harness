@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:310c728e5910a34b9faffdf0540bff422bd0b73941864b50809d0d5e8d2e9f0c impl=sha256:16903ea931afffd6801dabc3723779310c92c65103c8c45a2524e1d443300f04
-# navori:managed start id="model-advisor-base" hash="74d7ae9a" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:25706730542b0d1f7b9e93c2156b949fd14e4191aab7e51b2a1f30cd931b7f2b impl=sha256:836b04fb9873ec5b7476a885bfaaae35368e51a2c86bb1f4a07e01de4c565d8e
+# navori:managed start id="model-advisor-base" hash="479c5301" version="0.13.3" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -135,10 +135,12 @@ const writeSentinel = (name) => {
   }
   if (name) fs.writeFileSync(path.join(scratchpadDir, name), "");
 };
+/** Any Claude Fable version, which qualifies at any effort. */
+const isFableModel = (model) => /fable/i.test(model);
 /** The verdict the shell can apply on its own for this model. */
 const sentinelFor = (model, notified) => {
   if (notified) return SKIP;
-  if (model === "claude-fable-5") return null;
+  if (isFableModel(model)) return null;
   return /opus/i.test(model) ? GATED : SKIP;
 };
 
@@ -160,7 +162,7 @@ if (!state || state.notified) process.exit(0);
 const envEffort = process.env.CLAUDE_EFFORT || null;
 const effort =
   payload.effort && typeof payload.effort.level === "string" ? payload.effort.level : envEffort;
-const isFable = state.model === "claude-fable-5";
+const isFable = isFableModel(state.model);
 const isHighOpus = /opus/i.test(state.model) && ["high", "xhigh", "max"].includes(effort);
 if (!isFable && !isHighOpus) process.exit(0);
 writeState({ ...state, notified: true });

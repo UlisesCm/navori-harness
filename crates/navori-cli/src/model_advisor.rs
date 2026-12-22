@@ -7,9 +7,10 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use navori_core::contain::{RepoRoot, Scope};
+use navori_core::contain::{RepoRoot, Scope, StoreRoot};
+use navori_core::platform::fsmeta;
 use navori_hooks::hooks::model_advisor::{self as hook, Context, Host};
 use navori_hooks::runner::{Engine, Evaluation, Failure};
 use navori_hooks::shell::capture::CaptureContext;
@@ -37,11 +38,41 @@ struct SystemHost<'a> {
 }
 
 impl SystemHost<'_> {
-    /// The repository the scratchpad lives in: nothing is written outside it.
-    fn scope(&self) -> Result<Scope, Failure> {
-        RepoRoot::new(self.cwd)
-            .map(Scope::Repo)
-            .map_err(|e| thrown(&e))
+    /// What the writes under the scratchpad `dir` may touch: the repository when `dir` is in it,
+    /// otherwise `dir` alone. A relative or `..` path, and one whose ancestor resolves into the
+    /// repository (a link leading out of it included), stays under the repository rule.
+    fn scope(&self, dir: &str) -> Result<Scope, Failure> {
+        // The hook may run from a subdirectory: the rule covers the whole checkout, `.git` included.
+        let root = self
+            .cwd
+            .ancestors()
+            .find(|a| a.join(".git").exists())
+            .unwrap_or(self.cwd);
+        let repo = RepoRoot::new(root).map_err(|e| thrown(&e))?;
+        // Rebuilt from components: a trailing separator would make the link check follow.
+        let full: PathBuf = self.path(dir).components().collect();
+        if full.components().any(|c| c == Component::ParentDir)
+            || full
+                .ancestors()
+                .any(|a| fs::canonicalize(a).is_ok_and(|real| real.starts_with(repo.path())))
+        {
+            return Ok(Scope::Repo(repo));
+        }
+        // The store root is canonical, so a linked `dir` would be followed: refuse it here.
+        if fsmeta::is_link(&full).map_err(|e| thrown(&e))? {
+            return Err(Failure(format!(
+                "node would throw: the scratchpad is a link: {dir}"
+            )));
+        }
+        StoreRoot::new(&full, Some(&repo))
+            .map(Scope::Store)
+            .map_err(|e| match e.kind() {
+                // The store's own refusal speaks of a backup directory.
+                io::ErrorKind::InvalidInput => Failure(format!(
+                    "node would throw: the scratchpad is not a dedicated directory outside the repository: {dir}"
+                )),
+                _ => thrown(&e),
+            })
     }
 
     fn path(&self, path: &str) -> PathBuf {
@@ -66,7 +97,7 @@ impl Host for SystemHost<'_> {
         if self.shadow {
             return Ok(());
         }
-        let scope = self.scope()?;
+        let scope = self.scope(dir)?;
         let scoped = navori_core::fs_write::scoped(&scope);
         scoped
             .create_dir_all(self.path(dir))
@@ -80,7 +111,7 @@ impl Host for SystemHost<'_> {
         if self.shadow {
             return Ok(());
         }
-        let scope = self.scope()?;
+        let scope = self.scope(dir)?;
         let scoped = navori_core::fs_write::scoped(&scope);
         for other in SENTINELS {
             if Some(other) == name {
@@ -215,6 +246,160 @@ mod tests {
         assert!(host.sentinel("state", Some(SENTINELS[0])).is_err());
         assert!(
             std::fs::read_dir(&outside)
+                .expect("outside")
+                .next()
+                .is_none(),
+            "nothing landed outside"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A repo and an empty directory beside it, both left uncanonicalized on purpose (macOS
+    /// reaches the temp directory through a link).
+    fn fixture(tag: &str) -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("navori-ma-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("repo")).expect("repo");
+        std::fs::create_dir_all(base.join("outside")).expect("outside");
+        (base.clone(), base.join("repo"))
+    }
+
+    /// The host scratchpad lives outside the repo: it takes the state file and swaps sentinels,
+    /// whether or not it exists yet.
+    #[test]
+    fn a_scratchpad_outside_the_repo_takes_state_and_sentinels() {
+        let (base, repo) = fixture("outside");
+        let host = SystemHost {
+            cwd: &repo,
+            shadow: false,
+        };
+        for pad in [base.join("outside"), base.join("missing/scratchpad")] {
+            let dir = pad.to_str().expect("utf-8");
+            host.write_state(dir, &format!("{dir}/f.json"), "{}")
+                .expect("state");
+            host.sentinel(dir, Some(SENTINELS[0])).expect("first");
+            host.sentinel(dir, Some(SENTINELS[1])).expect("second");
+            assert_eq!(std::fs::read(pad.join("f.json")).expect("read"), b"{}");
+            assert!(!pad.join(SENTINELS[0]).exists());
+            assert!(pad.join(SENTINELS[1]).is_file());
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Outside the repo, a linked state file, sentinel or scratchpad is refused and the link
+    /// target is left as it was.
+    #[test]
+    fn containment_outside_scratchpad_writes_never_follow_a_link() {
+        let (base, repo) = fixture("links");
+        let pad = base.join("outside");
+        let victim = base.join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        std::os::unix::fs::symlink(&victim, pad.join("f.json")).expect("state link");
+        std::os::unix::fs::symlink(&victim, pad.join(SENTINELS[0])).expect("sentinel link");
+        std::os::unix::fs::symlink(&pad, base.join("linked")).expect("dir link");
+        let host = SystemHost {
+            cwd: &repo,
+            shadow: false,
+        };
+        let dir = pad.to_str().expect("utf-8");
+        assert!(
+            host.write_state(dir, &format!("{dir}/f.json"), "{}")
+                .is_err()
+        );
+        assert!(host.sentinel(dir, Some(SENTINELS[0])).is_err());
+        assert_eq!(std::fs::read(&victim).expect("read"), b"keep");
+        for linked in ["linked", "linked/"] {
+            let dir = format!("{}/{linked}", base.display());
+            assert!(
+                host.write_state(&dir, &format!("{dir}/g.json"), "{}")
+                    .is_err()
+            );
+        }
+        assert!(!pad.join("g.json").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// From a subdirectory the whole checkout is the repository: its `.git` is refused, by path or
+    /// through a link, and the rest of the checkout is writable.
+    #[test]
+    fn containment_from_a_subdirectory_covers_the_checkout() {
+        let (base, repo) = fixture("subdir");
+        std::fs::create_dir_all(repo.join(".git/y")).expect("git dir");
+        std::fs::create_dir_all(repo.join("sub")).expect("sub");
+        std::os::unix::fs::symlink(repo.join(".git"), base.join("alias")).expect("link");
+        let sub = repo.join("sub");
+        let host = SystemHost {
+            cwd: &sub,
+            shadow: false,
+        };
+        for dir in [repo.join(".git/y"), base.join("alias/y")] {
+            let dir = dir.to_str().expect("utf-8");
+            assert!(
+                host.write_state(dir, &format!("{dir}/f.json"), "{}")
+                    .is_err(),
+                "{dir}"
+            );
+            assert!(host.sentinel(dir, Some(SENTINELS[0])).is_err(), "{dir}");
+        }
+        assert!(
+            std::fs::read_dir(repo.join(".git/y"))
+                .expect("git dir")
+                .next()
+                .is_none(),
+            "nothing landed in .git"
+        );
+        let pad = repo.join("pad");
+        let dir = pad.to_str().expect("utf-8");
+        host.write_state(dir, &format!("{dir}/f.json"), "{}")
+            .expect("state");
+        assert!(pad.join("f.json").is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A scratchpad that contains the repo is refused with a message about the scratchpad.
+    #[test]
+    fn containment_a_scratchpad_around_the_repo_is_refused() {
+        let (base, repo) = fixture("around");
+        let host = SystemHost {
+            cwd: &repo,
+            shadow: false,
+        };
+        let dir = base.to_str().expect("utf-8");
+        let Failure(message) = host
+            .write_state(dir, &format!("{dir}/f.json"), "{}")
+            .expect_err("a scratchpad around the repo");
+        assert!(message.contains("the scratchpad is not"), "{message}");
+        assert!(!base.join("f.json").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A directory inside the repo that links outside stays refused when it is written as an
+    /// absolute, uncanonicalized path, and so do `..` paths.
+    #[test]
+    fn containment_repo_aliases_and_parent_paths_stay_contained() {
+        let (base, repo) = fixture("alias");
+        std::os::unix::fs::symlink(base.join("outside"), repo.join("state")).expect("link");
+        let canonical = std::fs::canonicalize(&repo).expect("canonical");
+        let host = SystemHost {
+            cwd: &canonical,
+            shadow: false,
+        };
+        let aliases = [
+            format!("{}/state", repo.display()),
+            format!("{}/state/sub", repo.display()),
+            "../outside".to_owned(),
+            format!("{}/outside/../outside", base.display()),
+        ];
+        for dir in aliases {
+            assert!(
+                host.write_state(&dir, &format!("{dir}/f.json"), "{}")
+                    .is_err(),
+                "{dir}"
+            );
+            assert!(host.sentinel(&dir, Some(SENTINELS[0])).is_err(), "{dir}");
+        }
+        assert!(
+            std::fs::read_dir(base.join("outside"))
                 .expect("outside")
                 .next()
                 .is_none(),
