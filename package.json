@@ -32,6 +32,7 @@
     "check:links": "node scripts/js/check-links.mjs",
     "frozen-ts": "node scripts/js/frozen-ts.mjs",
     "oracle:rust": "node scripts/js/rust-oracle.mjs",
+    "oracle:affected": "node scripts/js/oracle-affected.mjs",
     "rust:hooks-sync": "node scripts/js/rust-hooks-sync.mjs",
     "rust:verify": "node scripts/js/rust-verify.mjs",
     "check:render": "cargo build -p navori-cli --locked && node scripts/js/check-render.mjs",
