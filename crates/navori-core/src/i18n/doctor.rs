@@ -1876,6 +1876,21 @@ impl Doctor {
         }
     }
 
+    /// Native-only note for Windows: npm's shims always run the bins through Node there and the
+    /// installer keeps them (`packaging/npm/lib/install.js`), so there is no fix to offer.
+    #[must_use]
+    pub fn js_launcher_on_windows(self, bins: &str) -> String {
+        if self.es() {
+            format!(
+                "'{bins}' en el PATH es el lanzador de Node del paquete: en Windows es lo esperado, porque los atajos de npm siempre ejecutan los comandos con Node. Cada hook paga un arranque de Node por llamada; no hay nada que corregir"
+            )
+        } else {
+            format!(
+                "'{bins}' on PATH is the package's Node launcher: this is expected on Windows, where npm's shims always run the commands through Node. Every hook pays one Node start per call; there is nothing to fix"
+            )
+        }
+    }
+
     /// Native-only note: the test-only probe-deadline variable is set in the environment.
     #[must_use]
     pub fn probe_extension_set(self, value: &str) -> String {
