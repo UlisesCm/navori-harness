@@ -674,6 +674,20 @@ fn lines(rows: Vec<String>) -> String {
     rows.join("\n")
 }
 
+/// The launcher note for `os` (`std::env::consts::OS`): a warning with its fixes, or plain
+/// information on Windows, where the Node launcher is the only layout.
+fn js_launcher_note(td: Doctor, bins: &[&str], os: &str) -> (Symbol, String) {
+    let bins = bins.join("', '");
+    if os == "windows" {
+        (Symbol::Info, td.js_launcher_on_windows(&bins))
+    } else {
+        (
+            Symbol::Warn,
+            td.js_launcher_on_path(&bins, host_platform_package()),
+        )
+    }
+}
+
 /// `doctorCommand.run` (text) for `cwd`; `None` delegates.
 #[allow(
     clippy::too_many_lines,
@@ -1321,10 +1335,8 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         );
     }
     if !report.js_launchers.is_empty() {
-        clack.log(
-            Symbol::Warn,
-            &td.js_launcher_on_path(&report.js_launchers.join("', '"), host_platform_package()),
-        );
+        let (symbol, message) = js_launcher_note(td, &report.js_launchers, std::env::consts::OS);
+        clack.log(symbol, &message);
     }
     if let Some(hooks) = &report.hooks {
         for message in hooks.messages(td) {
@@ -3284,6 +3296,36 @@ mod tests {
         assert!(Doctor(Lang::Es).js_launcher_on_path("navori-rust", package).contains(
             "crea en el PATH un enlace simbólico por cada nombre ('navori-rust') hacia el binario de 'navori-linux-x64'"
         ));
+    }
+
+    #[test]
+    fn the_js_launcher_note_offers_no_fix_on_windows() {
+        let bins = ["navori", "navori-rust"];
+        for (lang, expected, no_fix) in [
+            (
+                Lang::En,
+                "this is expected on Windows",
+                "there is nothing to fix",
+            ),
+            (
+                Lang::Es,
+                "en Windows es lo esperado",
+                "no hay nada que corregir",
+            ),
+        ] {
+            let (symbol, note) = js_launcher_note(Doctor(lang), &bins, "windows");
+            assert!(matches!(symbol, Symbol::Info));
+            assert!(note.starts_with("'navori', 'navori-rust' "), "{note}");
+            assert!(note.contains(expected), "{note}");
+            assert!(note.contains(no_fix), "{note}");
+            for ineffective in ["allow-scripts", "self-link", "trustedDependencies", "pnpm"] {
+                assert!(!note.contains(ineffective), "{ineffective}: {note}");
+            }
+            // Every other platform keeps the warning with its fixes.
+            let (symbol, note) = js_launcher_note(Doctor(lang), &bins, "linux");
+            assert!(matches!(symbol, Symbol::Warn));
+            assert!(note.contains("navori self-link"), "{note}");
+        }
     }
 
     // Covers: R73
