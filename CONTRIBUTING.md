@@ -165,8 +165,8 @@ migration branch; the notes on native commands and hooks describe the binary, an
 - **Native hooks:** a hook in `ported.json` runs natively only where `navori-rust` is in `PATH`;
   otherwise the rendered shell runs. `NAVORI_HOOK_IMPL=shell` forces the shell and
   `NAVORI_HOOK_IMPL=rust` forces native evaluation, failing instead of deferring. The shadow
-  journal is gone: `tools rust-shadow` and `.navori/state/rust-shadow/` no longer exist. Only
-  `autonomy-guard` still ships in shadow, where the shell body decides and nothing is recorded.
+  journal is gone: `tools rust-shadow` and `.navori/state/rust-shadow/` no longer exist. No
+  hook is in shadow today.
   Hooks fail closed: an unmodeled case or a hook failure asks only in Claude Code's `default`,
   `acceptEdits` and `auto` permission modes, and blocks with exit 2 elsewhere (exit 1 for advisory hooks).
 - **Pi extension source:** `navori-rust` writes `.pi/extensions/navori.ts` from

@@ -340,7 +340,7 @@ textual guard. Read-only Bash and writes to non-Markdown files retain their exis
 
 With the `autonomy` key in `navori.config.json` (see [Autonomy](autonomy.md)), Pi receives:
 
-- **`autonomy-guard`** on `bash` (`tool_call`, enforced, interactive, 10 s), registered only with the key. It ships in shadow: the shell form decides.
+- **`autonomy-guard`** on `bash` (`tool_call`, enforced, interactive, 10 s), registered only with the key. The native form decides on eligible hosts, the shell form elsewhere.
 - **The file rules of the permission overlay** (#1970). A lane injected into the extension only with the key blocks `write`/`edit` to `~/.navori/autonomy/**` and asks the operator's typed confirmation for `.navori/flight-rules.json` and `navori.config.json`; the confirmation is refused in a child and without UI. The lane resolves the path as Pi does (`@`, `~`, `file://`, `..` before links). Without the key the extension is byte-identical.
 - **With `mode: "orchestrated"`**, the `autonomia` block in `.pi/navori/orchestrator.md` and the `director` skill. The director channel is file-based: `navori director report` writes, `navori director inbox` reads; it is pull-only, so an idle Pi session is not woken.
 - **`mode: "routine"`** is validated and grants nothing beyond `off`: the Pi behaviour of Spec 0065 is not shipped.

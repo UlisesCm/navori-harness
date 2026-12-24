@@ -13,8 +13,7 @@
 - **冻结的 TypeScript CLI**（其提交固定于 [packaging/legacy.json](../packaging/legacy.json)）
   不再发布：它是 oracle 的参考源，并支撑产物测试套件。没有任何命令委托给它：
   [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的 `PERMANENT_DELEGATION` 和
-  `TRANSITIONAL_DELEGATION.commands` 为空。`TRANSITIONAL_DELEGATION.hooks` 中唯一的条目 `autonomy-guard`
-  以原生方式在 shadow 模式下运行。被移植淘汰的命令由 [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs)
+  `TRANSITIONAL_DELEGATION` 为空。被移植淘汰的命令由 [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs)
   响应，其 oracle 用例位于 [scripts/js/test-preservation.config.json](../scripts/js/test-preservation.config.json)
   的 `retiredOracleCases` 中。`NAVORI_TS_CLI` 被静默忽略。
 - **未建模的情形会停止。** 二进制未建模的情形以退出码 69 结束，消息指明命令和原因，并写明 `Nothing was written`；
@@ -35,7 +34,8 @@
   - **失败关闭。** 未建模的情形或钩子失败时，仅在 Claude Code 的 `default`、`acceptEdits` 和 `auto` 权限模式下询问。
     其他情况（`plan`、`bypassPermissions`、`dontAsk`、无模式或其他 engine）以退出码 2 阻止；建议性钩子以退出码 1 结束。
 
-  只有 `autonomy-guard` 仍在 `shadow` 中运行，此模式下调用会带上 `--shadow`：由 shell 主体裁决，且不记录任何内容。
+  目前没有钩子处于 `shadow` 模式；此模式下调用会带上 `--shadow`：由 shell 主体裁决，且不记录任何内容。
+  因此钩子凭证据而非流量离开 `shadow`：针对仓库状态的语料用例，以及该钩子专用的 fuzz 语法，两条通道结果须一致。
   `.navori/state/rust-shadow/` 下的 shadow 日志和 `tools rust-shadow` 已不再存在。`crates/ported.json` 保存每个钩子的模式；`rust-manifest-check.mjs`
   会对照只追加的 `crates/ported-history.jsonl` 中的 `activate` 行，校验每一次 `shadow` → `active`
   的变更。头部和哈希用 `bun run rust:hooks-sync` 重新生成。

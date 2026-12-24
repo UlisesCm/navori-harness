@@ -212,7 +212,7 @@ Las reglas destructivas tienen sus propias brechas: entrar al plano de control c
 
 Con la clave `autonomy` en `navori.config.json` (consulta [Autonomía](autonomy.md)), Pi recibe:
 
-- **`autonomy-guard`** sobre `bash` (`tool_call`, enforced, interactivo, 10 s), registrado solo con la clave. Se entrega en sombra: decide la forma shell.
+- **`autonomy-guard`** sobre `bash` (`tool_call`, enforced, interactivo, 10 s), registrado solo con la clave. Decide la forma nativa en los equipos elegibles y la forma shell en los demás.
 - **Las reglas de archivo del overlay de permisos** (#1970). Un carril que se inyecta en la extensión solo con la clave bloquea `write`/`edit` sobre `~/.navori/autonomy/**` y pide la confirmación escrita del operador para `.navori/flight-rules.json` y `navori.config.json`; la confirmación se rechaza en un hijo y sin interfaz. El carril resuelve la ruta como Pi (`@`, `~`, `file://`, `..` antes de seguir enlaces). Sin la clave, la extensión es idéntica byte a byte.
 - **Con `mode: "orchestrated"`**, el bloque `autonomia` en `.pi/navori/orchestrator.md` y la skill `director`. El canal del director usa archivos: `navori director report` escribe y `navori director inbox` lee; solo se consulta a pedido, así que una sesión de Pi inactiva no se despierta.
 - **`mode: "routine"`** se valida y no concede nada más que `off`: el comportamiento de Pi de la Spec 0065 no está entregado.
