@@ -1,10 +1,10 @@
-# navori:native-hook v=1 file=sha256:1287f23104e95fe7e845841eeae70d3ae289ea1e68991fdcf7e416155b5cd120 impl=sha256:370db81ca0189c6ca08a0a64512359fa3d1201414eda97e92bbfbb98bfedb83d
-# navori:managed start id="autonomy-guard-base" hash="40c37e84" version="0.13.4" source="@navori/core"
+# navori:native-hook v=1 file=sha256:e8d8b28d36eb56f9109679f4e3b5d5358c221adbfa045ca444fc17f128704467 impl=sha256:026df6c9a813a2bd20d17adaf82d1a10f67006949c2ddc6989bddf398db57fe7
+# navori:managed start id="autonomy-guard-base" hash="48d49c75" version="0.13.4" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
   if nv_native=$(command -v navori-rust 2>/dev/null); then
-    nv_out=$(if "$nv_native" hook --via-script "$0" --shadow "$@"; then nv_status=0; else nv_status=$?; fi; printf '.%s' "$nv_status")
+    nv_out=$(if "$nv_native" hook --via-script "$0" "$@"; then nv_status=0; else nv_status=$?; fi; printf '.%s' "$nv_status")
     nv_rc=${nv_out##*.}; nv_out=${nv_out%.*}
     case "$nv_rc" in
       0|1|2) printf '%s' "$nv_out" >&1 || exit 2; exit "$nv_rc" ;;

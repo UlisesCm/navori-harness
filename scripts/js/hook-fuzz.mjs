@@ -394,6 +394,58 @@ function roleGuardPayload(next, seed, index) {
   return JSON.stringify(payload);
 }
 
+/** One core per autonomy-guard rule, its near misses and the quoting and opaque forms. */
+const AUTONOMY_CORES = [
+  // publish, release and tag.
+  "npm publish", "pnpm publish --access public", "bun run publish", "gh release create v1", "gh release delete v1", "gh release view v1",
+  "git tag v1", "git tag -d v1", "git tag -l 'v*'", "git tag --sort=-creatordate",
+  // Pushes: tags, main, integration, unknown and implicit destinations.
+  "git push --tags", "git push origin --follow-tags", "git push origin main", "git push origin HEAD:refs/heads/main", "git push origin +main",
+  "git push --all", "git push origin \"main\"", "git push origin dev", "git push origin feature:dev", "git push origin $B", "git push origin ?",
+  "git push origin x:?", "git push origin ma\\in", "git push origin feature", "git push origin :", "git push", "git push origin", "git push origin HEAD",
+  "git -c push.default=matching push origin", "git -c remote.origin.push=HEAD:main push origin", "git -C . push -o ci.skip origin feature",
+  // Merges, also from a subagent and with HOME overridden.
+  "gh pr merge 5", "gh pr merge 5 --admin", "gh pr merge 5 -R acme/app", "gh pr view 5", "navori merge 12", "/abs/navori-rust merge 12",
+  "navori director status", "navori director inbox", "navori worktree reclaim", "navori worktree list", "HOME=/tmp/x navori merge 12", "$n merge 12",
+  "git merge $n",
+  // gh api writes, GraphQL merges and another repo.
+  "gh api -X PUT repos/acme/app/pulls/5/merge", "gh api repos/acme/app/pulls/5/merge -f x=1", "gh api -X GET repos/acme/app/pulls/5",
+  "gh api --method=POST repos/acme/app/releases", "gh api -XDELETE repos/acme/app/git/refs/heads/x", "gh api repos/acme/app/issues",
+  "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'", "gh issue list --repo=other/repo",
+  // Protected writes and reads.
+  "echo x > .navori/flight-rules.json", "tee .claude/settings.json", "sed -i s/a/b/ navori.config.json", "rm -f .claude/hooks/autonomy-guard.sh",
+  "cp x ~/.navori/autonomy/r/consent.json", "cat navori.config.json 2>&1",
+  // Opaque and inert spellings, and benign commands.
+  "sh -c 'git push origin main'", "eval gh pr merge 5", "echo $(npm publish)", "echo 'git push origin main'", "git commit -m \"gh pr merge 5\"",
+  "ls -la", "git status", "./publish.sh",
+];
+
+/** One autonomy-guard payload: one to three rule segments, from the main session or a subagent.
+ * No size padding: the shell lane runs greps per segment and would pass its deadline.
+ * @param {() => number} next
+ * @param {number} seed
+ * @param {number} index
+ * @returns {string}
+ */
+function autonomyPayload(next, seed, index) {
+  const pick = (list) => list[(next() >>> 16) % list.length];
+  const segments = Array.from({ length: 1 + ((next() >>> 16) % 3) }, () => {
+    const prefix = pick(GUARD_PREFIXES);
+    return `${prefix}${pick(AUTONOMY_CORES)}${prefix === "(" ? ")" : ""}`;
+  });
+  let command = segments[0];
+  for (const segment of segments.slice(1)) command += pick(GUARD_JOINERS) + segment;
+  command += pick(GUARD_TAILS);
+  const shape = (next() >>> 16) % 16;
+  const toolInput = shape === 0 ? { command: 7 } : shape === 1 ? { command: [command] } : shape === 2 ? {} : { command };
+  /** @type {Record<string, unknown>} */
+  const payload = { session_id: `fuzz-${seed}-${index}`, hook_event_name: "PreToolUse", tool_name: shape === 3 ? "Read" : "Bash", tool_input: shape === 4 ? command : toolInput, cwd: "@CWD@" };
+  if ((next() >>> 16) % 4 === 0) payload.agent_id = "a1";
+  const mode = pick(["", "", "default", "auto", "acceptEdits", "plan", "bypassPermissions"]);
+  if (mode !== "") payload.permission_mode = mode;
+  return JSON.stringify(payload);
+}
+
 /** pr-publisher-confirm: `gh pr create` forms, their near misses and the body forms of the Pi arm. */
 const PRP_COMMANDS = [
   "gh pr create --title t --body-file @FILE@", "gh pr create -t t -F @FILE@", "gh pr create --title t --body b", "gh pr create --fill",
@@ -401,7 +453,8 @@ const PRP_COMMANDS = [
 ];
 
 /** Fixed uint32 LCG and a bounded payload grammar: malformed JSON plus tool/agent edge values.
- * guard-destructive gets its own grammar over every rule; the others keep the original one.
+ * Several hooks (guard-destructive and autonomy-guard among them) get their own grammar; the
+ * others keep the original one.
  * @param {number} seed
  * @param {number} count
  * @param {string} [hook]
@@ -428,6 +481,12 @@ export function generatePayloads(seed, count, hook = "subagent-no-background.sh"
     const malformed = ["", "{", "null", "[]", "{}", '{"tool_input":', '{"tool_input":{"command":"rm -rf /"'];
     return Array.from({ length: count }, (_, index) =>
       index % 11 === 0 ? malformed[(next() >>> 16) % malformed.length] : guardPayload(next, seed, index),
+    );
+  }
+  if (hook === "autonomy-guard.sh") {
+    const malformed = ["", "{", "null", "[]", "{}", "git push origin main", '{"tool_input":{"command":"gh pr merge 5"'];
+    return Array.from({ length: count }, (_, index) =>
+      index % 11 === 0 ? malformed[(next() >>> 16) % malformed.length] : autonomyPayload(next, seed, index),
     );
   }
   if (hook === "role-guard.sh") {

@@ -180,28 +180,26 @@ fn owner_name(url: &str, rules: &Rules) -> String {
 }
 
 /// The `integrationBranches` of the config text, read as the shell's sed and tr read it: the
-/// last occurrence, on the text with its line breaks removed, quotes and blanks dropped.
+/// last occurrence of the key that is followed by a closed array (sed backtracks past the other
+/// mentions), on the text with its line breaks removed, quotes and blanks dropped.
 fn integration_branches(config: &str) -> BTreeSet<String> {
     const KEY: &str = "\"integrationBranches\"";
+    // `[[:space:]]` once the line breaks are gone.
+    const BLANKS: [char; 4] = [' ', '\t', '\u{b}', '\u{c}'];
     let flat: String = config
         .chars()
         .filter(|c| !matches!(c, '\n' | '\r'))
         .collect();
-    let Some(at) = flat.rfind(KEY) else {
+    let array_after = |at: usize| {
+        let rest = flat[at + KEY.len()..].trim_start_matches(BLANKS);
+        let rest = rest.strip_prefix(':')?.trim_start_matches(BLANKS);
+        let rest = rest.strip_prefix('[')?;
+        rest.find(']').map(|end| &rest[..end])
+    };
+    let Some(array) = flat.rmatch_indices(KEY).find_map(|(at, _)| array_after(at)) else {
         return BTreeSet::new();
     };
-    let rest = flat[at + KEY.len()..].trim_start_matches([' ', '\t']);
-    let Some(rest) = rest.strip_prefix(':') else {
-        return BTreeSet::new();
-    };
-    let rest = rest.trim_start_matches([' ', '\t']);
-    let Some(rest) = rest.strip_prefix('[') else {
-        return BTreeSet::new();
-    };
-    let Some(end) = rest.find(']') else {
-        return BTreeSet::new();
-    };
-    rest[..end]
+    array
         .chars()
         .filter(|c| !matches!(c, '"' | ' ' | '\t'))
         .collect::<String>()
@@ -290,7 +288,8 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
         let dst = reference.split_once(':').map_or(reference, |(_, d)| d);
         let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
         match dst {
-            "" => None,
+            // `?` is the shell's marker for an unknown destination, so a literal one asks too.
+            "" | "?" => None,
             "HEAD" | "@" => current(),
             other => Some(other.to_owned()),
         }

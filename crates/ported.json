@@ -273,12 +273,12 @@
       "impl": "sha256:4dc72d39f70c359b0fb6e792acb91efb6b70d5346051dbd7c558b0598e020907"
     },
     "autonomy-guard": {
-      "mode": "shadow",
+      "mode": "active",
       "gating": true,
       "blocks": {
         "autonomy-guard-base": "sha256:60fe1e662102b33f869585a5041cdd6763e1383f1bc527eef10e345de47da339"
       },
-      "impl": "sha256:370db81ca0189c6ca08a0a64512359fa3d1201414eda97e92bbfbb98bfedb83d"
+      "impl": "sha256:026df6c9a813a2bd20d17adaf82d1a10f67006949c2ddc6989bddf398db57fe7"
     },
     "pii-egress-guard": {
       "mode": "active",

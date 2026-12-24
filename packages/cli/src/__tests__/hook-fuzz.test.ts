@@ -349,6 +349,57 @@ describe("deterministic live hook fuzzing", () => {
   });
 
   // Covers: R11, R12
+  it("gives autonomy-guard a grammar over every rule, both callers and several modes", () => {
+    const payloads = fuzzer.generatePayloads(1, 5000, "autonomy-guard.sh");
+    expect(fuzzer.generatePayloads(1, 5000, "autonomy-guard.sh")).toEqual(payloads);
+    const commands: string[] = [];
+    const callers = new Set<string>();
+    const modes = new Set<unknown>();
+    for (const payload of payloads) {
+      let parsed: { tool_input?: { command?: unknown }; agent_id?: unknown } & {
+        permission_mode?: unknown;
+      };
+      try {
+        parsed = JSON.parse(payload) as typeof parsed;
+      } catch {
+        continue;
+      }
+      const command = parsed?.tool_input?.command;
+      if (typeof command !== "string") continue;
+      commands.push(command);
+      callers.add(parsed.agent_id === undefined ? "main" : "agent");
+      modes.add(parsed.permission_mode);
+    }
+    expect([...callers].sort()).toEqual(["agent", "main"]);
+    expect(modes.size).toBeGreaterThan(4);
+    // One needle per rule of the guard.
+    for (const needle of [
+      "npm publish",
+      "gh release create",
+      "git tag v1",
+      "git push --tags",
+      "git push origin main",
+      "gh pr merge 5 --admin",
+      "navori merge 12",
+      "gh pr merge 5",
+      "git push origin ?",
+      "git push origin dev",
+      "gh api -X PUT",
+      "mergePullRequest",
+      "--repo=other/repo",
+      "HOME=/tmp/x navori merge",
+      "$n merge 12",
+      "> .navori/flight-rules.json",
+    ])
+      expect(
+        commands.some((command) => command.includes(needle)),
+        needle,
+      ).toBe(true);
+    // The shell lane greps every segment: a padded command would pass its deadline.
+    expect(Math.max(...commands.map((command) => command.length))).toBeLessThan(1000);
+  });
+
+  // Covers: R11, R12
   it("gives guard-destructive a grammar over every rule and the payload's edge shapes", () => {
     const payloads = fuzzer.generatePayloads(1, 5000, "guard-destructive.sh");
     expect(fuzzer.generatePayloads(1, 5000, "guard-destructive.sh")).toEqual(payloads);

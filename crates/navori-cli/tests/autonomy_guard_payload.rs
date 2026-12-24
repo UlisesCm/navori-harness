@@ -16,6 +16,7 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -250,6 +251,186 @@ fn an_unreadable_command_fails_safe_like_the_shell_in_claude_and_pi() -> TestRes
     for locale in ["C", "en_US.UTF-8"] {
         compare(Engine::Claude, ".claude/hooks", locale)?;
         compare(Engine::Pi, ".pi/navori/hooks", locale)?;
+    }
+    Ok(())
+}
+
+const BIN: &str = env!("CARGO_BIN_EXE_navori-rust");
+
+const AUTONOMY_CONFIG: &str = r#"{"name":"x","version":"1.0.0","harnessVersion":"0.12.2","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es","autonomy":{"mode":"orchestrated","integrationBranches":["dev"]}}"#;
+
+/// A checkout on `feature` with the hook rendered by the built binary. `PATH` carries a `bash`
+/// that records the shadow lane's child (the hook script under `NAVORI_HOOK_IMPL=shell`) and a
+/// `navori-rust` that records the arguments and exit status of the native runtime.
+struct Rendered {
+    temp: Temp,
+}
+
+impl Rendered {
+    fn new() -> Result<Self, Box<dyn Error>> {
+        let temp = Temp::new()?;
+        let (project, stubs) = (temp.0.join("project"), temp.0.join("stubs"));
+        fs::create_dir_all(&project)?;
+        fs::create_dir_all(&stubs)?;
+        fs::write(project.join("navori.config.json"), AUTONOMY_CONFIG)?;
+        let world = Self { temp };
+        world.git(&["init", "-q", "-b", "feature"])?;
+        world.git(&["remote", "add", "origin", "git@github.com:acme/app.git"])?;
+        let out = Command::new(BIN)
+            .args(["render", "--apply", "--cwd"])
+            .arg(&project)
+            .env("HOME", &world.temp.0)
+            .output()?;
+        assert!(
+            out.status.success(),
+            "render: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let bash = locate("bash")?;
+        world.stub(
+            "bash",
+            &format!(
+                "#!/bin/sh\ncase \"$1\" in */autonomy-guard.sh) [ \"${{NAVORI_HOOK_IMPL:-}}\" = shell ] && : >'{}' ;; esac\nexec '{}' \"$@\"\n",
+                world.temp.0.join("shell-lane").display(),
+                bash.display()
+            ),
+        )?;
+        world.stub(
+            "navori-rust",
+            &format!(
+                "#!/bin/sh\n'{BIN}' \"$@\"\nrc=$?\nprintf '%s %s\\n' \"$rc\" \"$*\" >>'{}'\nexit \"$rc\"\n",
+                world.temp.0.join("native-calls").display()
+            ),
+        )?;
+        Ok(world)
+    }
+
+    fn git(&self, args: &[&str]) -> TestResult {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(self.temp.0.join("project"))
+            .args(args)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .env("HOME", &self.temp.0)
+            .status()?;
+        assert!(status.success(), "git {args:?}");
+        Ok(())
+    }
+
+    fn stub(&self, name: &str, body: &str) -> TestResult {
+        let path = self.temp.0.join("stubs").join(name);
+        fs::write(&path, body)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        Ok(())
+    }
+
+    /// Runs the rendered hook as a host does, in `implementation` mode (empty is automatic).
+    /// The locale is pinned: a translated bash makes the host ineligible.
+    fn run(&self, command: &str, implementation: &str) -> Result<ShellAnswer, Box<dyn Error>> {
+        let project = self.temp.0.join("project");
+        let path = format!(
+            "{}:{}",
+            self.temp.0.join("stubs").display(),
+            std::env::var("PATH")?
+        );
+        let payload = serde_json::json!({
+            "cwd": project,
+            "hook_event_name": "PreToolUse",
+            "permission_mode": "default",
+            "tool_name": "Bash",
+            "tool_input": { "command": command },
+        });
+        let mut child = Command::new("/bin/bash")
+            .arg(project.join(".claude/hooks/autonomy-guard.sh"))
+            .current_dir(&project)
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", &self.temp.0)
+            .env("LC_ALL", "C")
+            .env("CLAUDE_PROJECT_DIR", &project)
+            .env("NAVORI_HOOK_IMPL", implementation)
+            .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .ok_or("stdin")?
+            .write_all(payload.to_string().as_bytes())?;
+        let output = child.wait_with_output()?;
+        Ok((
+            output.status.code().ok_or("signal")?,
+            output.stdout,
+            output.stderr,
+        ))
+    }
+
+    /// Writes the project config with a byte that is not UTF-8 in an unrelated string.
+    fn corrupt_config(&self) -> TestResult {
+        let mut bytes = AUTONOMY_CONFIG
+            .strip_suffix('}')
+            .ok_or("object")?
+            .as_bytes()
+            .to_vec();
+        bytes.extend_from_slice(b",\"note\":\"\xff\"}");
+        fs::write(self.temp.0.join("project/navori.config.json"), bytes)?;
+        Ok(())
+    }
+}
+
+fn assert_asks(answer: &ShellAnswer, rule: &str) {
+    let (code, stdout, stderr) = answer;
+    let stdout = String::from_utf8_lossy(stdout);
+    let at = format!("{code} {stdout} {}", String::from_utf8_lossy(stderr));
+    assert_eq!(*code, 0, "{at}");
+    assert!(stdout.contains(&format!("(rule {rule})")), "{rule}: {at}");
+}
+
+#[test]
+fn native_reads_a_config_that_is_not_utf8() -> TestResult {
+    let world = Rendered::new()?;
+    world.corrupt_config()?;
+    for lane in ["shell", "rust"] {
+        assert_asks(&world.run("git push origin dev", lane)?, "push-integration");
+    }
+    Ok(())
+}
+
+#[test]
+fn native_reads_a_remote_push_refspec_that_is_not_utf8() -> TestResult {
+    let world = Rendered::new()?;
+    let config = world.temp.0.join("project/.git/config");
+    let mut bytes = fs::read(&config)?;
+    bytes.extend_from_slice(b"[remote \"origin\"]\n\tpush = refs/heads/\xff\n");
+    fs::write(&config, bytes)?;
+    for lane in ["shell", "rust"] {
+        assert_asks(&world.run("git push", lane)?, "push-unknown-destination");
+    }
+    Ok(())
+}
+
+#[test]
+fn active_guard_decides_natively() -> TestResult {
+    let world = Rendered::new()?;
+    world.corrupt_config()?;
+    assert_asks(&world.run("git push origin dev", "")?, "push-integration");
+    let (code, _, stderr) = world.run("git push origin main", "")?;
+    assert_eq!(code, 2, "{}", String::from_utf8_lossy(&stderr));
+
+    assert!(
+        !world.temp.0.join("shell-lane").exists(),
+        "the shell lane ran: the hook is in shadow"
+    );
+    let calls = fs::read_to_string(world.temp.0.join("native-calls"))?;
+    assert_eq!(calls.lines().count(), 2, "{calls}");
+    for call in calls.lines() {
+        // Exit 3 is a deferral: the shell body would have answered.
+        assert!(call.starts_with("0 ") || call.starts_with("2 "), "{call}");
+        assert!(!call.contains("--shadow"), "{call}");
     }
     Ok(())
 }

@@ -506,3 +506,37 @@ fn a_path_or_variable_program_word_does_not_bypass_merge_and_director() {
         assert_eq!(run(cmd, true, &repo("feature")), None, "{cmd}");
     }
 }
+
+/// The shell marks an unknown destination with `?`, so a literal one asks there too.
+#[test]
+fn a_literal_question_mark_destination_asks() {
+    for cmd in [
+        "git push origin ?",
+        "git push origin '?'",
+        "git push origin x:?",
+        "git push origin refs/heads/?",
+    ] {
+        expect(cmd, Some(("ask", "push-unknown-destination")));
+    }
+}
+
+/// The shell's sed backtracks to the last occurrence of the key that is followed by an array.
+#[test]
+fn a_later_mention_of_the_key_without_an_array_keeps_the_integration_branches() {
+    for config in [
+        r#"{"autonomy":{"integrationBranches":["dev"]},"note":"integrationBranches"}"#,
+        r#"{"autonomy":{"integrationBranches":["dev"]},"x":{"integrationBranches":null}}"#,
+        r#"{"autonomy":{"integrationBranches":["dev"]},"integrationBranches":["open""#,
+        "{\"autonomy\":{\"integrationBranches\"\u{b}:\u{c}[\"dev\"]}}",
+    ] {
+        let host = Repo {
+            config: Some(config),
+            ..repo("feature")
+        };
+        assert_eq!(
+            run("git push origin dev", false, &host),
+            Some(("ask", "push-integration")),
+            "{config}"
+        );
+    }
+}

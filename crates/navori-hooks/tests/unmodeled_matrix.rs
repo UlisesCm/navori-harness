@@ -98,6 +98,8 @@ fn an_advisory_hook_exits_1_never_asking() {
     assert_eq!(response.code(), 1);
 }
 
+// The autonomy-guard entry is inert: `route` has no production caller, so the active hook takes
+// the safe failure like the others. The entry goes with the next shared-runtime change.
 #[test]
 fn the_route_table_defaults_to_safe_failure_and_defers_only_autonomy_guard() {
     assert_eq!(runner::route("autonomy-guard"), Route::DeferToShell);

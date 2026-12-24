@@ -46,7 +46,9 @@ impl GitHost<'_> {
         if done.status != 0 {
             return None;
         }
-        let text = String::from_utf8(done.stdout).ok()?;
+        // Lossy, as the shell keeps the bytes: a value that is not UTF-8 is still a value, and
+        // dropping it would turn an unfollowable `remote.<name>.push` into "no override".
+        let text = String::from_utf8_lossy(&done.stdout);
         let text = text.trim_end_matches('\n').to_owned();
         (!text.is_empty()).then_some(text)
     }
@@ -72,7 +74,9 @@ impl Host for GitHost<'_> {
 
     fn config_text(&self) -> Option<String> {
         let top = self.git(&["rev-parse", "--show-toplevel"])?;
-        fs::read_to_string(Path::new(&top).join("navori.config.json")).ok()
+        // Lossy for the same reason: one stray byte must not hide the integration branches.
+        let bytes = fs::read(Path::new(&top).join("navori.config.json")).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn origin_url(&self) -> Option<String> {

@@ -521,7 +521,8 @@ mod tests {
                 hook.id
             );
         }
-        // The shadow lane never answers on its own: the shell does.
+        // Left over from the shadow window. Nothing in production reads the table, so the active
+        // hook takes the safe failure; editing `runner.rs` would re-sign every hook.
         assert!(ROUTES.contains(&("autonomy-guard", Route::DeferToShell)));
     }
 }
