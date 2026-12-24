@@ -21,10 +21,12 @@ metadata:
 4. Your verdict, post-challenge: READY / CONCERNS / BLOCKED. `solution.verdict: BLOCKED` blocks dispatch;
    `bloqueado` means the criterion cannot be run or accepted until unblocked.
 5. Write the level-2 workplan: everything `plan-simple` covers plus `solution {path, verdict}`,
-   phases with their `A<n>`, and risks with their rollback; render and check it, then give the
-   compact `resumen de decisión` in chat per `formato-respuesta.md` before approval (the chooser from
-   step 3; a coordinator approval is recorded as a workplan decision). As in
-   `plan-simple`, an `A<n>` reaches `cumplido` only with evidence the routing-watch hook recorded
+   phases with their `A<n>`, and risks with their rollback. `plan-simple`'s verification budget
+   applies across phases: an expensive check goes once, in the phase whose gate needs it, and the
+   first phase removes repeated mechanical work and known flakes. Render and check it, then give the
+   compact `resumen de decisión` in chat per `formato-respuesta.md`, with the speed review (estimated
+   PRs, verification minutes per phase, calendar waits; same weight as risks), before approval (the
+   chooser from step 3; a coordinator approval is recorded as a workplan decision). As in `plan-simple`, an `A<n>` reaches `cumplido` only with evidence the routing-watch hook recorded
    because the host ran its exact `command`. Also: replan when `navori plan classify <feature> --diff` returns a higher level, and update `level` and `classification` in the workplan.
 6. Two `CHANGES_REQUESTED`: at level 0/1, a fresh `solution_<f>.md` and its challenge before the next dispatch (each pair of rejections needs its own); at level ≥2, escalate to the user, who alone authorizes another round with `navori plan escalation-reset`. The architect diagnoses why the previous design failed before redesigning.
 7. "Knowledge destinations the architect proposes are proposals: write none without the user's
@@ -33,12 +35,9 @@ metadata:
 
 ## Before declaring done
 
-- [ ] `architect` dispatched with task, signals and `classify`'s breakdown; `solution_<feature>.md`
-      exists.
-- [ ] Fresh-context `auditor` challenge ran; `solution_review_<feature>.md` exists.
-- [ ] Surviving options presented to the chooser with the recommended one first and the challenge
-      findings beside each (or the single survivor named); the chooser picked (user for a floor,
-      coordinator for score-only, recorded as a workplan decision).
+- [ ] `solution_<feature>.md` (architect) and `solution_review_<feature>.md` (fresh-context `auditor`) exist.
+- [ ] The chooser picked among the surviving options (user for a floor, coordinator for score-only,
+      recorded as a workplan decision).
 - [ ] Your verdict recorded: READY / CONCERNS / BLOCKED; a `BLOCKED` solution blocks dispatch.
 - [ ] Level-2 workplan written (solution reference, phases with `A<n>`, risks with rollback),
       rendered, checked green, and approved.
@@ -46,7 +45,6 @@ metadata:
 - [ ] Two rejections handled by the R38 rule above; after the second, the diagnosis in both
       `solution_<feature>.md` and `solution_review_<feature>.md` precedes any redesign.
 - [ ] No knowledge destination written without the user's explicit approval.
-- [ ] Receipts and resets treated as local attestations; Codex review independence checked via `CODEX_THREAD_ID`.
 
 If any item fails, fix it and re-run the whole list.
 
