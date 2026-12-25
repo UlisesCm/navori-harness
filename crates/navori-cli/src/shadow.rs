@@ -313,7 +313,11 @@ fn run_shell(
     ))
 }
 
-fn shell_once(
+/// One run of the shell hook with the captured `payload`, its exit status read as a verdict.
+///
+/// # Errors
+/// A shell that cannot start, outlives `deadline`, or leaves the hook protocol.
+pub(crate) fn shell_once(
     invocation: &ShellInvocation<'_>,
     payload: &[u8],
     deadline: Option<Instant>,
