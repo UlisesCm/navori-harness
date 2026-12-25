@@ -591,8 +591,12 @@ fn is_expired(expires: &str, now: jiff::Timestamp) -> bool {
 /// The page size of `statusCheckRollup` in `gh pr view`: a list this long may be truncated.
 const MAX_READABLE_CHECKS: usize = 100;
 
-/// Whether `check` is red only because its run was cancelled while another run of the same
-/// workflow, event and commit finished green, as `receipt ci` decides it (#1968, #2199).
+/// The only event whose runs can cover each other, the one `receipt ci` lists: two `push` or
+/// `workflow_dispatch` runs of one commit may differ in branch or inputs.
+const COVERING_EVENT: &str = "pull_request";
+
+/// Whether `check` is red only because its `pull_request` run was cancelled while another one of
+/// the same workflow and commit finished green, as `receipt ci` decides it (#1968, #2199).
 ///
 /// The run decides, not the check: an `if: always()` job of a cancelled run ends in `FAILURE`. The
 /// other run must be green as a whole and must have run this same job, so a run that skipped it
@@ -616,7 +620,10 @@ fn is_superseded(
         return Ok(false);
     }
     let own = workflow_run(id)?;
-    if own.conclusion.as_deref() != Some("cancelled") || own.head_sha != pr.head_oid {
+    if own.conclusion.as_deref() != Some("cancelled")
+        || own.head_sha != pr.head_oid
+        || own.event != COVERING_EVENT
+    {
         return Ok(false);
     }
     for other in green {
@@ -1406,6 +1413,12 @@ mod tests {
                 });
             }
         }
+        // Two runs of the same event that is not `pull_request`.
+        refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+            for run in f.runs.values_mut() {
+                run.event = "workflow_dispatch".to_owned();
+            }
+        });
         // A red of another workflow still blocks next to a covered cancelled run.
         let refusal = refuses(cancelled_and_green(), Condition::RedOutside, |f| {
             f.pr.checks
