@@ -327,7 +327,7 @@ impl Rendered {
     }
 
     /// Runs the rendered hook as a host does, in `implementation` mode (empty is automatic).
-    /// The locale is pinned: a translated bash makes the host ineligible.
+    /// The locale is pinned so that both lanes print the same diagnostics.
     fn run(&self, command: &str, implementation: &str) -> Result<ShellAnswer, Box<dyn Error>> {
         self.run_in("C", command, implementation)
     }

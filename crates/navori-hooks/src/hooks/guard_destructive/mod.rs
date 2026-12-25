@@ -14,12 +14,11 @@
 //! live in [`crate::shell`].
 //!
 //! The PII lane is measured only under the glibc locales. Under `Locale::Utf8` (macOS, bash 3.2)
-//! a command that passes its gate is `Err(`[`pii_bash::UNMEASURED`]`)`: in shadow the CLI maps
-//! it to `runner::unobserved()`, and outside shadow it is a fail-closed `safe_failure` (`ask` on
-//! Claude, exit 2 on Codex and Pi), which is stricter than the shell. Promoting guard-destructive
-//! to `active` on macOS therefore requires deferring the hook to the shell in `prepare` (as
-//! before stdin) or making `pii_bash::eligible(Locale::Utf8)` true after measuring it. In
-//! shadow it also hides every rule for those commands, not only the PII one.
+//! a command that passes its gate is `Err(`[`pii_bash::UNMEASURED`]`)`, known only after stdin
+//! was read. In active mode the CLI then runs the shell body once with that payload and answers
+//! with its verdict (#2201); a safe failure is left for when the shell cannot answer, and for
+//! `NAVORI_HOOK_IMPL=rust`, which never starts it. In shadow the CLI maps it to
+//! `runner::unobserved()`, which hides every rule for those commands, not only the PII one.
 
 pub mod copy_dest;
 mod discard;

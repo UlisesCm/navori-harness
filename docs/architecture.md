@@ -42,6 +42,11 @@
   - **Fail closed.** An unmodeled case or a hook failure asks only in Claude Code's `default`,
     `acceptEdits` and `auto` permission modes. Elsewhere (`plan`, `bypassPermissions`, `dontAsk`, no mode,
     or another engine) it blocks with exit 2; advisory hooks exit 1.
+  - **Unmeasured calls get the shell's verdict.** `guard-destructive` cannot measure its PII lane on macOS
+    with a UTF-8 locale. Such a call (one with a URL, for example) runs the shell body once with the payload
+    already read. Only its exit 0 or 2 counts, running out of time blocks, and `NAVORI_HOOK_IMPL=rust`
+    never starts the shell.
+  - **Language.** A bash that translates its messages is eligible. Native diagnostics are always in English.
 
   No hook ships in `shadow` today, the mode in which the call carries `--shadow`: the shell body decides
   and nothing is recorded. A hook therefore leaves `shadow` on evidence, not on traffic: corpus rows for

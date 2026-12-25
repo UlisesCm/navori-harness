@@ -1,4 +1,4 @@
-# navori:native-hook v=1 file=sha256:24e9d81c4f2b1ae2d2ec53c0a23012e69ee95ccfd1131cc77e399f01d87155f5 impl=sha256:4dc72d39f70c359b0fb6e792acb91efb6b70d5346051dbd7c558b0598e020907
+# navori:native-hook v=1 file=sha256:f100a6a9dc407664072632e2e6b080f44ab3ee49c536e060b8b53c9183c4bfa5 impl=sha256:57d271bfbb8f0d096fcd5783ed0b05d8ec3d0621c71913753622f9a3c616b6fa
 # navori:managed start id="pr-publisher-confirm-base" hash="6263ffef" version="0.13.4" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
