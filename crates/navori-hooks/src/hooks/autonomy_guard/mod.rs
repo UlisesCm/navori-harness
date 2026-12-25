@@ -219,9 +219,10 @@ fn tokens(segment: &str) -> Vec<&str> {
 /// The branches a `git push` writes: `None` where one cannot be told.
 fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
     let all = tokens(segment);
-    let Some(at) = all.iter().position(|t| *t == "push") else {
-        return Vec::new();
-    };
+    // The push rule matches any `[[:space:]]`, tokens split on space and tab, so a segment may
+    // hold no `push` token. As in the shell, every token is then read for `-c`, none is a
+    // positional and the destination is the implicit one.
+    let at = all.iter().position(|t| *t == "push").unwrap_or(all.len());
     // A `-c push.*` or `-c remote.*` before the subcommand rewrites where the push goes.
     let mut unknown = false;
     let mut prev = "";
@@ -235,7 +236,7 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
     }
     let mut positional = Vec::new();
     let mut skip = false;
-    for token in &all[at + 1..] {
+    for token in all.get(at + 1..).unwrap_or_default() {
         if skip {
             skip = false;
         } else if matches!(

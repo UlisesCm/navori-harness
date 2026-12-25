@@ -329,6 +329,15 @@ impl Rendered {
     /// Runs the rendered hook as a host does, in `implementation` mode (empty is automatic).
     /// The locale is pinned: a translated bash makes the host ineligible.
     fn run(&self, command: &str, implementation: &str) -> Result<ShellAnswer, Box<dyn Error>> {
+        self.run_in("C", command, implementation)
+    }
+
+    fn run_in(
+        &self,
+        locale: &str,
+        command: &str,
+        implementation: &str,
+    ) -> Result<ShellAnswer, Box<dyn Error>> {
         let project = self.temp.0.join("project");
         let path = format!(
             "{}:{}",
@@ -348,7 +357,7 @@ impl Rendered {
             .env_clear()
             .env("PATH", path)
             .env("HOME", &self.temp.0)
-            .env("LC_ALL", "C")
+            .env("LC_ALL", locale)
             .env("CLAUDE_PROJECT_DIR", &project)
             .env("NAVORI_HOOK_IMPL", implementation)
             .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
@@ -411,6 +420,92 @@ fn native_reads_a_remote_push_refspec_that_is_not_utf8() -> TestResult {
         assert_asks(&world.run("git push", lane)?, "push-unknown-destination");
     }
     Ok(())
+}
+
+#[test]
+fn unusual_whitespace_answers_like_the_shell() -> TestResult {
+    let world = Rendered::new()?;
+    let utf8 = utf8_available(&[
+        ("PATH".into(), std::env::var_os("PATH").ok_or("PATH")?),
+        ("LC_ALL".into(), "en_US.UTF-8".into()),
+    ])?;
+    assert!(
+        utf8 || std::env::var_os("CI").is_none(),
+        "CI needs en_US.UTF-8"
+    );
+    let locales = if utf8 {
+        &["C", "en_US.UTF-8"][..]
+    } else {
+        &["C"]
+    };
+    for branch in ["main", "dev"] {
+        world.git(&["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")])?;
+        for locale in locales {
+            for blank in ["\u{b}", "\u{c}", "\r", "\u{a0}", "\u{2003}"] {
+                for command in [
+                    format!("git push{blank} origin x"),
+                    format!("git{blank}push origin x"),
+                    format!("git -c push.default=matching push{blank}origin"),
+                    format!("git push{blank} -c remote.origin.push=x"),
+                    format!("git push{blank}-c remote.origin.push=x"),
+                ] {
+                    assert_eq!(
+                        world.run_in(locale, &command, "rust")?,
+                        world.run_in(locale, &command, "shell")?,
+                        "{branch} {locale} {command:?}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_non_utf8_origin_stays_another_repo() -> TestResult {
+    let world = Rendered::new()?;
+    let config = world.temp.0.join("project/.git/config");
+    let mut bytes = fs::read(&config)?;
+    bytes.extend_from_slice(b"[remote \"origin\"]\n\turl = git@github.com:acme/app\xff\n");
+    let bytes = without_line(&bytes, b"\turl = git@github.com:acme/app.git");
+    fs::write(&config, bytes)?;
+    for lane in ["shell", "rust"] {
+        assert_asks(
+            &world.run("gh issue list -R acme/app\u{fffd}", lane)?,
+            "other-repo",
+        );
+    }
+    Ok(())
+}
+
+/// The upstream names the remote of an implicit push: its bytes pick `remote.<name>.push`.
+#[test]
+fn a_non_utf8_upstream_remote_keeps_its_push_refspec() -> TestResult {
+    let world = Rendered::new()?;
+    let git_dir = world.temp.0.join("project/.git");
+    let mut config = fs::read(git_dir.join("config"))?;
+    config.extend_from_slice(
+        b"[remote \"o\xff\"]\n\turl = x\n\tfetch = +refs/heads/*:refs/remotes/o\xff/*\n\tpush = HEAD:main\n\
+          [branch \"feature\"]\n\tremote = o\xff\n\tmerge = refs/heads/x\n",
+    );
+    fs::write(git_dir.join("config"), config)?;
+    // Packed, because some file systems refuse the name as a loose ref.
+    let sha = "1111111111111111111111111111111111111111";
+    let mut packed = format!("{sha} refs/remotes/o").into_bytes();
+    packed.extend_from_slice(b"\xff/x\n");
+    fs::write(git_dir.join("packed-refs"), packed)?;
+    for lane in ["shell", "rust"] {
+        assert_asks(&world.run("git push", lane)?, "push-unknown-destination");
+    }
+    Ok(())
+}
+
+fn without_line(bytes: &[u8], line: &[u8]) -> Vec<u8> {
+    bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|found| *found != line)
+        .collect::<Vec<_>>()
+        .join(&b'\n')
 }
 
 #[test]

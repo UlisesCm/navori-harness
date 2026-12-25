@@ -107,8 +107,8 @@
     "excluded": {}
   },
   "autonomy-guard.sh": {
-    "observed": 199,
-    "included": 199,
+    "observed": 215,
+    "included": 215,
     "excluded": {}
   }
 }

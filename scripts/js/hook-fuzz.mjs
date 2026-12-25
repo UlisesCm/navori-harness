@@ -420,6 +420,24 @@ const AUTONOMY_CORES = [
   "ls -la", "git status", "./publish.sh",
 ];
 
+/** Whitespace the rules may match but the token splitting (space and tab) does not cut on. */
+const ODD_BLANKS = ["\u000b", "\u000c", "\r", "\u00a0", "\u2003"];
+
+/** Puts one of {@link ODD_BLANKS} in place of, before or after one space of `command`.
+ * @param {() => number} next
+ * @param {string} command
+ * @returns {string}
+ */
+function withOddBlank(next, command) {
+  const pick = (list) => list[(next() >>> 16) % list.length];
+  const spaces = [...command.matchAll(/ /g)].map((match) => match.index);
+  if (spaces.length === 0) return command;
+  const at = pick(spaces);
+  const blank = pick(ODD_BLANKS);
+  const around = pick([blank, `${blank} `, ` ${blank}`]);
+  return command.slice(0, at) + around + command.slice(at + 1);
+}
+
 /** One autonomy-guard payload: one to three rule segments, from the main session or a subagent.
  * No size padding: the shell lane runs greps per segment and would pass its deadline.
  * @param {() => number} next
@@ -431,7 +449,9 @@ function autonomyPayload(next, seed, index) {
   const pick = (list) => list[(next() >>> 16) % list.length];
   const segments = Array.from({ length: 1 + ((next() >>> 16) % 3) }, () => {
     const prefix = pick(GUARD_PREFIXES);
-    return `${prefix}${pick(AUTONOMY_CORES)}${prefix === "(" ? ")" : ""}`;
+    const core = pick(AUTONOMY_CORES);
+    const spelled = (next() >>> 16) % 4 === 0 ? withOddBlank(next, core) : core;
+    return `${prefix}${spelled}${prefix === "(" ? ")" : ""}`;
   });
   let command = segments[0];
   for (const segment of segments.slice(1)) command += pick(GUARD_JOINERS) + segment;
@@ -741,7 +761,10 @@ export async function fuzzHooks(input, fixtures = {}, progress = {}, run = {}) {
     // Claude always exports the project directory; Codex and Pi derive it from the payload.
     // Hermetic: with the version notice on, a session hook would launch the detached version worker
     // (network, then writes into the scratch HOME while the next restore deletes it).
-    const envDelta = { NAVORI_HOOK_IMPL: "shell", NAVORI_NO_UPDATE_NOTIFIER: "1", ...(options.engine === "claude" ? { CLAUDE_PROJECT_DIR: "@REPO@" } : {}) };
+    // autonomy-guard matches `[[:space:]]`, which depends on the locale: the native lane is pinned to
+    // C on macOS, so both lanes get C or a UTF-8 host would report its own difference as one.
+    const locale = options.hook === "autonomy-guard.sh" ? { LC_ALL: "C" } : {};
+    const envDelta = { NAVORI_HOOK_IMPL: "shell", NAVORI_NO_UPDATE_NOTIFIER: "1", ...locale, ...(options.engine === "claude" ? { CLAUDE_PROJECT_DIR: "@REPO@" } : {}) };
     const warm = { hook: options.hook, engine: options.engine, shell: options.shell, input: payload, envDelta, cwdKind: "repo", args: argsFor(options.hook, 0) };
     for (let attempt = 1; ; attempt += 1) {
       try {

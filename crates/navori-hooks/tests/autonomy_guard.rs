@@ -540,3 +540,49 @@ fn a_later_mention_of_the_key_without_an_array_keeps_the_integration_branches() 
         );
     }
 }
+
+/// The push rule matches any `[[:space:]]`, but tokens split on space and tab only. With no
+/// `push` token the shell reads every token for `-c` and takes the implicit destination.
+#[test]
+fn unusual_whitespace_around_push_takes_the_implicit_destination() {
+    let blanks = [
+        ("\u{b}", Locale::C),
+        ("\u{c}", Locale::C),
+        ("\r", Locale::C),
+        ("\u{a0}", Locale::Utf8),
+        ("\u{2003}", Locale::Utf8),
+    ];
+    for (blank, locale) in blanks {
+        for (cmd, branch, want) in [
+            (
+                format!("git push{blank} origin x"),
+                "main",
+                Some(("deny", "push-main")),
+            ),
+            (
+                format!("git push{blank}origin x"),
+                "dev",
+                Some(("ask", "push-integration")),
+            ),
+            (
+                format!("git{blank}push origin x"),
+                "dev",
+                Some(("ask", "push-integration")),
+            ),
+            (format!("git push{blank}origin main"), "feature", None),
+            (
+                format!("git -c push.default=matching push{blank}origin"),
+                "feature",
+                Some(("ask", "push-unknown-destination")),
+            ),
+            (
+                format!("git push{blank} -c remote.origin.push=x"),
+                "feature",
+                Some(("ask", "push-unknown-destination")),
+            ),
+        ] {
+            let got = classify(&cmd, false, locale, &repo(branch)).map(|d| rule(&d));
+            assert_eq!(got.ok(), Some(want), "{cmd:?} on {branch}");
+        }
+    }
+}
