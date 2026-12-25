@@ -253,6 +253,7 @@ describe("Pi extension executable policy", () => {
       "read,grep,find,ls,write",
     ]);
     expect(args.at(-1)).toContain("# Scout Agent");
+    expect(args.at(-1)).toContain("this run is stopped after 10 min");
     expect(args.at(-1)).toContain("Task: Check one scoped behavior");
     settle(child, "scout answer");
     await expect(result).resolves.toMatchObject({
