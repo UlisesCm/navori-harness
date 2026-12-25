@@ -1,4 +1,4 @@
-// navori:managed-file id="pi-extension" hash="2164aeb3e8e0ce33bc53007cc97d3f15e15bbe2cd54b1cc7f08c4b5320d54f93"
+// navori:managed-file id="pi-extension" hash="e70d3b6ad1f92e459a472e168e79bae18ef8f6131d22873c9e9367a9d4827dcd"
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -1868,12 +1868,12 @@ function registerWrapUp(pi: ExtensionAPI): void {
   const warnAt = limit * WRAP_UP_SHARE;
   let timer: ReturnType<typeof setTimeout> | undefined;
   pi.on("session_start", () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
+    // The parent's clock never restarts, so neither does this one.
+    timer ??= setTimeout(() => {
       try {
         pi.sendMessage({ customType: WRAP_UP_TYPE, display: false, details: {},
           content: "Navori: about " + minutes(limit - warnAt) + " min remain before this run is stopped. Start no new work and no long command. "
-            + "Save what is finished (commit it if your task allows commits), report what remains in your handoff or final answer, and end." },
+            + "Save what is finished (commit it if your task allows commits), write your handoff if you owe one, and end with your complete final report, including what remains: it replaces any earlier one." },
           { deliverAs: "steer" });
       } catch { /* Advisory: the parent's deadline still applies. */ }
     }, warnAt);
