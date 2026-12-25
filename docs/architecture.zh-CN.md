@@ -34,6 +34,11 @@
 
   - **失败关闭。** 未建模的情形或钩子失败时，仅在 Claude Code 的 `default`、`acceptEdits` 和 `auto` 权限模式下询问。
     其他情况（`plan`、`bypassPermissions`、`dontAsk`、无模式或其他 engine）以退出码 2 阻止；建议性钩子以退出码 1 结束。
+  - **无法测量的调用采用 shell 的裁决。** 在使用 UTF-8 locale 的 macOS 上，`guard-destructive` 无法测量其个人数据通道。
+    此类调用（例如包含 URL 的命令）会用已读取的 payload 运行一次 shell 主体。只有退出码 0 或 2 有效，超时则阻止，
+    而 `NAVORI_HOOK_IMPL=rust` 从不启动 shell。
+  - **语言。** 会翻译自身消息的 bash 也符合条件。原生诊断信息始终为英文。
+    此类主机也会得到原生形式的其他安全失败，其结果可能比 shell 更严格。
 
   只有 `autonomy-guard` 仍在 `shadow` 中运行，此模式下调用会带上 `--shadow`：由 shell 主体裁决，且不记录任何内容。
   `.navori/state/rust-shadow/` 下的 shadow 日志和 `tools rust-shadow` 已不再存在。`crates/ported.json` 保存每个钩子的模式；`rust-manifest-check.mjs`

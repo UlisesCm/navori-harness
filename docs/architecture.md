@@ -43,6 +43,12 @@
   - **Fail closed.** An unmodeled case or a hook failure asks only in Claude Code's `default`,
     `acceptEdits` and `auto` permission modes. Elsewhere (`plan`, `bypassPermissions`, `dontAsk`, no mode,
     or another engine) it blocks with exit 2; advisory hooks exit 1.
+  - **Unmeasured calls get the shell's verdict.** `guard-destructive` cannot measure its PII lane on macOS
+    with a UTF-8 locale. Such a call (one with a URL, for example) runs the shell body once with the payload
+    already read. Only its exit 0 or 2 counts, running out of time blocks, and `NAVORI_HOOK_IMPL=rust`
+    never starts the shell.
+  - **Language.** A bash that translates its messages is eligible. Native diagnostics are always in English.
+    Such a host also gets the other safe failures of the native form, which can be stricter than the shell.
 
   Only `autonomy-guard` still ships in `shadow`, the mode in which the call carries `--shadow`: the shell
   body decides and nothing is recorded. The shadow journal under `.navori/state/rust-shadow/` and

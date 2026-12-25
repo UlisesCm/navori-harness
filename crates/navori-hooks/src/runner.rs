@@ -85,46 +85,6 @@ impl std::error::Error for Failure {}
 const UNOBSERVED: &str = "shadow: the native lane reached a branch with effects (spec 0059 D40)";
 const UNMODELED: &str = "unmodeled: ";
 
-/// What a hook does with a case this version cannot decide (legacy-cut design A1). A hook never
-/// leaves such a case as exit 69/72, and never as a silent allow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Route {
-    /// The hook's own safe failure: `ask` on the Claude copy when the host shows the prompt
-    /// (`permission_mode` default, acceptEdits or auto), else exit 2 (1 for an advisory hook).
-    SafeFailure,
-    /// Exit 3 before stdin is read: the shell implementation answers, with the same rule.
-    DeferToShell,
-}
-
-/// The route of every hook with a native lane or a shell twin, by manifest id. `SafeFailure` is the
-/// default for any id not listed; `DeferToShell` is for a hook the shell answers completely and
-/// the native lane only shadows (spec 0073 E2).
-pub const ROUTES: &[(&str, Route)] = &[
-    ("subagent-no-background", Route::SafeFailure),
-    ("guard-destructive", Route::SafeFailure),
-    ("critical-paths-guard", Route::SafeFailure),
-    ("pii-egress-guard", Route::SafeFailure),
-    ("general-purpose-confirm", Route::SafeFailure),
-    ("implementer-no-markdown", Route::SafeFailure),
-    ("comment-draft-confirm", Route::SafeFailure),
-    ("pr-publisher-confirm", Route::SafeFailure),
-    ("quality-gate-pre-commit", Route::SafeFailure),
-    ("plan-gate", Route::SafeFailure),
-    ("session-start-context", Route::SafeFailure),
-    ("subagent-stop-handoff", Route::SafeFailure),
-    ("model-advisor", Route::SafeFailure),
-    ("autonomy-guard", Route::DeferToShell),
-];
-
-/// The [`Route`] of hook `id`: its table entry, else [`Route::SafeFailure`].
-#[must_use]
-pub fn route(id: &str) -> Route {
-    ROUTES
-        .iter()
-        .find(|(hook, _)| *hook == id)
-        .map_or(Route::SafeFailure, |(_, route)| *route)
-}
-
 /// Whether the host shows a hook `ask` for this `permission_mode`: default, acceptEdits and auto.
 /// bypassPermissions, dontAsk, plan, an absent or an unknown mode are "no": an ask there is
 /// undocumented or denied, and an undecidable call must never become a silent allow.
@@ -154,7 +114,8 @@ pub fn unobserved() -> Failure {
 
 impl Failure {
     /// A case this version cannot decide: [`run`] answers it with the hook's safe failure by
-    /// `permission_mode` (see [`Route::SafeFailure`]).
+    /// `permission_mode`: `ask` on the Claude copy when the host shows the prompt
+    /// ([`shows_ask`]), else exit 2 (1 for an advisory hook). Never a silent allow.
     #[must_use]
     pub fn unmodeled(cause: &str) -> Self {
         Self(format!("{UNMODELED}{cause}"))
