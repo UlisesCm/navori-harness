@@ -6,11 +6,6 @@
 //! timestamps), the `PATH` and locale variables, and a 24 h age bound. Replayed facts still go
 //! through the pure planner, so the cache can only skip processes, never validation.
 //!
-//! Accepted risk: the Bash-messages fact is replayed for up to `MAX_AGE_MS`. Installing translation
-//! catalogs without changing `LANG`/`LC_*`, `PATH` or Bash can replay a stale English answer; in
-//! shadow that only affects the language of stderr on degraded paths. Schema 1 entries (without
-//! the messages fact) are misses.
-//!
 //! Storage is project-local under `.navori/state/rust-facts/`: a private directory (0700) of
 //! private files (0600) written with exclusive create + rename. Symlinked or group/other-writable
 //! locations are ignored and never written. Any doubt is a miss, and a miss probes the host.
@@ -371,7 +366,6 @@ fn encode(
             "system": output_json(&facts.system),
             "charmap": output_json(&facts.charmap),
             "text": output_json(&facts.text),
-            "messages": output_json(&facts.messages),
             "jq": facts.jq.as_ref().map(output_json),
             "node": facts.node.as_ref().map(output_json),
         },
@@ -412,7 +406,6 @@ fn decode(value: &Value, key: &str, now_ms: u64) -> Option<Cached> {
             system: output_from(facts.get("system")?)?,
             charmap: output_from(facts.get("charmap")?)?,
             text: output_from(facts.get("text")?)?,
-            messages: output_from(facts.get("messages")?)?,
             jq: optional("jq")?,
             node: optional("node")?,
         },
