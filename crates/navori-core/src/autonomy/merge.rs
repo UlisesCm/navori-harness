@@ -591,6 +591,14 @@ fn is_expired(expires: &str, now: jiff::Timestamp) -> bool {
 /// The page size of `statusCheckRollup` in `gh pr view`: a list this long may be truncated.
 const MAX_READABLE_CHECKS: usize = 100;
 
+/// Whether the green job of another run is the red `job`: the same name, or one expansion of it. A
+/// matrix job cancelled before it expands reports its bare name, `probe` instead of `probe (linux)`.
+fn is_same_job(job: &str, green: &str) -> bool {
+    green
+        .strip_prefix(job)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
+}
+
 /// The only event whose runs can cover each other, the one `receipt ci` lists: two `push` or
 /// `workflow_dispatch` runs of one commit may differ in branch or inputs.
 const COVERING_EVENT: &str = "pull_request";
@@ -612,7 +620,7 @@ fn is_superseded(
     let green: Vec<u64> = pr
         .checks
         .iter()
-        .filter(|c| c.workflow == check.workflow && c.job == check.job && c.succeeded)
+        .filter(|c| c.workflow == check.workflow && is_same_job(&check.job, &c.job) && c.succeeded)
         .filter_map(|c| c.run)
         .filter(|other| *other != id)
         .collect();
@@ -1366,6 +1374,26 @@ mod tests {
         // Each run is read once, however many of its jobs are red.
         let calls = fake.calls.borrow();
         assert_eq!(calls.iter().filter(|c| c.starts_with("run:")).count(), 2);
+    }
+
+    #[test]
+    fn autonomy_merge_a_matrix_job_cancelled_before_expanding_is_covered_by_its_expansions() {
+        let mut fake = cancelled_and_green();
+        fake.pr.checks[0].job = "probe".to_owned();
+        fake.pr.checks[2].job = "probe (linux-x64, ubuntu-latest)".to_owned();
+        let request = Request {
+            pr: 9,
+            feature: "x",
+        };
+        run(&fake, &request).expect("merges");
+        assert!(merged(&fake));
+        // A longer name is another job, and an expansion never covers a different expansion.
+        for (red, green) in [("probe", "probe-extra"), ("probe (a)", "probe (b)")] {
+            refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+                f.pr.checks[0].job = red.to_owned();
+                f.pr.checks[2].job = green.to_owned();
+            });
+        }
     }
 
     #[test]
