@@ -9,9 +9,11 @@ use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use navori_core::integrity;
 use navori_core::manifest::{HookMode, Manifest};
+use navori_hooks::hooks::guard_destructive::pii_bash;
 use navori_hooks::runner::{self, Context, Engine, Evaluation, Failure, Verdict};
 
 use crate::{
@@ -28,7 +30,7 @@ pub struct Snapshot<'a> {
     /// Working directory of this invocation.
     pub cwd: &'a Path,
     /// When the hook started, before preparation: the anchor of a hook's own deadline.
-    pub started: std::time::Instant,
+    pub started: Instant,
 }
 
 /// What a prepared evaluation may ask of the runtime while it decides.
@@ -341,7 +343,7 @@ pub fn run_with<R: Read, W: Write, E: Write>(
     stderr: &mut E,
 ) -> u8 {
     // Anchor for any shadow deadline: before preparation.
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     if mode == Mode::Shell {
         return 3;
     }
@@ -471,10 +473,48 @@ pub fn run_with<R: Read, W: Write, E: Write>(
                     stderr: observed.shell.stderr().to_vec(),
                 });
             }
-            evaluate(payload, &Native)
+            match (evaluate(payload, &Native), &environment) {
+                (Err(failure), Some((cwd, env)))
+                    if mode == Mode::Auto && pii_bash::is_unmeasured(&failure) =>
+                {
+                    let shell = shadow::ShellInvocation {
+                        script: &invocation.requested,
+                        args: &invocation.args,
+                        cwd,
+                        env,
+                    };
+                    shell_answer(
+                        &shell,
+                        payload,
+                        shadow::deadline_for(&invocation.id, started),
+                    )
+                    .ok_or(failure)
+                }
+                (evaluated, _) => evaluated,
+            }
         },
     );
     runner::emit(context, &response, stdout, stderr)
+}
+
+/// The shell's verdict for a call the native lane cannot measure (#2201). Only exit 0 and 2 are
+/// verdicts; `None` keeps the caller's safe failure. Past `deadline` the call blocks instead: an
+/// `ask` could stand where the shell would have blocked.
+fn shell_answer(
+    shell: &shadow::ShellInvocation<'_>,
+    payload: &[u8],
+    deadline: Option<Instant>,
+) -> Option<Evaluation> {
+    match shadow::shell_once(shell, payload, deadline) {
+        Ok(evaluation) if evaluation.verdict != Verdict::Error => Some(evaluation),
+        _ if deadline.is_some_and(|at| Instant::now() >= at) => Some(Evaluation {
+            verdict: Verdict::Block,
+            stdout: Vec::new(),
+            stderr: b"navori: the shell did not evaluate this call in time; it is blocked\n"
+                .to_vec(),
+        }),
+        _ => None,
+    }
 }
 
 /// The native lane of a real (non-shadow) call: effects are allowed.
@@ -504,25 +544,4 @@ pub fn run(args: &[OsString]) -> ExitCode {
         &mut io::stdout().lock(),
         &mut stderr,
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::NATIVE_HOOKS;
-    use navori_hooks::runner::{ROUTES, Route};
-
-    /// Every hook compiled into the binary has an explicit route for the cases it cannot decide.
-    #[test]
-    fn every_native_hook_has_an_unmodeled_route() {
-        for hook in NATIVE_HOOKS.iter() {
-            assert!(
-                ROUTES.iter().any(|(id, _)| *id == hook.id),
-                "{} has no entry in navori_hooks::runner::ROUTES",
-                hook.id
-            );
-        }
-        // Left over from the shadow window. Nothing in production reads the table, so the active
-        // hook takes the safe failure; editing `runner.rs` would re-sign every hook.
-        assert!(ROUTES.contains(&("autonomy-guard", Route::DeferToShell)));
-    }
 }

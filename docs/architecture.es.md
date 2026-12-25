@@ -45,6 +45,12 @@
   - **Falla cerrado.** Un caso no modelado o un fallo del hook pregunta solo en Claude Code con los modos de
     permiso `default`, `acceptEdits` y `auto`. En otro caso (`plan`, `bypassPermissions`, `dontAsk`, sin modo o
     en otro engine) bloquea con salida 2; los hooks informativos salen con 1.
+  - **Lo que no se puede medir recibe el veredicto del shell.** `guard-destructive` no puede medir su vía de
+    datos personales en macOS con locale UTF-8. Una llamada así (por ejemplo, con una URL) corre una vez el
+    cuerpo shell con el payload ya leído. Solo cuentan sus salidas 0 y 2, agotar el tiempo bloquea, y
+    `NAVORI_HOOK_IMPL=rust` nunca inicia el shell.
+  - **Idioma.** Un bash que traduce sus mensajes es elegible. Los diagnósticos nativos siempre salen en inglés.
+    Ese equipo recibe también los demás fallos seguros de la forma nativa, que pueden ser más estrictos que el shell.
 
   Hoy ningún hook está en `shadow`, el modo en que la llamada lleva `--shadow`: decide el cuerpo shell
   y no se registra nada. Por eso un hook sale de `shadow` con evidencia, no con tráfico: casos del corpus

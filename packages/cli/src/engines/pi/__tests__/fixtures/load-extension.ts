@@ -24,6 +24,8 @@ export function load(
     liveEnv?: Record<string, string>;
     /** Node IPC `process.send` of a child, to observe what it relays to its parent. */
     send?: (message: Record<string, unknown>, callback: (error: Error | null) => void) => void;
+    /** Receives every `pi.sendMessage` call: the message and its delivery options. */
+    sent?: Array<{ message: Record<string, unknown>; options: unknown }>;
   } = {},
 ): Map<string, Handler> {
   const nodeRequire = createRequire(import.meta.url);
@@ -70,6 +72,9 @@ export function load(
       // The first handler of an event is the bridge's: the later ones are context helpers.
       if (!handlers.has(name)) handlers.set(name, handler);
       options.collect?.set(name, [...(options.collect.get(name) ?? []), handler]);
+    },
+    sendMessage: (message: Record<string, unknown>, delivery?: unknown) => {
+      options.sent?.push({ message, options: delivery });
     },
     registerTool: (tool: { name: string }) => {
       options.tools?.set(tool.name, tool);

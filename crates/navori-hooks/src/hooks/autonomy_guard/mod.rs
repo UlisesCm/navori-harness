@@ -77,6 +77,11 @@ pub trait Host {
     fn push_default(&self) -> Option<String>;
     /// The first `git config --get-all remote.<name>.push` of the remote, `None` when none is set.
     fn remote_push(&self, remote: &str) -> Option<String>;
+    /// [`Self::remote_push`] for a remote named by [`Self::upstream`] instead of by the command:
+    /// a host whose answers are decoded may have to read that name again to find its key.
+    fn upstream_remote_push(&self, remote: &str) -> Option<String> {
+        self.remote_push(remote)
+    }
     /// The text of the project's `navori.config.json`, from the top of the checkout.
     fn config_text(&self) -> Option<String>;
     /// `git remote get-url origin`.
@@ -254,16 +259,18 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
     }
     let current = || host.current_branch().filter(|b| !b.is_empty());
     let implicit = || {
-        let remote = positional
-            .first()
-            .map(|r| (*r).to_owned())
-            .or_else(|| {
-                host.upstream()
-                    .and_then(|u| u.split_once('/').map(|(r, _)| r.to_owned()))
-            })
-            .filter(|r| !r.is_empty())
-            .unwrap_or_else(|| "origin".to_owned());
-        if host.remote_push(&remote).is_some_and(|p| !p.is_empty()) {
+        let refspec = match positional.first() {
+            Some(typed) => host.remote_push(typed),
+            None => match host
+                .upstream()
+                .and_then(|u| u.split_once('/').map(|(r, _)| r.to_owned()))
+                .filter(|r| !r.is_empty())
+            {
+                Some(upstream) => host.upstream_remote_push(&upstream),
+                None => host.remote_push("origin"),
+            },
+        };
+        if refspec.is_some_and(|p| !p.is_empty()) {
             return None;
         }
         match host.push_default().as_deref() {

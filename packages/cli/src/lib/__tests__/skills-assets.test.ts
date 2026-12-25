@@ -265,6 +265,29 @@ describe("plan skills — spec 0052 doctrine", () => {
     expect(text).toContain("update `level` and `classification` in the workplan");
   });
 
+  // #1467: planning must not multiply verification or hide delivery cost.
+  it("las skills de plan llevan el presupuesto de verificación y la revisión de velocidad", () => {
+    for (const id of ["spec-bootstrap", "plan-simple"]) {
+      const text = body(id);
+      expect(text, id).toMatch(/one primary evidence per behavior, proportional to risk/i);
+      expect(text, id).toContain("critical-area tests, reviews and gates stay mandatory");
+      expect(text, id).toContain("run once, at the gate that needs them");
+      expect(text, id).toContain("mechanical steps repeated more than twice");
+      expect(text, id).toContain("known flakes in required checks");
+      expect(text, id).toContain(
+        "correct fallback covers a rare path, document it; don't require parity",
+      );
+    }
+    expect(body("plan-advanced")).toContain("`plan-simple`'s verification budget applies");
+    for (const id of ["spec-bootstrap", "plan-simple", "plan-advanced"]) {
+      const text = body(id);
+      expect(text, id).toMatch(/speed review/i);
+      expect(text, id).toContain("PRs");
+      expect(text, id).toMatch(/verification:? <?minutes per/i);
+      expect(text, id).toMatch(/calendar waits/i);
+    }
+  });
+
   // #1524: master-plan is the only source of the literal approval word.
   it("spec-bootstrap no fija una palabra de aprobación literal", () => {
     expect(body("spec-bootstrap")).not.toMatch(/answers\s+["“]Approved["”]/);

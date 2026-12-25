@@ -55,6 +55,23 @@ pub struct Check {
     pub job: String,
     /// Where it stands.
     pub state: CheckState,
+    /// Concluded `SUCCESS`; false for a neutral or skipped check, which also counts as passed.
+    pub succeeded: bool,
+    /// The Actions run it belongs to; `None` for a commit status or a GitHub-app check.
+    pub run: Option<u64>,
+}
+
+/// An Actions workflow run, as `gh api .../actions/runs/<id>` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowRun {
+    /// Id of the workflow file it runs; two workflows may share a name.
+    pub workflow_id: u64,
+    /// The commit it ran on.
+    pub head_sha: String,
+    /// The event that started it.
+    pub event: String,
+    /// The conclusion; `None` until it completes.
+    pub conclusion: Option<String>,
 }
 
 /// The facts of a PR `navori merge` reads.
@@ -88,6 +105,12 @@ fn text(value: &Value, key: &str) -> String {
         .to_owned()
 }
 
+/// The run id in the `detailsUrl` of an Actions job (`.../actions/runs/<id>/job/<id>`).
+fn run_of(url: &str) -> Option<u64> {
+    let (_, rest) = url.split_once("/actions/runs/")?;
+    rest.split('/').next()?.parse().ok()
+}
+
 fn check_of(entry: &Value) -> Check {
     let kind = text(entry, "__typename");
     if kind == "StatusContext" {
@@ -100,6 +123,8 @@ fn check_of(entry: &Value) -> Check {
             workflow: String::new(),
             job: text(entry, "context"),
             state,
+            succeeded: state == CheckState::Passed,
+            run: None,
         };
     }
     let state = if text(entry, "status") == "COMPLETED" {
@@ -110,11 +135,44 @@ fn check_of(entry: &Value) -> Check {
     } else {
         CheckState::Pending
     };
+    let workflow = text(entry, "workflowName");
+    // An app chooses its own `detailsUrl`: only a check with a workflow belongs to a run.
+    let run = (!workflow.is_empty())
+        .then(|| run_of(&text(entry, "detailsUrl")))
+        .flatten();
     Check {
-        workflow: text(entry, "workflowName"),
+        workflow,
         job: text(entry, "name"),
         state,
+        succeeded: state == CheckState::Passed && text(entry, "conclusion") == "SUCCESS",
+        run,
     }
+}
+
+/// Parses the output of `gh api repos/{owner}/{repo}/actions/runs/<id>`.
+///
+/// # Errors
+/// [`GhError::Malformed`] when it is not JSON or lacks a field the merge compares.
+pub fn parse_workflow_run(bytes: &[u8]) -> Result<WorkflowRun, GhError> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|error| GhError::Malformed(format!("workflow run: {error}")))?;
+    let required = |key: &str| {
+        let found = text(&value, key);
+        if found.is_empty() {
+            return Err(GhError::Malformed(format!("workflow run: no {key}")));
+        }
+        Ok(found)
+    };
+    let completed = required("status")? == "completed";
+    Ok(WorkflowRun {
+        workflow_id: value
+            .get("workflow_id")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| GhError::Malformed("workflow run: no workflow_id".to_owned()))?,
+        head_sha: required("head_sha")?,
+        event: required("event")?,
+        conclusion: completed.then(|| required("conclusion")).transpose()?,
+    })
 }
 
 /// Parses the output of `gh pr view --json ...`.
@@ -394,6 +452,15 @@ impl Gh<'_> {
         parse_pr_state(&bytes)
     }
 
+    /// `gh api repos/{owner}/{repo}/actions/runs/<id>`.
+    ///
+    /// # Errors
+    /// [`GhError`].
+    pub fn workflow_run(&self, id: u64) -> Result<WorkflowRun, GhError> {
+        let path = format!("repos/{{owner}}/{{repo}}/actions/runs/{id}");
+        parse_workflow_run(&self.run(&["api", &path])?)
+    }
+
     /// Whether issue `number` is open.
     ///
     /// # Errors
@@ -443,7 +510,7 @@ mod tests {
             "baseRefName":"dev","headRefName":"feat/x","headRefOid":"abc",
             "files":[{"path":"a.rs"},{"path":"b.rs"}],
             "statusCheckRollup":[
-              {"__typename":"CheckRun","name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS"},
+              {"__typename":"CheckRun","name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/77/job/5"},
               {"__typename":"CheckRun","name":"e2e","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE"},
               {"__typename":"CheckRun","name":"lint","workflowName":"CI","status":"IN_PROGRESS","conclusion":""},
               {"__typename":"StatusContext","context":"ci/x","state":"PENDING"}]}"#;
@@ -462,6 +529,41 @@ mod tests {
         );
         assert_eq!(pr.checks[1].workflow, "CI");
         assert_eq!(pr.checks[1].job, "e2e");
+        assert!(pr.checks[0].succeeded && !pr.checks[1].succeeded);
+        assert_eq!(pr.checks[0].run, Some(77));
+        assert_eq!(pr.checks[1].run, None);
+    }
+
+    #[test]
+    fn autonomy_github_check_run_needs_a_workflow_and_skipped_is_not_success() {
+        let json = r#"{"number":4,"headRefOid":"abc","statusCheckRollup":[
+              {"__typename":"CheckRun","name":"app","workflowName":"","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/77/job/5"},
+              {"__typename":"CheckRun","name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"SKIPPED","detailsUrl":"https://github.com/o/r/actions/runs/78/job/6"}]}"#;
+        let pr = parse_pr(json.as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(pr.checks[0].run, None);
+        assert_eq!(pr.checks[1].run, Some(78));
+        assert_eq!(pr.checks[1].state, CheckState::Passed);
+        assert!(!pr.checks[1].succeeded);
+    }
+
+    #[test]
+    fn autonomy_github_workflow_run_has_no_conclusion_until_it_completes() {
+        let run = |status: &str, conclusion: &str| {
+            parse_workflow_run(
+                format!(
+                    r#"{{"workflow_id":5,"head_sha":"abc","event":"pull_request","status":"{status}","conclusion":{conclusion}}}"#
+                )
+                .as_bytes(),
+            )
+        };
+        let done = run("completed", r#""cancelled""#).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(done.conclusion.as_deref(), Some("cancelled"));
+        assert_eq!((done.workflow_id, done.event.as_str()), (5, "pull_request"));
+        // A rerun keeps the run id and goes back to in progress.
+        let rerun = run("in_progress", "null").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(rerun.conclusion, None);
+        assert!(run("completed", "null").is_err());
+        assert!(parse_workflow_run(b"{}").is_err());
     }
 
     #[test]

@@ -13,12 +13,13 @@
 //! was reviewed, not the independence of the reviewer, which is why every autonomous merge also
 //! needs the director's own second review.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr as _;
 
 use super::consent::State;
-use super::github::{CheckState, Pr};
+use super::github::{Check, CheckState, Pr, WorkflowRun};
 use super::{Autonomy, KnownRed, MergeMethod, Mode};
 
 /// The condition a refusal names.
@@ -332,6 +333,11 @@ pub trait Facts {
     /// # Errors
     /// [`Condition::Config`] when that copy cannot be read.
     fn base_reds(&self, base: &str) -> Result<Vec<KnownRed>, Refusal>;
+    /// The Actions run `id`. Read only for a red check whose job is green in another run.
+    ///
+    /// # Errors
+    /// [`Condition::Offline`] when `gh` fails.
+    fn workflow_run(&self, id: u64) -> Result<WorkflowRun, Refusal>;
     /// Whether the tracking issue is open.
     ///
     /// # Errors
@@ -582,18 +588,92 @@ fn is_expired(expires: &str, now: jiff::Timestamp) -> bool {
     jiff::Timestamp::from_str(expires).map_or(true, |at| at <= now)
 }
 
-/// Checks the rollup against the `knownReds` of the base: every red must be an exact entry that
-/// has not expired and whose issue is open; pending checks wait; no checks is no green. Returns the
-/// tolerated reds.
 /// The page size of `statusCheckRollup` in `gh pr view`: a list this long may be truncated.
 const MAX_READABLE_CHECKS: usize = 100;
 
-fn check_checks(
+/// Whether `run` ran the job of the red `check` and ended it green.
+///
+/// A matrix job cancelled before it expands reports its bare name, `probe` instead of
+/// `probe (linux)`, so without a check of the exact name every expansion must be green. A check of
+/// the exact name, skipped included, settles it alone: `test (e2e)` may be another job's name.
+fn ran_green(pr: &Pr, check: &Check, run: u64) -> bool {
+    let jobs = || {
+        pr.checks
+            .iter()
+            .filter(move |c| c.run == Some(run) && c.workflow == check.workflow)
+    };
+    let is_expansion = |name: &str| {
+        name.strip_prefix(check.job.as_str())
+            .is_some_and(|rest| rest.starts_with(" (") && rest.ends_with(')'))
+    };
+    let mut same: Vec<&Check> = jobs().filter(|c| c.job == check.job).collect();
+    if same.is_empty() {
+        same = jobs().filter(|c| is_expansion(&c.job)).collect();
+    }
+    !same.is_empty() && same.iter().all(|c| c.succeeded)
+}
+
+/// The only event whose runs can cover each other, the one `receipt ci` lists: two `push` or
+/// `workflow_dispatch` runs of one commit may differ in branch or inputs.
+const COVERING_EVENT: &str = "pull_request";
+
+/// Whether `check` is red only because its `pull_request` run was cancelled while another one of
+/// the same workflow and commit finished green, as `receipt ci` decides it (#1968, #2199).
+///
+/// The run decides, not the check: an `if: always()` job of a cancelled run ends in `FAILURE`. The
+/// other run must be green as a whole and must have run this same job, so a run that skipped it
+/// covers nothing.
+fn is_superseded(
     pr: &Pr,
-    reds: &[KnownRed],
-    now: jiff::Timestamp,
-    issue_is_open: &dyn Fn(u64) -> Result<bool, Refusal>,
-) -> Result<Vec<String>, Refusal> {
+    check: &Check,
+    workflow_run: &mut dyn FnMut(u64) -> Result<WorkflowRun, Refusal>,
+) -> Result<bool, Refusal> {
+    let Some(id) = check.run else {
+        return Ok(false);
+    };
+    let green: BTreeSet<u64> = pr
+        .checks
+        .iter()
+        .filter_map(|c| c.run)
+        .filter(|other| *other != id && ran_green(pr, check, *other))
+        .collect();
+    if green.is_empty() {
+        return Ok(false);
+    }
+    let own = workflow_run(id)?;
+    if own.conclusion.as_deref() != Some("cancelled")
+        || own.head_sha != pr.head_oid
+        || own.event != COVERING_EVENT
+    {
+        return Ok(false);
+    }
+    for other in green {
+        let other = workflow_run(other)?;
+        if other.conclusion.as_deref() == Some("success")
+            && other.head_sha == pr.head_oid
+            && other.workflow_id == own.workflow_id
+            && other.event == own.event
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The reds a merge goes ahead with.
+#[derive(Debug, Default)]
+struct Tolerated {
+    /// `knownReds` entries, as `<check>#<issue>`.
+    known: Vec<String>,
+    /// Cancelled runs another green run of the same commit covers.
+    superseded: BTreeSet<u64>,
+}
+
+/// Checks the rollup against the `knownReds` of the base: every red must be an exact entry that
+/// has not expired and whose issue is open, or belong to a superseded run ([`is_superseded`]);
+/// pending checks wait; no checks is no green. Returns the tolerated reds.
+fn check_checks(pr: &Pr, reds: &[KnownRed], facts: &dyn Facts) -> Result<Tolerated, Refusal> {
+    let now = facts.now();
     if pr.checks.is_empty() {
         return Err(Refusal::new(
             Condition::NoChecks,
@@ -614,8 +694,21 @@ fn check_checks(
             ),
         ));
     }
-    let mut tolerated = Vec::new();
+    let mut tolerated = Tolerated::default();
+    let mut runs: BTreeMap<u64, WorkflowRun> = BTreeMap::new();
+    let mut workflow_run = |id: u64| {
+        if let Some(run) = runs.get(&id) {
+            return Ok(run.clone());
+        }
+        let run = facts.workflow_run(id)?;
+        runs.insert(id, run.clone());
+        Ok(run)
+    };
     for check in pr.checks.iter().filter(|c| c.state == CheckState::Failed) {
+        if is_superseded(pr, check, &mut workflow_run)? {
+            tolerated.superseded.extend(check.run);
+            continue;
+        }
         let name = if check.workflow.is_empty() {
             check.job.clone()
         } else {
@@ -640,13 +733,13 @@ fn check_checks(
                 ),
             ));
         }
-        if !issue_is_open(red.issue)? {
+        if !facts.issue_is_open(red.issue)? {
             return Err(Refusal::new(
                 Condition::RedClosed,
                 format!("{name} is red and its issue #{} is closed", red.issue),
             ));
         }
-        tolerated.push(format!("{name}#{}", red.issue));
+        tolerated.known.push(format!("{name}#{}", red.issue));
     }
     if pr.checks.iter().any(|c| c.state == CheckState::Pending) {
         return Err(Refusal::new(
@@ -701,7 +794,7 @@ pub fn run(facts: &dyn Facts, request: &Request<'_>) -> Result<Merged, Refusal> 
         ));
     }
     let reds = facts.base_reds(&pr.base)?;
-    let tolerated = check_checks(&pr, &reds, facts.now(), &|issue| facts.issue_is_open(issue))?;
+    let tolerated = check_checks(&pr, &reds, facts)?;
     let mut evidence = vec![
         format!("pr:#{}", pr.number),
         format!("sha:{}", pr.head_oid),
@@ -712,7 +805,13 @@ pub fn run(facts: &dyn Facts, request: &Request<'_>) -> Result<Merged, Refusal> 
         "second-review:logged".to_owned(),
         format!("checks:{}", pr.checks.len()),
     ];
-    evidence.extend(tolerated.iter().map(|red| format!("known-red:{red}")));
+    evidence.extend(tolerated.known.iter().map(|red| format!("known-red:{red}")));
+    evidence.extend(
+        tolerated
+            .superseded
+            .iter()
+            .map(|run| format!("superseded-run:{run}")),
+    );
     facts.record(&Record {
         pr: pr.number,
         sha: pr.head_oid.clone(),
@@ -756,7 +855,7 @@ pub fn run(facts: &dyn Facts, request: &Request<'_>) -> Result<Merged, Refusal> 
         sha: pr.head_oid,
         base: pr.base,
         method: autonomy.merge_method,
-        tolerated,
+        tolerated: tolerated.known,
     })
 }
 
@@ -765,7 +864,6 @@ pub fn run(facts: &dyn Facts, request: &Request<'_>) -> Result<Merged, Refusal> 
 mod tests {
     use super::super::consent::Component;
     use std::cell::RefCell;
-    use std::collections::BTreeMap;
 
     use super::*;
     use crate::autonomy::github::Check;
@@ -786,6 +884,7 @@ mod tests {
         policy: Policy,
         reds: Vec<KnownRed>,
         issues: BTreeMap<u64, bool>,
+        runs: BTreeMap<u64, WorkflowRun>,
         offline_pr: bool,
         pr_after: Option<Pr>,
         journal_fails: bool,
@@ -808,7 +907,41 @@ mod tests {
             workflow: workflow.to_owned(),
             job: job.to_owned(),
             state,
+            succeeded: state == CheckState::Passed,
+            run: None,
         }
+    }
+
+    fn in_run(run: u64, workflow: &str, job: &str, state: CheckState) -> Check {
+        Check {
+            run: Some(run),
+            ..check(workflow, job, state)
+        }
+    }
+
+    fn workflow_run(conclusion: Option<&str>) -> WorkflowRun {
+        WorkflowRun {
+            workflow_id: 5,
+            head_sha: SHA.to_owned(),
+            event: "pull_request".to_owned(),
+            conclusion: conclusion.map(str::to_owned),
+        }
+    }
+
+    /// Run 1 was cancelled (its `checks` job ends red) and run 2 of the same commit is green.
+    fn cancelled_and_green() -> Fake {
+        let mut fake = eligible();
+        fake.pr.checks = vec![
+            in_run(1, "CI", "gate", CheckState::Failed),
+            in_run(1, "CI", "checks", CheckState::Failed),
+            in_run(2, "CI", "gate", CheckState::Passed),
+            in_run(2, "CI", "checks", CheckState::Passed),
+        ];
+        fake.runs = BTreeMap::from([
+            (1, workflow_run(Some("cancelled"))),
+            (2, workflow_run(Some("success"))),
+        ]);
+        fake
     }
 
     fn eligible() -> Fake {
@@ -873,6 +1006,7 @@ mod tests {
             },
             reds: vec![red("CI", "e2e", 3, "2999-01-01")],
             issues: BTreeMap::from([(3, true)]),
+            runs: BTreeMap::new(),
             offline_pr: false,
             pr_after: None,
             journal_fails: false,
@@ -940,6 +1074,13 @@ mod tests {
         }
         fn base_reds(&self, _: &str) -> Result<Vec<KnownRed>, Refusal> {
             Ok(self.reds.clone())
+        }
+        fn workflow_run(&self, id: u64) -> Result<WorkflowRun, Refusal> {
+            self.calls.borrow_mut().push(format!("run:{id}"));
+            self.runs
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| Refusal::offline("gh api failed"))
         }
         fn issue_is_open(&self, number: u64) -> Result<bool, Refusal> {
             Ok(self.issues.get(&number).copied().unwrap_or(false))
@@ -1230,6 +1371,120 @@ mod tests {
         refuses(eligible(), Condition::RedClosed, |f| {
             f.pr.checks.push(check("CI", "e2e", CheckState::Failed));
             f.issues.insert(3, false);
+        });
+    }
+
+    #[test]
+    fn autonomy_merge_passes_over_a_cancelled_run_another_green_run_covers() {
+        let fake = cancelled_and_green();
+        let request = Request {
+            pr: 9,
+            feature: "x",
+        };
+        let done = run(&fake, &request).expect("merges");
+        assert!(done.tolerated.is_empty());
+        assert!(merged(&fake));
+        // Each run is read once, however many of its jobs are red.
+        let calls = fake.calls.borrow();
+        assert_eq!(calls.iter().filter(|c| c.starts_with("run:")).count(), 2);
+    }
+
+    #[test]
+    fn autonomy_merge_a_matrix_job_cancelled_before_expanding_is_covered_by_its_expansions() {
+        let mut fake = cancelled_and_green();
+        fake.pr.checks[0].job = "probe".to_owned();
+        fake.pr.checks[2].job = "probe (linux-x64, ubuntu-latest)".to_owned();
+        let request = Request {
+            pr: 9,
+            feature: "x",
+        };
+        run(&fake, &request).expect("merges");
+        assert!(merged(&fake));
+        // A longer name is another job, a reusable workflow's job is not an expansion, and an
+        // expansion is covered neither by a different one nor by the bare name.
+        for (red, green) in [
+            ("probe", "probe-extra"),
+            ("probe", "probe (a) / unit"),
+            ("probe (a)", "probe (b)"),
+            ("probe (a)", "probe"),
+        ] {
+            refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+                f.pr.checks[0].job = red.to_owned();
+                f.pr.checks[2].job = green.to_owned();
+            });
+        }
+        // The green run skipped `gate`, and `gate (e2e)` is another job. In the second case the
+        // matrix has a leg that did not run.
+        for skipped in ["gate", "gate (unit)"] {
+            refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+                f.pr.checks[2].job = skipped.to_owned();
+                f.pr.checks[2].succeeded = false;
+                f.pr.checks
+                    .push(in_run(2, "CI", "gate (e2e)", CheckState::Passed));
+            });
+        }
+    }
+
+    #[test]
+    fn autonomy_merge_a_cancelled_run_without_a_green_twin_stays_red() {
+        // The only run is cancelled.
+        refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+            f.pr.checks.truncate(2);
+        });
+        // The other run failed or is still pending.
+        for conclusion in [Some("failure"), Some("cancelled"), None] {
+            refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+                f.runs.insert(2, workflow_run(conclusion));
+            });
+        }
+        refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+            f.pr.checks[2] = in_run(2, "CI", "gate", CheckState::Pending);
+            f.pr.checks[2].succeeded = false;
+            f.runs.insert(2, workflow_run(None));
+        });
+        // The other run skipped the job.
+        refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+            f.pr.checks[2].succeeded = false;
+        });
+        // The red run was not cancelled: it failed.
+        refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+            f.runs.insert(1, workflow_run(Some("failure")));
+        });
+    }
+
+    #[test]
+    fn autonomy_merge_a_green_run_covers_only_its_workflow_event_and_commit() {
+        // Another workflow, by name or by file.
+        refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+            f.pr.checks[2].workflow = "Other".to_owned();
+        });
+        let changed: [fn(&mut WorkflowRun); 3] = [
+            |r| r.workflow_id = 6,
+            |r| r.event = "push".to_owned(),
+            |r| r.head_sha = "3".repeat(40),
+        ];
+        for change in changed {
+            for id in [1, 2] {
+                refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+                    f.runs.entry(id).and_modify(change);
+                });
+            }
+        }
+        // Two runs of the same event that is not `pull_request`.
+        refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+            for run in f.runs.values_mut() {
+                run.event = "workflow_dispatch".to_owned();
+            }
+        });
+        // A red of another workflow still blocks next to a covered cancelled run.
+        let refusal = refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+            f.pr.checks
+                .push(in_run(3, "Rust", "oracle", CheckState::Failed));
+        });
+        assert!(refusal.message.starts_with("Rust/oracle is red"));
+        // Without the facts of the runs nothing is merged.
+        refuses(cancelled_and_green(), Condition::Offline, |f| {
+            f.runs.clear();
         });
     }
 

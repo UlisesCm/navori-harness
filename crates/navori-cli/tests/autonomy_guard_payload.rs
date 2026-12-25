@@ -327,7 +327,7 @@ impl Rendered {
     }
 
     /// Runs the rendered hook as a host does, in `implementation` mode (empty is automatic).
-    /// The locale is pinned: a translated bash makes the host ineligible.
+    /// The locale is pinned so that both lanes print the same diagnostics.
     fn run(&self, command: &str, implementation: &str) -> Result<ShellAnswer, Box<dyn Error>> {
         self.run_in("C", command, implementation)
     }
@@ -497,6 +497,34 @@ fn a_non_utf8_upstream_remote_keeps_its_push_refspec() -> TestResult {
     for lane in ["shell", "rust"] {
         assert_asks(&world.run("git push", lane)?, "push-unknown-destination");
     }
+    Ok(())
+}
+
+/// The upstream `o\xff` and a remote spelled with U+FFFD print alike once decoded: a name typed
+/// in the command is looked up as typed, the upstream's by its bytes.
+#[test]
+fn a_typed_remote_is_not_read_as_the_non_utf8_upstream() -> TestResult {
+    let world = Rendered::new()?;
+    let git_dir = world.temp.0.join("project/.git");
+    let mut config = fs::read(git_dir.join("config"))?;
+    config.extend_from_slice(
+        b"[remote \"o\xff\"]\n\turl = x\n\tfetch = +refs/heads/*:refs/remotes/o\xff/*\n\
+          [branch \"feature\"]\n\tremote = o\xff\n\tmerge = refs/heads/x\n",
+    );
+    config.extend_from_slice("[remote \"o\u{fffd}\"]\n\turl = y\n\tpush = HEAD:main\n".as_bytes());
+    fs::write(git_dir.join("config"), config)?;
+    let sha = "1111111111111111111111111111111111111111";
+    let mut packed = format!("{sha} refs/remotes/o").into_bytes();
+    packed.extend_from_slice(b"\xff/x\n");
+    fs::write(git_dir.join("packed-refs"), packed)?;
+
+    let typed = world.run("git push o\u{fffd}", "shell")?;
+    assert_asks(&typed, "push-unknown-destination");
+    assert_eq!(world.run("git push o\u{fffd}", "rust")?, typed);
+
+    let bare = world.run("git push", "shell")?;
+    assert_eq!(bare, (0, Vec::new(), Vec::new()));
+    assert_eq!(world.run("git push", "rust")?, bare);
     Ok(())
 }
 

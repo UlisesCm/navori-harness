@@ -63,9 +63,20 @@ impl GitHost<'_> {
             .map(|out| String::from_utf8_lossy(&out).into_owned())
     }
 
-    /// The bytes of the remote `name`: a name that went through the lossy decoding of
+    /// The first `remote.<name>.push` of the remote `name`, given as the bytes of its key.
+    fn refspec(&self, name: &[u8]) -> Option<String> {
+        let key = [&b"remote."[..], name, b".push"].concat();
+        let args = ["config".into(), "--get-all".into(), os_str::from_bytes(key)];
+        let out = self.git_bytes(&args)?;
+        // `head -n 1`: a carriage return is part of the value.
+        out.split(|byte| *byte == b'\n')
+            .next()
+            .map(|first| String::from_utf8_lossy(first).into_owned())
+    }
+
+    /// The bytes of the upstream's remote `name`: one that went through the lossy decoding of
     /// [`Self::upstream`] is read again, so that `git config` is asked for the real key.
-    fn remote_bytes(&self, name: &str) -> Vec<u8> {
+    fn upstream_remote_bytes(&self, name: &str) -> Vec<u8> {
         let raw = name
             .contains(char::REPLACEMENT_CHARACTER)
             .then(|| {
@@ -94,13 +105,11 @@ impl Host for GitHost<'_> {
     }
 
     fn remote_push(&self, remote: &str) -> Option<String> {
-        let key = [&b"remote."[..], &self.remote_bytes(remote), b".push"].concat();
-        let args = ["config".into(), "--get-all".into(), os_str::from_bytes(key)];
-        let out = self.git_bytes(&args)?;
-        // `head -n 1`: a carriage return is part of the value.
-        out.split(|byte| *byte == b'\n')
-            .next()
-            .map(|first| String::from_utf8_lossy(first).into_owned())
+        self.refspec(remote.as_bytes())
+    }
+
+    fn upstream_remote_push(&self, remote: &str) -> Option<String> {
+        self.refspec(&self.upstream_remote_bytes(remote))
     }
 
     fn config_text(&self) -> Option<String> {

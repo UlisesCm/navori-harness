@@ -3,7 +3,7 @@
 //! auto) and blocks (exit 2) everywhere else. Each hook is forced into the unmodeled branch through
 //! the handler seam of `runner::run`, so no environment variable is honored.
 
-use navori_hooks::runner::{self, Context, Engine, Failure, Route};
+use navori_hooks::runner::{self, Context, Engine, Failure};
 
 const HOOKS: [&str; 5] = [
     "guard-destructive",
@@ -98,15 +98,8 @@ fn an_advisory_hook_exits_1_never_asking() {
     assert_eq!(response.code(), 1);
 }
 
-// The autonomy-guard entry is inert: `route` has no production caller, so the active hook takes
-// the safe failure like the others. The entry goes with the next shared-runtime change.
 #[test]
-fn the_route_table_defaults_to_safe_failure_and_defers_only_autonomy_guard() {
-    assert_eq!(runner::route("autonomy-guard"), Route::DeferToShell);
-    for hook in HOOKS.iter().filter(|hook| **hook != "autonomy-guard") {
-        assert_eq!(runner::route(hook), Route::SafeFailure, "{hook}");
-    }
-    assert_eq!(runner::route("a-hook-nobody-listed"), Route::SafeFailure);
+fn only_the_modes_that_show_a_prompt_get_an_ask() {
     assert!(runner::shows_ask(Some("auto")));
     assert!(!runner::shows_ask(Some("plan")));
     assert!(!runner::shows_ask(None));

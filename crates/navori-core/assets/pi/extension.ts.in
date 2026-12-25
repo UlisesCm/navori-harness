@@ -52,6 +52,10 @@ const ROLE_TOOLS: Record<Role, ReadonlySet<string>> = {
 };
 // Per-role child deadline (spec 0048 D9); the quality gate runs inside it.
 const ROLE_TIMEOUT_MS: Record<Role, number> = {"scout":600000,"scribe":1200000,"reviewer":1800000,"auditor":1200000,"architect":1200000,"implementer":1800000};
+// Share of the role deadline after which the child is told to wrap up; the rest is left to save work and hand off.
+const WRAP_UP_SHARE = 2 / 3;
+const WRAP_UP_TYPE = "navori-wrap-up";
+const minutes = (ms: number): number => Math.round(ms / 60_000);
 const MAX_CHILDREN = 3;
 const GRACE_MS = 5_000;
 const MAX_OUTPUT_BYTES = 65_536;
@@ -710,7 +714,9 @@ function runChild(cwd: string, role: RoleSpec, model: string, task: string, pare
   const args = ["--mode", "json", "--no-session", "--approve", "--no-mcp", "--model", model];
   if (role.tools.length) args.push("--tools", role.tools.join(","));
   else args.push("--no-tools");
-  args.push("--", role.instructions + "\n\nTask: " + task);
+  const deadline = "Time limit: this run is stopped after " + minutes(ROLE_TIMEOUT_MS[role.name])
+    + " min, with no extension. Save finished work as you go.";
+  args.push("--", role.instructions + "\n\n" + deadline + "\n\nTask: " + task);
   return new Promise<ChildRun>((resolve, reject) => {
     // The "ipc" stdio slot is the D6 relay channel; the child's model-run bash does not inherit it.
     const childEnv: NodeJS.ProcessEnv = { ...process.env, NAVORI_PI_CHILD_DEPTH: "1", NAVORI_PI_CHILD_ROLE: role.name,
@@ -786,7 +792,7 @@ function runChild(cwd: string, role: RoleSpec, model: string, task: string, pare
       release();
       if (parseError) fail(parseError instanceof Error ? parseError.message : "Invalid Pi child JSONL event");
       else if (stopCause === "timeout") {
-        fail("Pi child timed out after " + Math.round(ROLE_TIMEOUT_MS[role.name] / 60_000) + " min (" + role.name + " role timeout)");
+        fail("Pi child timed out after " + minutes(ROLE_TIMEOUT_MS[role.name]) + " min (" + role.name + " role timeout)");
       } else if (stopCause === "abort") fail("Pi child cancelled by the parent");
       else if (stopping) fail("Pi child cancelled, timed out, or exceeded output limit");
       else if (code !== 0) {
@@ -1853,6 +1859,27 @@ function registerKnowledgeTools(pi: ExtensionAPI): void {
   }
 }
 
+/** Child only: one steer message before the role deadline, because the parent's SIGTERM leaves no turn to save work in. */
+function registerWrapUp(pi: ExtensionAPI): void {
+  const role = process.env.NAVORI_PI_CHILD_ROLE ?? "";
+  if (!process.env.NAVORI_PI_CHILD_DEPTH || !ROLES.has(role as Role)) return;
+  const limit = ROLE_TIMEOUT_MS[role as Role];
+  const warnAt = limit * WRAP_UP_SHARE;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  pi.on("session_start", () => {
+    // The parent's clock never restarts, so neither does this one.
+    timer ??= setTimeout(() => {
+      try {
+        pi.sendMessage({ customType: WRAP_UP_TYPE, display: false, details: {},
+          content: "Navori: about " + minutes(limit - warnAt) + " min remain before this run is stopped. Start no new work and no long command. "
+            + "Save what is finished (commit it if your task allows commits), write your handoff if you owe one, and end with your complete final report, including what remains: it replaces any earlier one." },
+          { deliverAs: "steer" });
+      } catch { /* Advisory: the parent's deadline still applies. */ }
+    }, warnAt);
+  });
+  pi.on("session_shutdown", () => { clearTimeout(timer); });
+}
+
 export default function (pi: ExtensionAPI): void {
   try {
     assertSupportedNode();
@@ -1928,6 +1955,7 @@ export default function (pi: ExtensionAPI): void {
     } catch { /* The tool_call block still refuses powershell. */ }
   });
   registerKnowledgeTools(pi);
+  registerWrapUp(pi);
   if (process.env.NAVORI_PI_CHILD_DEPTH) return;
   // Spec 0048 D14 / R13, parent only: a server enabled solely in .pi/mcp.json is not effective until the project is trusted.
   pi.on("session_start", async (_event, ctx) => {

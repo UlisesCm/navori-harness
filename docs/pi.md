@@ -295,6 +295,8 @@ parent with UI it asks instead. The script exists only when `qualityGate.fast` i
 size ratchet (`progress/current.md`) also applies on push, not only on commit. Role deadlines must outlive
 the gate: every role with `bash` has a deadline of at least gate + 10 min (20 min). The per-role deadlines
 are `PI_ROLE_TIMEOUT_MS`: `implementer` and `reviewer` 30 min each (the reviewer runs the full gate on the round it approves), `scribe`, `auditor` and `architect` 20 min each. `scout` has no `bash` and keeps 10 min.
+The child's prompt states its deadline, and at two thirds of it the child gets one message asking it to save
+its work and close with its report. It arrives between tool calls, so a single longer command can still run out the time.
 
 **Publishing confirmations.** These scripts ask before any publishing operation, and the ask shows the body:
 
@@ -456,7 +458,7 @@ gate cache, and a branch switch in one moves the other. Rule: **one session, one
 
 ## Limits and headless runs
 
-- Children are limited to one level, three concurrent processes, and ten minutes each.
+- Children are limited to one level, three concurrent processes, and their role's deadline (10 to 30 minutes).
 - Child output is truncated to 64 KiB; the truncation is reported, not treated as cancellation.
 - Cancellation sends `SIGTERM` and escalates to `SIGKILL` after five seconds. Descendants that outlive
   the leader are also escalated.

@@ -374,6 +374,10 @@ The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merg
    `workflow/job`, or by its job alone when it has no workflow. Pending checks (`pending-checks`)
    and a PR with no checks (`no-checks`) refuse. So does a list of 100 checks or more
    (`checks-unreadable`): `gh pr view` pages `statusCheckRollup`, and a red could be past the page.
+   One other red is passed over: a check of a cancelled `pull_request` run, when another run of the
+   same workflow and commit concluded `success` with that same job green (for a matrix job
+   cancelled before it expanded, all of its expansions). This includes a job that really failed
+   before its run was cancelled. The row records it as `superseded-run:<id>`.
 
 After the checks, the row is appended to the decision log under the store lock, before any merge.
 If the row cannot be written (`decision-log`), nothing merges. After the row, the PR is read again:
