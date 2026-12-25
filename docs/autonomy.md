@@ -374,7 +374,7 @@ The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merg
    (`checks-unreadable`): `gh pr view` pages `statusCheckRollup`, and a red could be past the page.
    One other red is passed over: a check of a cancelled `pull_request` run, when another run of the
    same workflow and commit concluded `success` with that same job green (for a matrix job
-   cancelled before it expanded, one of its expansions). This includes a job that really failed
+   cancelled before it expanded, all of its expansions). This includes a job that really failed
    before its run was cancelled. The row records it as `superseded-run:<id>`.
 
 After the checks, the row is appended to the decision log under the store lock, before any merge.

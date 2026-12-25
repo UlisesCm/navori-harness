@@ -591,12 +591,26 @@ fn is_expired(expires: &str, now: jiff::Timestamp) -> bool {
 /// The page size of `statusCheckRollup` in `gh pr view`: a list this long may be truncated.
 const MAX_READABLE_CHECKS: usize = 100;
 
-/// Whether the green job of another run is the red `job`: the same name, or one expansion of it. A
-/// matrix job cancelled before it expands reports its bare name, `probe` instead of `probe (linux)`.
-fn is_same_job(job: &str, green: &str) -> bool {
-    green
-        .strip_prefix(job)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
+/// Whether `run` ran the job of the red `check` and ended it green.
+///
+/// A matrix job cancelled before it expands reports its bare name, `probe` instead of
+/// `probe (linux)`, so without a check of the exact name every expansion must be green. A check of
+/// the exact name, skipped included, settles it alone: `test (e2e)` may be another job's name.
+fn ran_green(pr: &Pr, check: &Check, run: u64) -> bool {
+    let jobs = || {
+        pr.checks
+            .iter()
+            .filter(move |c| c.run == Some(run) && c.workflow == check.workflow)
+    };
+    let is_expansion = |name: &str| {
+        name.strip_prefix(check.job.as_str())
+            .is_some_and(|rest| rest.starts_with(" (") && rest.ends_with(')'))
+    };
+    let mut same: Vec<&Check> = jobs().filter(|c| c.job == check.job).collect();
+    if same.is_empty() {
+        same = jobs().filter(|c| is_expansion(&c.job)).collect();
+    }
+    !same.is_empty() && same.iter().all(|c| c.succeeded)
 }
 
 /// The only event whose runs can cover each other, the one `receipt ci` lists: two `push` or
@@ -617,12 +631,11 @@ fn is_superseded(
     let Some(id) = check.run else {
         return Ok(false);
     };
-    let green: Vec<u64> = pr
+    let green: BTreeSet<u64> = pr
         .checks
         .iter()
-        .filter(|c| c.workflow == check.workflow && is_same_job(&check.job, &c.job) && c.succeeded)
         .filter_map(|c| c.run)
-        .filter(|other| *other != id)
+        .filter(|other| *other != id && ran_green(pr, check, *other))
         .collect();
     if green.is_empty() {
         return Ok(false);
@@ -1387,11 +1400,27 @@ mod tests {
         };
         run(&fake, &request).expect("merges");
         assert!(merged(&fake));
-        // A longer name is another job, and an expansion never covers a different expansion.
-        for (red, green) in [("probe", "probe-extra"), ("probe (a)", "probe (b)")] {
+        // A longer name is another job, a reusable workflow's job is not an expansion, and an
+        // expansion is covered neither by a different one nor by the bare name.
+        for (red, green) in [
+            ("probe", "probe-extra"),
+            ("probe", "probe (a) / unit"),
+            ("probe (a)", "probe (b)"),
+            ("probe (a)", "probe"),
+        ] {
             refuses(cancelled_and_green(), Condition::RedOutside, |f| {
                 f.pr.checks[0].job = red.to_owned();
                 f.pr.checks[2].job = green.to_owned();
+            });
+        }
+        // The green run skipped `gate`, and `gate (e2e)` is another job. In the second case the
+        // matrix has a leg that did not run.
+        for skipped in ["gate", "gate (unit)"] {
+            refuses(cancelled_and_green(), Condition::RedOutside, |f| {
+                f.pr.checks[2].job = skipped.to_owned();
+                f.pr.checks[2].succeeded = false;
+                f.pr.checks
+                    .push(in_run(2, "CI", "gate (e2e)", CheckState::Passed));
             });
         }
     }
