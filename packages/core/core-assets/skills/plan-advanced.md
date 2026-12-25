@@ -22,8 +22,8 @@ metadata:
    `bloqueado` means the criterion cannot be run or accepted until unblocked.
 5. Write the level-2 workplan: everything `plan-simple` covers plus `solution {path, verdict}`,
    phases with their `A<n>`, and risks with their rollback. `plan-simple`'s verification budget
-   applies across phases: an expensive check goes once, in the phase whose gate needs it, and the
-   first phase removes repeated mechanical work and known flakes. Render and check it, then give the
+   applies across phases: an expensive check goes once, in the phase whose gate needs it, and its
+   automation and flake fixes go in the first phase. Render and check it, then give the
    compact `resumen de decisión` in chat per `formato-respuesta.md`, with the speed review (estimated
    PRs, verification minutes per phase, calendar waits; same weight as risks), before approval (the
    chooser from step 3; a coordinator approval is recorded as a workplan decision). As in `plan-simple`, an `A<n>` reaches `cumplido` only with evidence the routing-watch hook recorded

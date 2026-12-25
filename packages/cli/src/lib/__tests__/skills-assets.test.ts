@@ -269,11 +269,14 @@ describe("plan skills — spec 0052 doctrine", () => {
   it("las skills de plan llevan el presupuesto de verificación y la revisión de velocidad", () => {
     for (const id of ["spec-bootstrap", "plan-simple"]) {
       const text = body(id);
-      expect(text, id).toMatch(/one primary evidence per behavior/i);
+      expect(text, id).toMatch(/one primary evidence per behavior, proportional to risk/i);
+      expect(text, id).toContain("critical-area tests, reviews and gates stay mandatory");
       expect(text, id).toContain("run once, at the gate that needs them");
       expect(text, id).toContain("mechanical steps repeated more than twice");
       expect(text, id).toContain("known flakes in required checks");
-      expect(text, id).toContain("correct fallback covers a rare path, document it");
+      expect(text, id).toContain(
+        "correct fallback covers a rare path, document it; don't require parity",
+      );
     }
     expect(body("plan-advanced")).toContain("`plan-simple`'s verification budget applies");
     for (const id of ["spec-bootstrap", "plan-simple", "plan-advanced"]) {
