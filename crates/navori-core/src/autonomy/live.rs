@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::consent::{self, State};
 use super::decisions::{self, Entry, Signer};
 use super::director::{self, LeaseState, Session};
-use super::github::{Gh, GhError, Pr};
+use super::github::{Gh, GhError, Pr, WorkflowRun};
 use super::merge::{
     Condition, Facts, LeaseOutcome, Policy, ReceiptState, Record, Refusal, ReviewState, Role,
     Worktree,
@@ -665,6 +665,12 @@ impl Facts for Live<'_> {
                 format!("origin/{base}:{CONFIG_FILE} cannot be read: no knownReds are tolerated"),
             )
         })
+    }
+
+    fn workflow_run(&self, id: u64) -> Result<WorkflowRun, Refusal> {
+        self.gh()
+            .workflow_run(id)
+            .map_err(|error| offline(&error, &format!("gh api actions/runs/{id} failed")))
     }
 
     fn issue_is_open(&self, number: u64) -> Result<bool, Refusal> {

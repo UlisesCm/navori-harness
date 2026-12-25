@@ -2130,6 +2130,8 @@ mod tests {
                         workflow: "CI".to_owned(),
                         job: "build".to_owned(),
                         state: CheckState::Failed,
+                        succeeded: false,
+                        run: None,
                     }],
                 },
                 worktree: Some(("/wt".to_owned(), true, false)),

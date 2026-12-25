@@ -312,6 +312,8 @@ impl World {
                \"pr view\") cat '{stub}/pr.json' ;;\n\
                \"issue view\") cat '{stub}/issue-open.json' ;;\n\
                \"api repos/{{owner}}/{{repo}}/actions/workflows/\"*) cat '{stub}/runs.json' ;;\n\
+               \"api repos/{{owner}}/{{repo}}/actions/runs/71\") cat '{stub}/run-71.json' ;;\n\
+               \"api repos/{{owner}}/{{repo}}/actions/runs/72\") cat '{stub}/run-72.json' ;;\n\
                \"api repos/{{owner}}/{{repo}}/actions/runs/\"*) cat '{stub}/jobs.json' ;;\n\
                \"pr merge\") echo \"$@\" >> '{stub}/merge.log' ;;\n\
                *) exit 1 ;;\n\
@@ -472,6 +474,67 @@ fn merge_refuses_a_workflowless_name_under_a_real_workflow() -> TestResult {
     assert!(!out.status.success());
     assert!(
         stderr(&out).contains("CI/Workers Builds is red"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(world.merge_log().is_empty());
+    Ok(())
+}
+
+/// Run 71 was cancelled, so its `if: always()` job is red; run 72 of the same commit ends in
+/// `conclusion` with that job green (#2199).
+fn cancelled_run_world(name: &str, conclusion: &str) -> Result<World, Box<dyn std::error::Error>> {
+    let world = World::new(name, "merge")?;
+    world.second_review()?;
+    let job = |run: u32, conclusion: &str| {
+        format!(
+            r#"{{"__typename":"CheckRun","name":"checks","workflowName":"CI","status":"COMPLETED","conclusion":"{conclusion}","detailsUrl":"https://github.com/o/r/actions/runs/{run}/job/1"}}"#
+        )
+    };
+    world.gh_ok(&PrFacts {
+        state: "OPEN",
+        base: "dev",
+        head_oid: world.head.clone(),
+        checks: format!("[{},{}]", job(71, "FAILURE"), job(72, "SUCCESS")),
+    })?;
+    for (run, conclusion) in [(71, "cancelled"), (72, conclusion)] {
+        fs::write(
+            world.stub.join(format!("run-{run}.json")),
+            format!(
+                r#"{{"id":{run},"workflow_id":5,"head_sha":"{}","event":"pull_request","status":"completed","conclusion":"{conclusion}"}}"#,
+                world.head
+            ),
+        )?;
+    }
+    Ok(world)
+}
+
+#[test]
+fn merge_passes_over_a_cancelled_run_when_another_run_of_the_commit_is_green() -> TestResult {
+    let world = cancelled_run_world("cancelled-green", "success")?;
+    let out = world.merge(&world.repo);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(world.merge_log().contains("--match-head-commit"));
+    let rows = world.decisions()?;
+    let merge = rows
+        .iter()
+        .find(|row| row["rule"] == "merge-integration")
+        .ok_or("no merge row")?;
+    assert!(
+        merge["evidence"]
+            .as_array()
+            .is_some_and(|e| e.iter().any(|x| x == "superseded-run:71"))
+    );
+    Ok(())
+}
+
+#[test]
+fn merge_refuses_a_cancelled_run_when_the_other_run_failed() -> TestResult {
+    let world = cancelled_run_world("cancelled-red", "failure")?;
+    let out = world.merge(&world.repo);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("red-outside-known-reds"),
         "{}",
         stderr(&out)
     );
