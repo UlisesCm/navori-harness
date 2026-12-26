@@ -104,10 +104,14 @@ const managedFiles = execFileSync("git", ["ls-files", "--", ...MANAGED_ASSET_PAT
 // Whole-file ceilings plus one per discovered asset, taken from its block's row.
 const budgets = { ...DOC_BUDGETS };
 const unbudgeted = [];
+const repeated = [];
 const usedIds = new Set(UNSOURCED_BLOCK_IDS);
 for (const rel of [...managedFiles].sort()) {
   const id = managedBlockId(rel);
-  if (id !== undefined && Object.hasOwn(ceilings, id)) {
+  if (id !== undefined && usedIds.has(id)) {
+    // Two assets cannot share a row: the second would ship with a ceiling nobody gave it.
+    repeated.push(rel);
+  } else if (id !== undefined && Object.hasOwn(ceilings, id)) {
     budgets[rel] = ceilings[id];
     usedIds.add(id);
   } else {
@@ -161,6 +165,14 @@ if (orphanRows.length > 0) {
     console.error(
       `    ${id} (renamed, deleted or not yet added to git? update CEILINGS in ${CEILINGS_SOURCE})`,
     );
+  }
+  process.exit(1);
+}
+
+if (repeated.length > 0) {
+  console.error(`✗ doc budgets: ${repeated.length} managed file(s) repeat a block id:`);
+  for (const rel of repeated) {
+    console.error(`    ${rel} ("${managedBlockId(rel)}" is already taken: rename the file)`);
   }
   process.exit(1);
 }

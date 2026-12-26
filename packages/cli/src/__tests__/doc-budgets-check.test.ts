@@ -283,6 +283,19 @@ describe("check-doc-budgets (#815)", () => {
     );
   });
 
+  // A new asset must not inherit the ceiling of a block that already has its id (#2207).
+  it.each(["foo", "navori-agents"])("fails when an asset repeats the block id %s", (id) => {
+    const asset = `packages/plugins/demo/managed/${id}.md`;
+    const repo = seedRepo(
+      { "CLAUDE.md": 10, "packages/core/core-assets/managed/foo.md": 10 },
+      { [asset]: "delta\n" },
+    );
+    const result = run([], repo);
+    expect(result.status).toBe(1);
+    expect(result.combined).toContain("repeat a block id");
+    expect(result.combined).toContain(`${asset} ("${id}" is already taken`);
+  });
+
   it("fails when a preset stack.md is missing from the budgets module", () => {
     const repo = seedRepo(
       { "CLAUDE.md": 10, "packages/core/core-assets/managed/foo.md": 10 },
