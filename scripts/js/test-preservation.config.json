@@ -3503,6 +3503,21 @@
         "packages/cli/src/lib/primitives/__tests__/shell-escape.test.ts",
         "packages/cli/src/lib/render/__tests__/frontmatter.test.ts"
       ]
+    },
+    {
+      "reason": "Migration tooling with no live consumer: `scripts/js/legacy-cut-replay.mjs` (replay of real repos before the legacy cut) and `scripts/js/rust-sync-age.mjs` (age of dev commits not merged into the closed migration/rust branch) are deleted with their tests.",
+      "paths": [
+        "packages/cli/src/__tests__/legacy-cut-replay.test.ts",
+        "packages/cli/src/__tests__/rust-sync-age.test.ts"
+      ],
+      "noRust": "One-off migration scripts, retired and not ported: the legacy cut is done and the migration/rust branch is closed.",
+      "uncovered": [
+        "R23"
+      ],
+      "wasInCi": [
+        "packages/cli/src/__tests__/legacy-cut-replay.test.ts",
+        "packages/cli/src/__tests__/rust-sync-age.test.ts"
+      ]
     }
   ],
   "retiredOracleCases": [
