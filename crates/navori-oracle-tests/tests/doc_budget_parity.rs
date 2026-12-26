@@ -1,57 +1,28 @@
-//! `navori_core::render::doc_budget` against `lib/assets/doc-budgets.ts` and
-//! `lib/diagnose/health.ts` (spec 0058 M8): the ceiling tables are the TS's, and
-//! `measureDocBudget` agrees on documents of budgeted, computed and unknown blocks, nested
-//! blocks, list rows and Unicode whitespace.
+//! `navori_core::render::doc_budget` against `lib/diagnose/health.ts` (spec 0058 M8):
+//! `measureDocBudget` agrees on the managed and unbudgeted words of documents with budgeted,
+//! computed and unknown blocks, nested blocks, list rows and Unicode whitespace. The ceiling
+//! values are Rust's alone, so `ceiling` and `overBy` are not compared with the pinned TS.
 
 mod support;
 
-use navori_core::render::doc_budget::{CEILINGS, COMPUTED, measure_doc_budget};
+use navori_core::render::doc_budget::measure_doc_budget;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
-use serde_json::{Value, json};
+use serde_json::json;
 use support::{Shared, cli_module};
 
 fn prelude() -> String {
     format!(
-        "const b = await import({:?});\nconst h = await import({:?});",
-        cli_module("lib/assets/doc-budgets.ts"),
+        "const h = await import({:?});",
         cli_module("lib/diagnose/health.ts"),
     )
 }
 
 static NODE: Shared = Shared::new(
     prelude,
-    "if (request.op === 'tables') return { ceilings: b.managedBlockCeilings(), computed: b.COMPUTED_BLOCK_FORMULAS };\n\
-     const m = h.measureDocBudget(request.content);\n\
-     return [m.managedWords, m.unbudgetedWords, m.ceiling, m.overBy];",
+    "const m = h.measureDocBudget(request.content);\n\
+     return [m.managedWords, m.unbudgetedWords];",
 );
-
-/// The Rust tables equal `managedBlockCeilings()` and `COMPUTED_BLOCK_FORMULAS`.
-#[test]
-fn ceiling_tables_match_the_ts() -> Result<(), String> {
-    let ts = NODE.ask(&json!({ "op": "tables" }))?;
-    let ceilings: serde_json::Map<String, Value> = CEILINGS
-        .iter()
-        .map(|(id, c)| ((*id).to_owned(), json!(c)))
-        .collect();
-    let computed: serde_json::Map<String, Value> = COMPUTED
-        .iter()
-        .map(|(id, base, per_row)| ((*id).to_owned(), json!({ "base": base, "perRow": per_row })))
-        .collect();
-    if ts["ceilings"] != Value::Object(ceilings) {
-        return Err(format!(
-            "CEILINGS drifted; managedBlockCeilings() is {}",
-            ts["ceilings"]
-        ));
-    }
-    if ts["computed"] != Value::Object(computed) {
-        return Err(format!(
-            "COMPUTED drifted; COMPUTED_BLOCK_FORMULAS is {}",
-            ts["computed"]
-        ));
-    }
-    Ok(())
-}
 
 fn word() -> BoxedStrategy<String> {
     prop::sample::select(vec![
@@ -120,7 +91,7 @@ proptest! {
         let rust = measure_doc_budget(&content);
         prop_assert_eq!(
             ts,
-            json!([rust.managed_words, rust.unbudgeted_words, rust.ceiling, rust.over_by]),
+            json!([rust.managed_words, rust.unbudgeted_words]),
             "{}",
             content
         );

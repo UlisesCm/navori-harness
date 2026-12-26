@@ -1,15 +1,17 @@
 /**
  * Word ceilings for the always-on prose navori ships (#815, #908, #917).
  *
- * Every file listed here renders into a session's resident context, so an
+ * Every budgeted file renders into a session's resident context, so an
  * unbounded one grows by accretion: a session that learns something appends,
  * and none of them prune. `packages/cli/scripts/check-doc-budgets.mjs` fails
  * the gate when one exceeds its ceiling, when a budgeted file disappears, or
  * when a managed asset ships with no ceiling at all.
  *
- * Repo tooling, run with Node's type stripping. The product's copy of the
- * managed-block ceilings is `CEILINGS` in `crates/navori-core/src/render/doc_budget.rs`,
- * which `render --apply` and `doctor` read; a ceiling change updates both tables.
+ * Repo tooling, run with Node's type stripping. This module holds only the
+ * whole-file ceilings the gate alone reads. The managed-block ceilings live in
+ * `CEILINGS` of `crates/navori-core/src/render/doc_budget.rs`, which
+ * `render --apply` and `doctor` compile in and the gate parses as text
+ * (`parseCeilingTable`).
  */
 
 /** Navori markers (`navori:if`, `navori:managed`, their closers): render syntax, not prose. */
@@ -66,11 +68,10 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   "CLAUDE.md": 1744,
   // #930 — the prose surface self-hosted at this repo's root. Like `CLAUDE.md`
   // above, it is a RENDERED file, not a source asset, so it matches no
-  // `MANAGED_ASSET_PATHSPECS` glob and is listed here explicitly. It
-  // used to share its value with `PROSE_WRAPPER_CEILINGS["navori-agents"]` (this file, below),
-  // which measures the `navori-agents` BLOCK alone for `doctor`'s per-repo report; this one
-  // measures the WHOLE file for navori's own hard gate. Since spec 0064 they differ (see the
-  // Spec 0064 line just above the entry).
+  // `MANAGED_ASSET_PATHSPECS` glob and is listed here explicitly. The `navori-agents` row of
+  // the Rust table measures that BLOCK alone for `doctor`'s per-repo report; this one measures
+  // the WHOLE file for navori's own hard gate. Since spec 0064 they differ (see the Spec 0064
+  // line just above the entry).
   // spec 0032 (#1011), lote 4/T12: turning this repo's own `harness.planTiers`
   // on (R31) renders the `planificacion` block and the always-on architect
   // paragraph into `AGENTS.md` for the first time here, landing at 4471 words
@@ -87,72 +88,6 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   // spec 0081: engram write line, 1406 measured → ceil(1406 × 1.10).
   // #2128: the repo declares `autonomy`, so render adds the autonomy section, 1682 measured → ceil(1682 × 1.05).
   ".pi/navori/orchestrator.md": 1767,
-
-  // Core managed blocks — auto-discovered from `core-assets/managed/`.
-  // Entries recalibrated in #955 carry `// <measured> → <headroom>` at ×1.10.
-  // Rendered only by the native CLI (spec 0073 E4); same ceiling as `render/doc_budget.rs`.
-  "packages/core/core-assets/managed/autonomia.md": 300, // 234 words at introduction; 294 with the #2132 batch bullet
-  "packages/core/core-assets/managed/arranque-sesion.md": 200, // 190 → ×1.05 (#1520: markers no longer counted)
-  // Spec 0064 PR 4a: what only Claude Code can act on, moved out of the shared blocks (139 measured → ×1.10).
-  "packages/core/core-assets/managed/claude-apendice.md": 153,
-  "packages/core/core-assets/managed/code-discovery-routing.md": 159, // 151 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/managed/codex-cross-review.md": 146, // 139 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/managed/formato-respuesta.md": 172, // 156 → ×1.10 (fixed Verificado / Supuesto fields)
-  "packages/core/core-assets/managed/idioma-rol.md": 134, // 127 → ×1.05 (#1520: markers no longer counted)
-  // #1273: the source carries both forms (Claude pointer + full text for the
-  // prose engines), so it measures more than any single render (268 measured).
-  "packages/core/core-assets/managed/intake-tickets.md": 272, // 259 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/managed/operaciones-seguras.md": 304, // 289 → ×1.05 (#1520: markers no longer counted)
-  // 1058 words → 5.1% headroom. The extra prose is Codex-only (`navori:if onCodex`
-  // alternatives); Claude's startup context is unchanged. Spec 0044 T10: the
-  // per-milestone cycle bullet; same floor recovered (1102 measured → 1161).
-  // Spec 0052 E1 M15 (R41): Codex note names the denying gate and one-at-a-time dispatch
-  // (1124 measured → ceil(1124 × 1.05) = 1181).
-  // #1331: Codex dispatch sessionId + residuals (1169 measured → ceil(1169 × 1.05) = 1228).
-  "packages/core/core-assets/managed/orquestacion.md": 885, // 804 x1.10 (0076: body-file en PR, nivel de ruta directa)
-  "packages/core/core-assets/managed/plan-maestro.md": 87, // 82 → ×1.05 (#1520: markers no longer counted)
-  // Spec 0032 (#1011): own small ceiling (design.md "Components" targets
-  // ~250 words) — the level table and the gate rule only, condition
-  // `harness.planTiers`. Calibrated like every other entry here (measured ×
-  // 1.10, not a bare 250): a brand-new budget follows this file's own
-  // recalibration rule from day one instead of starting one policy violation
-  // away from red.
-  // Spec 0044 T10: one line for the per-delivery workplan (269 measured → 284).
-  // Spec 0052 E1 M15 (R6, R38, R40, R41): plan precondition, no-inline-route rule, `spec:`
-  // opening, level-0 grammar with feature, the single two-rejections rule and the Codex
-  // gate text (371 measured → ceil(371 × 1.05) = 390).
-  // #1331: Codex dispatch sessionId + residuals (383 measured → ceil(383 × 1.05) = 403).
-  "packages/core/core-assets/managed/planificacion.md": 472, // 429 x1.10 (0076: nivel de ruta directa)
-
-  // Spec 0041 T14: the source carries both engine branches (`if-not onCodex` /
-  // `if onCodex`), so it measures more than any single render; the text
-  // rendered for Claude did not change. Raised just enough to recover the 5%
-  // headroom floor (208 measured → 219). Spec 0044 T10: the E/M/T delivery
-  // grammar replaces "batches of 1-3"; same floor recovered (219 measured → 231).
-  // #1273: Structure/Tracking sit in an `if-not onClaude` span and Claude gets
-  // its own one-line tracking rule, so the source grows (243 measured → 268).
-  "packages/core/core-assets/managed/sdd.md": 208, // 198 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/managed/tipado-fuerte.md": 42, // 40 → ×1.05 (#1520: markers no longer counted)
-
-  // Plugin managed blocks (#917). Measured / ceiling → headroom.
-  "packages/plugins/acli/managed/acli-protocol.md": 74, // 70 → ×1.05 (#1520: markers no longer counted)
-  "packages/plugins/codegraph/managed/codegraph-search-v2.md": 89, // 84 → ×1.05 (#1520: markers no longer counted)
-  "packages/plugins/tgrep/managed/tgrep-search-v2.md": 110, // 104 → ×1.05 (#1520: markers no longer counted)
-
-  // Preset `stack.md` blocks (#917). One renders per consumer, picked by preset.
-  "packages/core/core-assets/presets/astro/managed/stack.md": 56, // 53 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/background-worker/managed/stack.md": 270, // 257 → ×1.05 (spec 0075: names the `publish` skill)
-  "packages/core/core-assets/presets/bun-keystone/managed/stack.md": 241, // 229 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/express/managed/stack.md": 153, // 145 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/express-mongoose/managed/stack.md": 163, // 155 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/fastapi-python/managed/stack.md": 155, // 147 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/medusa/managed/stack.md": 67, // 63 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/monorepo-turbopnpm/managed/stack.md": 210, // 200 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/nestjs/managed/stack.md": 68, // 64 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/nextjs/managed/stack.md": 73, // 69 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/react-native-expo/managed/stack.md": 82, // 78 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/vite-react-ts/managed/stack.md": 221, // 210 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/vite-react-ts-mantine/managed/stack.md": 120, // 114 → ×1.05 (#1520: markers no longer counted)
 };
 
 /**
@@ -163,10 +98,65 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
  * config: `contexto-proyecto` measured 54 words in this repo and 335 in
  * `bonum-dashboard` (6.2x) purely because that repo declares more
  * `criticalAreas` — legitimate use of the tool, which a constant ceiling would
- * punish. `COMPUTED_BLOCK_FORMULAS` below carries the `base + k · rows` version
+ * punish. `COMPUTED` in `doc_budget.rs` carries the `base + k · rows` version
  * `doctor` reports against; nothing here fails a build over them.
  */
 export const COMPUTED_BLOCKS_WITHOUT_BUDGET = ["contexto-proyecto", "agentes-disponibles"] as const;
+
+/** The one file that holds the managed-block ceilings. */
+export const CEILINGS_SOURCE = "crates/navori-core/src/render/doc_budget.rs";
+
+/**
+ * Rows of `CEILINGS` with no source asset: the single wrapper block a prose
+ * engine renders everything into (#930).
+ */
+export const UNSOURCED_BLOCK_IDS: readonly string[] = ["navori-agents"];
+
+/** `packages/core/core-assets/presets/<preset>/managed/stack.md`. */
+const PRESET_STACK_RE = /^packages\/core\/core-assets\/presets\/([^/]+)\/managed\/stack\.md$/;
+/** Any other budgeted managed asset — its basename IS the block id. */
+const MANAGED_ASSET_RE = /\/managed\/([^/]+)\.md$/;
+
+/**
+ * The rendered block id of a managed asset path: its basename for core and
+ * plugin blocks, `stack-<preset>` for a preset's `stack.md`, which is how every
+ * `presets/*.json` declares it. Undefined for any other path.
+ */
+export function managedBlockId(path: string): string | undefined {
+  const preset = PRESET_STACK_RE.exec(path);
+  return preset ? `stack-${preset[1]}` : MANAGED_ASSET_RE.exec(path)?.[1];
+}
+
+const CEILINGS_TABLE_RE =
+  /^pub const CEILINGS: \[\(&str, usize\); (\d+)\] = \[\r?\n([\s\S]*?)^\];/m;
+const CEILING_ROW_RE = /^\s*\("([^"]+)",\s*(\d+)\),?\s*(?:\/\/.*)?$/;
+
+/**
+ * Block id → word ceiling, read from the `CEILINGS` table of a `doc_budget.rs`
+ * source. Fails closed: it throws when the table is missing, when an id repeats,
+ * or when the rows read differ from the array length its type declares, so a row
+ * written in a shape this parser does not know is never skipped in silence.
+ */
+export function parseCeilingTable(source: string): Record<string, number> {
+  const table = CEILINGS_TABLE_RE.exec(source);
+  if (!table) throw new Error(`no CEILINGS table found in ${CEILINGS_SOURCE}`);
+  const rows = new Map<string, number>();
+  for (const line of table[2]!.split(/\r?\n/)) {
+    const row = CEILING_ROW_RE.exec(line);
+    if (!row) continue;
+    const id = row[1]!;
+    if (rows.has(id)) throw new Error(`duplicate id "${id}" in CEILINGS of ${CEILINGS_SOURCE}`);
+    rows.set(id, Number(row[2]));
+  }
+  const declared = Number(table[1]);
+  if (rows.size !== declared) {
+    throw new Error(
+      `CEILINGS in ${CEILINGS_SOURCE} declares ${declared} rows but ${rows.size} were read: ` +
+        `write one ("id", words), row per line`,
+    );
+  }
+  return Object.fromEntries(rows);
+}
 
 /**
  * Where the gate auto-discovers managed assets that must carry a ceiling, as
@@ -289,108 +279,3 @@ export function simulateContextDelivery(
   return results;
 }
 
-/** A ceiling that cannot be a constant: `base + perRow · rows`. */
-export interface ComputedBlockFormula {
-  /** Heading, intro and the marker pair — everything that doesn't scale. */
-  base: number;
-  /** Ceiling per `- …` row of the rendered block. */
-  perRow: number;
-}
-
-/**
- * Ceilings for the two blocks navori COMPUTES from the consumer's config.
- *
- * The unit is a rendered ROW (`- …` line), which is countable from the file
- * alone — no config resolution, no guessing which knob produced which line.
- *
- * Calibrated GENEROUSLY on purpose (#917): this block reports what each config
- * entry COSTS, it does not punish a repo for using the tool. Every `k` sits
- * above the most expensive row navori can emit for that block, measured today:
- *
- * - `contexto-proyecto` — the priciest row is `migrationRow`, 42 (es) / 43 (en)
- *   words with one-word arguments (`i18n.ts`, `blocks.projectContext`), so `k`
- *   is that worst case plus room for the user's own words. Base is heading (4)
- *   + intro (12) + the marker pair (11, uncounted since #1520). `bonum-dashboard` renders 9 rows / 335
- *   words against a 435 ceiling — the case the user ruled LEGITIMATE, so the
- *   formula must not flag it.
- * - `agentes-disponibles` — 6 rows / 210 words in this repo, priciest row 37
- *   words. Renders to `.claude/context/`, which `doctor` REPORTS and does not
- *   cap (#919 owns that ceiling); the formula exists so the report can price an
- *   agent row there too.
- */
-export const COMPUTED_BLOCK_FORMULAS: Readonly<Record<string, ComputedBlockFormula>> = {
-  "contexto-proyecto": { base: 30, perRow: 45 },
-  "agentes-disponibles": { base: 60, perRow: 40 },
-};
-
-/** Ceiling for a computed block at `rows` rows, or null when it isn't one. */
-export function computedBlockCeiling(id: string, rows: number): number | null {
-  const formula = COMPUTED_BLOCK_FORMULAS[id];
-  return formula ? formula.base + formula.perRow * rows : null;
-}
-
-/** `packages/core/core-assets/presets/<preset>/managed/stack.md`. */
-const PRESET_STACK_RE = /^packages\/core\/core-assets\/presets\/([^/]+)\/managed\/stack\.md$/;
-/** Any other budgeted managed asset — its basename IS the block id. */
-const MANAGED_ASSET_RE = /\/managed\/([^/]+)\.md$/;
-
-/**
- * Ceiling for the SINGLE wrapper block a prose engine renders everything into
- * (#930). `codex` and `agents-md` both stamp `managedId: "navori-agents"`
- * (`engines/codex/index.ts`, `engines/agents-md/index.ts`) around the whole
- * body `renderProseFile` builds — core rule blocks, the active preset's stack,
- * the skills index, a short workflow summary, and (Codex only) plugin
- * sub-blocks. Unlike every entry in `DOC_BUDGETS`, this id has no source `.md`
- * asset to measure headroom against, and it CANNOT be keyed there: neither
- * `PRESET_STACK_RE` nor `MANAGED_ASSET_RE` below matches a bare `AGENTS.md`.
- *
- * `locateManagedBlocks` treats a managed body as OPAQUE (`marker.ts`'s
- * `proseLines` jumps a block's nested markers), so this wrapper is measured as
- * ONE block — no per-sub-block ceiling exists without migrating the file's
- * marker topology across every `agents-md`/`codex` repo in the registry
- * (`#930`'s "Approach B", deferred to a spec of its own). A FLAT ceiling here
- * is therefore an approximation: it cannot scale with a consumer's own
- * preset/plugin choices the way every other entry in this file does.
- *
- * It exists so the axis stops reading `ceiling 0` / `unbudgeted 100%` by
- * construction — informative for every OTHER repo's `doctor`
- * (`commands/doctor.ts`'s `scanDocBudget` never feeds `computeHealthVerdict`,
- * so it never fails their build). navori's own HARD gate for its self-hosted
- * `AGENTS.md` is a separate, simpler mechanism: the whole-file `"AGENTS.md"`
- * entry in `DOC_BUDGETS` above, checked by `check-doc-budgets.mjs`'s plain
- * per-path loop — same standing as `CLAUDE.md`. The two numbers are no longer
- * calibrated from the same measurement: this repo's `AGENTS.md` is now the
- * shared layer only (Pi carries the orchestrator layer in
- * `.pi/navori/orchestrator.md`, spec 0064), so its whole-file ceiling is far
- * below this wrapper's.
- *
- * The ceiling below was last measured at 2992 words for a Codex-written
- * `navori-agents` block (shared + orchestrator layers, plugin sub-blocks
- * included; #1520), with ~5% headroom. This repo no longer renders that shape,
- * so it cannot be re-measured here: recalibrate it from a Codex consumer.
- */
-export const PROSE_WRAPPER_CEILINGS: Readonly<Record<string, number>> = {
-  // #1273: re-measured at 3686 words after `gh-protocol` left Codex; ceil(3686 × 1.10).
-  // #1520: markers no longer counted; re-measured at 2992 words, ceil(2992 × 1.05).
-  "navori-agents": 3142,
-};
-
-/**
- * Ceiling per RENDERED managed-block id, derived from `DOC_BUDGETS` plus
- * `PROSE_WRAPPER_CEILINGS` — never a third table. The block id is the asset's
- * basename for core and plugin blocks (`operaciones-seguras.md` →
- * `operaciones-seguras`) and `stack-<preset>` for a preset's `stack.md`, which
- * is how every `presets/*.json` declares it.
- *
- * A source ceiling applies to its rendered block unchanged: `countWords` skips
- * the navori markers the render adds (#1520).
- */
-export function managedBlockCeilings(): Record<string, number> {
-  const out: Record<string, number> = { ...PROSE_WRAPPER_CEILINGS };
-  for (const [path, ceiling] of Object.entries(DOC_BUDGETS)) {
-    const preset = PRESET_STACK_RE.exec(path);
-    const id = preset ? `stack-${preset[1]}` : MANAGED_ASSET_RE.exec(path)?.[1];
-    if (id) out[id] = ceiling;
-  }
-  return out;
-}

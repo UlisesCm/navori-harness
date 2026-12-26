@@ -13,37 +13,55 @@ import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
+  CEILINGS_SOURCE,
   COMPUTED_BLOCKS_WITHOUT_BUDGET,
-  COMPUTED_BLOCK_FORMULAS,
   DOC_BUDGETS,
   MANAGED_ASSET_PATHSPECS,
-  PROSE_WRAPPER_CEILINGS,
   SESSION_CONTEXT_DELIVERY_BUDGET_CHARS,
-  computedBlockCeiling,
   countWords,
-  managedBlockCeilings,
+  managedBlockId,
+  parseCeilingTable,
   simulateContextDelivery,
 } from "../../scripts/doc-budgets.ts";
 
 /**
  * #815 — `pnpm check:doc-budgets` → `packages/cli/scripts/check-doc-budgets.mjs`.
  *
- * The script reads its ceilings from `scripts/doc-budgets.ts` (a path resolved
- * relative to itself, #917) and shells out to `git ls-files` in the real repo
- * (there is no `--cwd`/`--repo` override, unlike `check-render.mjs`), so these
- * tests run it against a throwaway REPO whose layout mimics the pieces it
- * reads: a git repo with a budgets module, a `CLAUDE.md`, and the managed
+ * The script reads the whole-file ceilings from `scripts/doc-budgets.ts` (a path
+ * resolved relative to itself, #917) and the managed-block ones from the Rust
+ * table, then shells out to `git ls-files` in the real repo (there is no
+ * `--cwd`/`--repo` override, unlike `check-render.mjs`), so these tests run it
+ * against a throwaway REPO whose layout mimics the pieces it reads: a git repo
+ * with a budgets module, a Rust ceiling table, a `CLAUDE.md` and the managed
  * trees it discovers — a copy of the real script per fixture, since the script
  * hardcodes its own `..`-relative REPO_ROOT from `import.meta.url`.
  *
- * The fixture's budgets module is a STUB, not the real one: the ceilings are
- * what each case is exercising. The real module is asserted directly in the
- * last describe block.
+ * The fixture's budgets module re-exports the real one, so the real parser runs,
+ * and overrides `DOC_BUDGETS`: the ceilings are what each case is exercising.
+ * The real tables are asserted directly in the last describe block.
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REAL_SCRIPT = resolve(__dirname, "..", "..", "scripts", "check-doc-budgets.mjs");
 const REPO_ROOT = resolve(__dirname, "..", "..", "..", "..");
+const REAL_MODULE_URL = new URL("../../scripts/doc-budgets.ts", import.meta.url).href;
+
+/** A Rust source holding a ceiling table shaped like `doc_budget.rs`. */
+function rustTable(ceilings: Record<string, number>, declared = Object.keys(ceilings).length) {
+  const rows = Object.entries(ceilings).map(([id, words]) => `    ("${id}", ${words}),`);
+  return [
+    `pub const CEILINGS: [(&str, usize); ${declared}] = [`,
+    "    // a comment line",
+    ...rows,
+    "];",
+    "",
+  ].join("\n");
+}
+
+/** The real repo's managed-block ceilings. */
+function realCeilings() {
+  return parseCeilingTable(readFileSync(join(REPO_ROOT, CEILINGS_SOURCE), "utf-8"));
+}
 
 interface RunResult {
   status: number;
@@ -64,7 +82,9 @@ let dirs: string[] = [];
 /**
  * Build a throwaway repo shaped like the pieces this script reads.
  *
- * `extraFiles` maps a repo-relative path to its content, for the cases that
+ * A managed asset path in `budgets` becomes a row of the fixture's Rust table
+ * (next to `navori-agents`, which has no source asset); any other path is a
+ * whole-file ceiling. `extraFiles` maps a repo-relative path to its content, for the cases that
  * need a plugin or preset asset on top of the baseline core block (#917).
  */
 function seedRepo(
@@ -77,46 +97,28 @@ function seedRepo(
   mkdirSync(join(repo, "packages/cli/scripts"), { recursive: true });
   mkdirSync(join(repo, "packages/core/core-assets/managed"), { recursive: true });
 
-  // The real script, copied verbatim so REPO_ROOT and its budgets-module import
-  // resolve inside the fixture instead of the real navori-harness checkout.
+  // The real script, copied verbatim so REPO_ROOT, its budgets-module import and
+  // its Rust table resolve inside the fixture instead of the real checkout.
   const scriptSrc = readFileSync(REAL_SCRIPT, "utf-8");
   writeFileSync(join(repo, "packages/cli/scripts/check-doc-budgets.mjs"), scriptSrc);
+
+  const wholeFiles: Record<string, number> = {};
+  const ceilings: Record<string, number> = { "navori-agents": 1 };
+  for (const [rel, ceiling] of Object.entries(budgets)) {
+    const id = managedBlockId(rel);
+    if (id === undefined) wholeFiles[rel] = ceiling;
+    else ceilings[id] = ceiling;
+  }
   writeFileSync(
     join(repo, "packages/cli/scripts/doc-budgets.ts"),
     [
-      `export const DOC_BUDGETS: Readonly<Record<string, number>> = ${JSON.stringify(budgets, null, 2)};`,
-      `export const COMPUTED_BLOCKS_WITHOUT_BUDGET = ${JSON.stringify(COMPUTED_BLOCKS_WITHOUT_BUDGET)} as const;`,
-      `export const MANAGED_ASSET_PATHSPECS: readonly string[] = ${JSON.stringify(MANAGED_ASSET_PATHSPECS)};`,
-      "export function countWords(body: string): number {",
-      '  const trimmed = body.replace(/<!--\\s*\\/?navori:[\\s\\S]*?-->/g, " ").trim();',
-      '  return trimmed === "" ? 0 : trimmed.split(/\\s+/).length;',
-      "}",
-      // #919 — mirrored inline rather than re-imported from the real module:
-      // this fixture already copies the SCRIPT verbatim (see the comment
-      // above this function), so this is the same strategy applied to its
-      // one other import — a drift here is caught by the tests below, not by
-      // trusting the copy.
-      `export const SESSION_CONTEXT_DELIVERY_BUDGET_CHARS = ${SESSION_CONTEXT_DELIVERY_BUDGET_CHARS};`,
-      "export function simulateContextDelivery(files: { path: string; chars: number }[], budgetChars: number) {",
-      "  let ctx = 0;",
-      "  const results = [];",
-      "  for (const file of files) {",
-      "    ctx += 1;",
-      "    const ctxCharsBefore = ctx;",
-      "    if (ctx + file.chars <= budgetChars) {",
-      '      results.push({ ...file, delivered: "inline", ctxCharsBefore });',
-      "      ctx += file.chars + 1;",
-      "    } else {",
-      "      const pointer = `[navori] '${file.path}' no cabe en el contexto de arranque (${file.chars} caracteres). LÉELO con Read antes de decidir cómo abordar la tarea: contiene doctrina que ninguna otra vía te entrega.`;",
-      '      results.push({ ...file, delivered: "pointer", ctxCharsBefore });',
-      "      ctx += pointer.length + 1;",
-      "    }",
-      "  }",
-      "  return results;",
-      "}",
+      `export * from ${JSON.stringify(REAL_MODULE_URL)};`,
+      `export const DOC_BUDGETS: Readonly<Record<string, number>> = ${JSON.stringify(wholeFiles)};`,
       "",
     ].join("\n"),
   );
+  mkdirSync(dirname(join(repo, CEILINGS_SOURCE)), { recursive: true });
+  writeFileSync(join(repo, CEILINGS_SOURCE), rustTable(ceilings));
 
   writeFileSync(join(repo, "CLAUDE.md"), "one two three four five\n");
   writeFileSync(join(repo, "packages/core/core-assets/managed/foo.md"), "alpha beta gamma\n");
@@ -175,9 +177,41 @@ describe("check-doc-budgets (#815)", () => {
     });
     const result = run([], repo);
     expect(result.status).toBe(1);
+    expect(result.combined).toContain("match no managed file");
+    expect(result.combined).toContain("ghost");
+    expect(result.combined).toContain(CEILINGS_SOURCE);
+    expect(result.combined).not.toContain("navori-agents");
+  });
+
+  it("fails when a whole-file entry no longer exists, naming the module to fix", () => {
+    const repo = seedRepo({
+      "CLAUDE.md": 10,
+      "AGENTS.md": 10,
+      "packages/core/core-assets/managed/foo.md": 10,
+    });
+    const result = run([], repo);
+    expect(result.status).toBe(1);
     expect(result.combined).toContain("no longer exist");
-    expect(result.combined).toContain("packages/core/core-assets/managed/ghost.md");
+    expect(result.combined).toContain("AGENTS.md");
     expect(result.combined).toContain("update packages/cli/scripts/doc-budgets.ts");
+  });
+
+  it("fails when a ceiling lowered in the Rust table no longer fits the asset", () => {
+    const repo = seedRepo({ "CLAUDE.md": 10 }, { [CEILINGS_SOURCE]: rustTable({ foo: 2 }) });
+    const result = run([], repo);
+    expect(result.status).toBe(1);
+    expect(result.combined).toContain(
+      "packages/core/core-assets/managed/foo.md: 3 words > 2 ceiling",
+    );
+    expect(result.combined).toContain(CEILINGS_SOURCE);
+  });
+
+  it("fails instead of reading in part a table that disagrees with its declared length", () => {
+    const repo = seedRepo({ "CLAUDE.md": 10 }, { [CEILINGS_SOURCE]: rustTable({ foo: 10 }, 2) });
+    const result = run([], repo);
+    expect(result.status).toBe(1);
+    expect(result.combined).toContain("declares 2 rows but 1 were read");
+    expect(result.combined).toContain(CEILINGS_SOURCE);
   });
 
   it("fails when a managed .md exists but is missing from the manifest", () => {
@@ -187,8 +221,9 @@ describe("check-doc-budgets (#815)", () => {
     });
     const result = run([], repo);
     expect(result.status).toBe(1);
-    expect(result.combined).toContain("missing from the manifest");
+    expect(result.combined).toContain("without a ceiling");
     expect(result.combined).toContain("packages/core/core-assets/managed/foo.md");
+    expect(result.combined).toContain(CEILINGS_SOURCE);
   });
 
   // #908 — the ≥5% headroom policy from #815 lived only in prose and eroded
@@ -241,9 +276,11 @@ describe("check-doc-budgets (#815)", () => {
     );
     const result = run([], repo);
     expect(result.status).toBe(1);
-    expect(result.combined).toContain("missing from the manifest");
+    expect(result.combined).toContain("without a ceiling");
     expect(result.combined).toContain(PLUGIN_ASSET);
-    expect(result.combined).toContain("add it to packages/cli/scripts/doc-budgets.ts");
+    expect(result.combined).toContain(
+      `add a "demo-protocol" row to CEILINGS in ${CEILINGS_SOURCE}`,
+    );
   });
 
   it("fails when a preset stack.md is missing from the budgets module", () => {
@@ -253,7 +290,7 @@ describe("check-doc-budgets (#815)", () => {
     );
     const result = run([], repo);
     expect(result.status).toBe(1);
-    expect(result.combined).toContain("missing from the manifest");
+    expect(result.combined).toContain("without a ceiling");
     expect(result.combined).toContain(PRESET_ASSET);
   });
 
@@ -388,17 +425,16 @@ describe("check-doc-budgets (#815)", () => {
 });
 
 /**
- * #917 — the ceilings are a library module, not a JSON under `scripts/`: npm
- * publishes `["dist", "README.md"]`, so a manifest there could never be read
- * by `doctor` inside a consumer repo (phase 2). These assert the module's own
- * contract, independent of the gate script.
+ * #917 — the ceilings live in source files, not a JSON under `scripts/`: the
+ * whole-file ones in the module, the managed-block ones in the Rust table it
+ * parses. These assert that contract, independent of the gate script.
  */
 describe("doc-budgets module (#917)", () => {
   it("is the single source of truth — the scripts/ manifest is gone", () => {
     expect(existsSync(join(REPO_ROOT, "packages/cli/scripts/doc-budgets.manifest.json"))).toBe(
       false,
     );
-    expect(Object.keys(DOC_BUDGETS).length).toBeGreaterThan(20);
+    expect(Object.keys(realCeilings()).length).toBeGreaterThan(20);
     expect(countWords("alpha beta gamma")).toBe(3);
     // #1520: render markers are not prose; other HTML comments still count.
     const open = '<!-- navori:managed id="x" hash="1" -->';
@@ -414,7 +450,7 @@ describe("doc-budgets module (#917)", () => {
       "agentes-disponibles",
     ]);
     for (const id of COMPUTED_BLOCKS_WITHOUT_BUDGET) {
-      expect(Object.keys(DOC_BUDGETS)).not.toContain(id);
+      expect(Object.keys(realCeilings())).not.toContain(id);
     }
   });
 
@@ -427,9 +463,10 @@ describe("doc-budgets module (#917)", () => {
       .filter(Boolean);
     expect(discovered.length).toBeGreaterThan(20);
 
+    const ceilings = realCeilings();
     const thin: string[] = [];
     for (const rel of discovered) {
-      const ceiling = DOC_BUDGETS[rel];
+      const ceiling = ceilings[managedBlockId(rel) ?? ""];
       expect(ceiling, `${rel} has no ceiling`).toBeDefined();
       const words = countWords(readFileSync(join(REPO_ROOT, rel), "utf-8"));
       // `ceiling` is defined per the assertion above; the guard is for the type.
@@ -439,44 +476,38 @@ describe("doc-budgets module (#917)", () => {
   });
 
   /**
-   * Phase 2 reads the ceilings by RENDERED BLOCK ID, and that mapping is
-   * derived from the same paths — never a second table to keep in sync. Preset
-   * blocks are the one non-obvious case: every `presets/*.json` declares its
-   * extra as `stack-<preset>`, not `stack`.
+   * The ceilings are keyed by RENDERED BLOCK ID. Preset blocks are the one
+   * non-obvious case: every `presets/*.json` declares its extra as
+   * `stack-<preset>`, not `stack`.
    */
   it("maps every ceiling onto the block id that renders it", () => {
-    const byId = managedBlockCeilings();
-    expect(byId["operaciones-seguras"]).toBe(
-      DOC_BUDGETS["packages/core/core-assets/managed/operaciones-seguras.md"],
+    expect(managedBlockId("packages/core/core-assets/managed/operaciones-seguras.md")).toBe(
+      "operaciones-seguras",
     );
-    expect(byId["tgrep-search-v2"]).toBe(
-      DOC_BUDGETS["packages/plugins/tgrep/managed/tgrep-search-v2.md"],
+    expect(managedBlockId("packages/plugins/tgrep/managed/tgrep-search-v2.md")).toBe(
+      "tgrep-search-v2",
     );
-    expect(byId["stack-vite-react-ts-mantine"]).toBe(
-      DOC_BUDGETS["packages/core/core-assets/presets/vite-react-ts-mantine/managed/stack.md"],
-    );
-    // `CLAUDE.md` is a FILE ceiling, not a block: it must not leak in as an id.
-    expect(byId["CLAUDE.md"]).toBeUndefined();
+    expect(
+      managedBlockId("packages/core/core-assets/presets/vite-react-ts-mantine/managed/stack.md"),
+    ).toBe("stack-vite-react-ts-mantine");
+    // `CLAUDE.md` is a FILE ceiling, not a block: it must not map to an id.
+    expect(managedBlockId("CLAUDE.md")).toBeUndefined();
   });
 
-  it("gives each computed block a formula, since it can have no constant", () => {
-    for (const id of COMPUTED_BLOCKS_WITHOUT_BUDGET) {
-      expect(COMPUTED_BLOCK_FORMULAS[id], `${id} has no formula`).toBeDefined();
-      expect(computedBlockCeiling(id, 0)).toBe(COMPUTED_BLOCK_FORMULAS[id]!.base);
-    }
-    expect(computedBlockCeiling("operaciones-seguras", 3)).toBeNull();
-  });
-
-  /**
-   * `bonum-dashboard` renders `contexto-proyecto` at 335 words over 9 rows, and
-   * the user ruled that LEGITIMATE use of `project.*`. The formula exists to
-   * price a config entry, not to punish one: if this ever fails, the `k` was
-   * tightened into a false positive against a real repo.
-   */
-  it("keeps the computed ceilings generous enough for real consumer configs", () => {
-    expect(computedBlockCeiling("contexto-proyecto", 9)!).toBeGreaterThan(335);
-    // This repo: 6 agent rows / 210 words measured.
-    expect(computedBlockCeiling("agentes-disponibles", 6)!).toBeGreaterThan(210);
+  it("reads rows past comments and fails on a duplicate id or a missing table", () => {
+    const source = [
+      "pub const CEILINGS: [(&str, usize); 2] = [",
+      '    // ("commented", 1),',
+      '    ("a", 1), // trailing reason',
+      "",
+      '    ("b", 22),',
+      "];",
+    ].join("\n");
+    expect(parseCeilingTable(source)).toEqual({ a: 1, b: 22 });
+    expect(() => parseCeilingTable(rustTable({ a: 1 }).replace("];", '    ("a", 2),\n];'))).toThrow(
+      'duplicate id "a"',
+    );
+    expect(() => parseCeilingTable("pub const OTHER: usize = 1;\n")).toThrow("no CEILINGS table");
   });
 
   /**
@@ -519,16 +550,5 @@ describe("doc-budgets module (#917)", () => {
     const words = countWords(readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf-8"));
     expect(words).toBeGreaterThan(0);
     expect((ceiling! - words) / words).toBeGreaterThanOrEqual(0.05);
-  });
-
-  /**
-   * `navori-agents` — the id BOTH `codex` and `agents-md` stamp around the
-   * whole prose body — is the one block id in `managedBlockCeilings()` with no
-   * source asset path behind it. Confirms it merges in as-is: the number is
-   * measured on the RENDERED file.
-   */
-  it("merges PROSE_WRAPPER_CEILINGS into managedBlockCeilings as-is", () => {
-    const byId = managedBlockCeilings();
-    expect(byId["navori-agents"]).toBe(PROSE_WRAPPER_CEILINGS["navori-agents"]);
   });
 });

@@ -4,11 +4,15 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  CEILINGS_SOURCE,
   COMPUTED_BLOCKS_WITHOUT_BUDGET,
   DOC_BUDGETS,
   MANAGED_ASSET_PATHSPECS,
   SESSION_CONTEXT_DELIVERY_BUDGET_CHARS,
+  UNSOURCED_BLOCK_IDS,
   countWords,
+  managedBlockId,
+  parseCeilingTable,
   simulateContextDelivery,
 } from "./doc-budgets.ts";
 
@@ -19,12 +23,11 @@ import {
  * into a session, so an unbounded one grows by accretion — a session that
  * learns something appends, and none of them prune.
  *
- * #917 — the ceilings moved from `doc-budgets.manifest.json` to
- * `scripts/doc-budgets.ts` (#2183, before that `src/lib/assets/doc-budgets.ts`), and `countWords` is imported from there
- * instead of duplicated here. Two reasons, in order: npm publishes only
- * `["dist", "README.md"]`, so `doctor` could never read a manifest under
- * `scripts/` in a consumer repo; and the duplicate word counter was a
- * knowingly-accepted drift risk. Node strips the types at import time (same
+ * The managed-block ceilings are read as text from `CEILINGS` in
+ * `crates/navori-core/src/render/doc_budget.rs`, the only copy (the binary
+ * compiles it in for `render` and `doctor`). The whole-file ceilings, which only
+ * this gate reads, and `countWords` come from `scripts/doc-budgets.ts`. Node
+ * strips the types at import time (same
  * pattern as `scripts/gen-schemas.mjs`), so this still runs with no build
  * step — `check:doc-budgets` keeps its zero build dependency.
  *
@@ -33,16 +36,17 @@ import {
  * `core-assets/managed/`, which left 18 static assets — the ones that vary
  * from consumer to consumer — with no ceiling at all.
  *
- * Three fail modes:
+ * Fail modes (besides a table that cannot be read whole, see `parseCeilingTable`):
  *  1. A budgeted file exceeds its ceiling.
- *  2. A budgeted file no longer exists — you cannot dodge the ceiling by
- *     renaming or deleting; update `scripts/doc-budgets.ts` in the SAME change.
- *  3. A discovered managed `.md` is missing from `DOC_BUDGETS` entirely.
+ *  2. A budgeted file, or the asset of a table row, no longer exists — you cannot
+ *     dodge the ceiling by renaming or deleting; update the ceiling in the SAME
+ *     change. `UNSOURCED_BLOCK_IDS` rows have no asset by design.
+ *  3. A discovered managed `.md` has no row in the table.
  *     Deliberate: an unbudgeted managed block is a ceiling nobody set, which
  *     is how a NEW block ships unchecked from day one. `CLAUDE.md` itself is
  *     not auto-discovered (it matches no pathspec) — it is listed explicitly.
  *
- * The three COMPUTED blocks (`COMPUTED_BLOCKS_WITHOUT_BUDGET`) are out of
+ * The COMPUTED blocks (`COMPUTED_BLOCKS_WITHOUT_BUDGET`) are out of
  * scope here by design: they have no source file to measure, and their size
  * scales with the consumer's own config. See that constant for the why.
  *
@@ -80,15 +84,15 @@ import {
  * loop below — no new machinery, no second script path. This script stays
  * intentionally light (no import beyond `doc-budgets.ts`, which is why it can
  * run with zero build step) — a heavier per-block measure of the same file is
- * what `doctor` reports informatively for every OTHER repo (`agentsMdCeiling`
- * in `commands/doctor.ts`, `PROSE_WRAPPER_CEILINGS` in `doc-budgets.ts`).
+ * what `doctor` reports informatively for every OTHER repo (the
+ * `navori-agents` row of the table).
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..", "..");
 const BUDGETS_MODULE = "packages/cli/scripts/doc-budgets.ts";
 
-const budgetedPaths = new Set(Object.keys(DOC_BUDGETS));
+const ceilings = parseCeilingTable(readFileSync(resolve(REPO_ROOT, CEILINGS_SOURCE), "utf-8"));
 
 const managedFiles = execFileSync("git", ["ls-files", "--", ...MANAGED_ASSET_PATHSPECS], {
   cwd: REPO_ROOT,
@@ -97,13 +101,29 @@ const managedFiles = execFileSync("git", ["ls-files", "--", ...MANAGED_ASSET_PAT
   .split("\n")
   .filter(Boolean);
 
-const unbudgeted = managedFiles.filter((rel) => !budgetedPaths.has(rel)).sort();
+// Whole-file ceilings plus one per discovered asset, taken from its block's row.
+const budgets = { ...DOC_BUDGETS };
+const unbudgeted = [];
+const usedIds = new Set(UNSOURCED_BLOCK_IDS);
+for (const rel of [...managedFiles].sort()) {
+  const id = managedBlockId(rel);
+  if (id !== undefined && Object.hasOwn(ceilings, id)) {
+    budgets[rel] = ceilings[id];
+    usedIds.add(id);
+  } else {
+    unbudgeted.push(rel);
+  }
+}
+const orphanRows = Object.keys(ceilings).filter((id) => !usedIds.has(id));
+
+/** The file that holds the ceiling of `rel`, so each message names what to edit. */
+const ceilingFile = (rel) => (managedBlockId(rel) ? CEILINGS_SOURCE : BUDGETS_MODULE);
 
 const rows = [];
 const overBudget = [];
 const missing = [];
 
-for (const [rel, ceiling] of Object.entries(DOC_BUDGETS)) {
+for (const [rel, ceiling] of Object.entries(budgets)) {
   const abs = resolve(REPO_ROOT, rel);
   if (!existsSync(abs)) {
     missing.push(rel);
@@ -130,15 +150,27 @@ if (listMode) {
 if (missing.length > 0) {
   console.error(`✗ doc budgets: ${missing.length} budgeted file(s) no longer exist:`);
   for (const rel of missing) {
-    console.error(`    ${rel} (renamed or deleted? update ${BUDGETS_MODULE} in the same change)`);
+    console.error(`    ${rel} (renamed or deleted? update ${ceilingFile(rel)} in the same change)`);
+  }
+  process.exit(1);
+}
+
+if (orphanRows.length > 0) {
+  console.error(`✗ doc budgets: ${orphanRows.length} ceiling row(s) match no managed file:`);
+  for (const id of orphanRows) {
+    console.error(
+      `    ${id} (renamed, deleted or not yet added to git? update CEILINGS in ${CEILINGS_SOURCE})`,
+    );
   }
   process.exit(1);
 }
 
 if (unbudgeted.length > 0) {
-  console.error(`✗ doc budgets: ${unbudgeted.length} managed file(s) missing from the manifest:`);
+  console.error(`✗ doc budgets: ${unbudgeted.length} managed file(s) without a ceiling:`);
   for (const rel of unbudgeted) {
-    console.error(`    ${rel} (add it to ${BUDGETS_MODULE} with a ceiling)`);
+    console.error(
+      `    ${rel} (add a "${managedBlockId(rel)}" row to CEILINGS in ${CEILINGS_SOURCE})`,
+    );
   }
   process.exit(1);
 }
@@ -146,7 +178,7 @@ if (unbudgeted.length > 0) {
 if (overBudget.length > 0) {
   console.error(`✗ doc budgets: ${overBudget.length} file(s) over their word ceiling:`);
   for (const { rel, words, ceiling } of overBudget) {
-    console.error(`    ${rel}: ${words} words > ${ceiling} ceiling`);
+    console.error(`    ${rel}: ${words} words > ${ceiling} ceiling (set in ${ceilingFile(rel)})`);
   }
   process.exit(1);
 }
