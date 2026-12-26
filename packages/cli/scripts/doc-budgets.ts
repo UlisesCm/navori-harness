@@ -130,32 +130,60 @@ export function managedBlockId(path: string): string | undefined {
 const CEILINGS_TABLE_RE =
   /^pub const CEILINGS: \[\(&str, usize\); (\d+)\] = \[\r?\n([\s\S]*?)^\];/m;
 const CEILING_ROW_RE = /^\s*\("([^"]+)",\s*(\d+)\),?\s*(?:\/\/.*)?$/;
+const COMPUTED_TABLE_RE =
+  /^pub const COMPUTED: \[\(&str, usize, usize\); (\d+)\] = \[\r?\n([\s\S]*?)^\];/m;
+const COMPUTED_ROW_RE = /^\s*\("([^"]+)",\s*(\d+),\s*(\d+)\),?\s*(?:\/\/.*)?$/;
 
 /**
- * Block id → word ceiling, read from the `CEILINGS` table of a `doc_budget.rs`
- * source. Fails closed: it throws when the table is missing, when an id repeats,
- * or when the rows read differ from the array length its type declares, so a row
- * written in a shape this parser does not know is never skipped in silence.
+ * The numbers of each row of one Rust table, by id. Fails closed: it throws when
+ * the table is missing, when an id repeats, or when the rows read differ from the
+ * array length its type declares, so a row written in a shape this parser does
+ * not know is never skipped in silence.
  */
-export function parseCeilingTable(source: string): Record<string, number> {
-  const table = CEILINGS_TABLE_RE.exec(source);
-  if (!table) throw new Error(`no CEILINGS table found in ${CEILINGS_SOURCE}`);
-  const rows = new Map<string, number>();
+function parseTable(
+  source: string,
+  name: string,
+  tableRe: RegExp,
+  rowRe: RegExp,
+): Map<string, number[]> {
+  const table = tableRe.exec(source);
+  if (!table) throw new Error(`no ${name} table found in ${CEILINGS_SOURCE}`);
+  const rows = new Map<string, number[]>();
   for (const line of table[2]!.split(/\r?\n/)) {
-    const row = CEILING_ROW_RE.exec(line);
+    const row = rowRe.exec(line);
     if (!row) continue;
     const id = row[1]!;
-    if (rows.has(id)) throw new Error(`duplicate id "${id}" in CEILINGS of ${CEILINGS_SOURCE}`);
-    rows.set(id, Number(row[2]));
+    if (rows.has(id)) throw new Error(`duplicate id "${id}" in ${name} of ${CEILINGS_SOURCE}`);
+    rows.set(id, row.slice(2).map(Number));
   }
   const declared = Number(table[1]);
   if (rows.size !== declared) {
     throw new Error(
-      `CEILINGS in ${CEILINGS_SOURCE} declares ${declared} rows but ${rows.size} were read: ` +
-        `write one ("id", words), row per line`,
+      `${name} in ${CEILINGS_SOURCE} declares ${declared} rows but ${rows.size} were read: ` +
+        `write one row per line, with plain numbers`,
     );
   }
-  return Object.fromEntries(rows);
+  return rows;
+}
+
+/** Block id → word ceiling, read from the `CEILINGS` table of a `doc_budget.rs` source. */
+export function parseCeilingTable(source: string): Record<string, number> {
+  const rows = parseTable(source, "CEILINGS", CEILINGS_TABLE_RE, CEILING_ROW_RE);
+  return Object.fromEntries([...rows].map(([id, [words]]) => [id, words!]));
+}
+
+/**
+ * Computed block id → its `base + perRow · rows` formula, read from the `COMPUTED`
+ * table of the same source. `scripts/js/frozen-ts.mjs` gives it to the oracle's
+ * reference; the gate caps no computed block.
+ */
+export function parseComputedTable(
+  source: string,
+): Record<string, { base: number; perRow: number }> {
+  const rows = parseTable(source, "COMPUTED", COMPUTED_TABLE_RE, COMPUTED_ROW_RE);
+  return Object.fromEntries(
+    [...rows].map(([id, [base, perRow]]) => [id, { base: base!, perRow: perRow! }]),
+  );
 }
 
 /**
@@ -278,4 +306,3 @@ export function simulateContextDelivery(
   }
   return results;
 }
-

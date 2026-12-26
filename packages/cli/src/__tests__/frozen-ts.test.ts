@@ -41,6 +41,8 @@ interface Frozen {
   validatePatch: (decl: PatchDeclaration, ctx: { pin: string; patch: string }) => string[];
   readPatch: (repo: string) => { decl: PatchDeclaration; patch: string; hash: string } | null;
   applyPatch: (root: string, patch: string) => void;
+  FROZEN_BUDGETS: string;
+  withCeilings: (pinned: string, rust: string) => string;
 }
 interface PatchDeclaration {
   pin: string;
@@ -268,12 +270,12 @@ function repoWithoutTs(): { repo: string; commit: string } {
   return { repo, commit };
 }
 
-describe("prepare", () => {
-  const bunVersion = (): string =>
-    spawnSync("bun", ["--version"], { encoding: "utf8" }).stdout.trim();
-  const stamp = (commit: string, extra: object = {}): string =>
-    `${JSON.stringify({ commit, bunVersion: bunVersion(), nodeMajor: Number(process.versions.node.split(".")[0]), ...extra })}\n`;
+const bunVersion = (): string =>
+  spawnSync("bun", ["--version"], { encoding: "utf8" }).stdout.trim();
+const stamp = (commit: string, extra: object = {}): string =>
+  `${JSON.stringify({ commit, bunVersion: bunVersion(), nodeMajor: Number(process.versions.node.split(".")[0]), ...extra })}\n`;
 
+describe("prepare", () => {
   it("fails naming the oracle-ref tag when the commit is in no remote", () => {
     const { repo } = repoWithoutTs();
     expect(() => frozen.prepare({ commit: sha("a"), dir: tmp(), repo })).toThrow(
@@ -356,6 +358,92 @@ describe("prepare", () => {
 
   it("rejects a value that is not a sha", () => {
     expect(() => frozen.prepare({ commit: "main", dir: tmp(), repo: tmp() })).toThrow(/40-hex/);
+  });
+});
+
+/** The Rust tables with one static row and one computed row. */
+const rustTables = (words: number): string =>
+  [
+    "pub const CEILINGS: [(&str, usize); 1] = [",
+    `    ("foo", ${words}),`,
+    "];",
+    "pub const COMPUTED: [(&str, usize, usize); 1] = [",
+    '    ("bar", 7, 9),',
+    "];",
+    "",
+  ].join("\n");
+
+/** The shape of the pin's budgets module that `withCeilings` rewrites. */
+const PINNED_BUDGETS = [
+  "export const COMPUTED_BLOCK_FORMULAS: Readonly<Record<string, Formula>> = {",
+  '  "bar": { base: 1, perRow: 2 },',
+  "};",
+  "export const KEPT = 1;",
+  "export function managedBlockCeilings(): Record<string, number> {",
+  "  const out: Record<string, number> = {};",
+  "  return out;",
+  "}",
+  "export const ALSO_KEPT = 2;",
+  "",
+].join("\n");
+
+describe("ceilings of the Rust tables (#2207)", () => {
+  it("replaces the pin's values and keeps the rest of the module", () => {
+    expect(frozen.withCeilings(PINNED_BUDGETS, rustTables(5))).toBe(
+      [
+        'export const COMPUTED_BLOCK_FORMULAS: Readonly<Record<string, Formula>> = {"bar":{"base":7,"perRow":9}};',
+        "export const KEPT = 1;",
+        "export function managedBlockCeilings(): Record<string, number> {",
+        '  return {"foo":5};',
+        "}",
+        "export const ALSO_KEPT = 2;",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("fails when either side lost its shape instead of keeping the pin's values", () => {
+    expect(() => frozen.withCeilings("export const KEPT = 1;\n", rustTables(5))).toThrow(
+      /does not match/,
+    );
+    expect(() => frozen.withCeilings(PINNED_BUDGETS, "")).toThrow(/no COMPUTED table/);
+  });
+
+  it("prepare rebuilds dist when a ceiling changes, and only then", () => {
+    const repo = fakeRepo();
+    write(join(repo, frozen.FROZEN_BUDGETS), PINNED_BUDGETS);
+    const commit = commitAll(repo);
+    const dir = tmp();
+    const root = join(dir, commit);
+    const cli = join(root, "packages", "cli");
+    write(join(root, ".ready"), stamp(commit));
+    write(join(cli, "scripts", "copy-assets.mjs"), "");
+    write(
+      join(cli, "package.json"),
+      JSON.stringify({
+        name: "navori",
+        version: "9.9.9",
+        scripts: { build: "node -e \"require('fs').appendFileSync('builds','x')\"" },
+      }),
+    );
+    write(join(root, frozen.FROZEN_BUDGETS), PINNED_BUDGETS);
+    const rust = join(repo, "crates", "navori-core", "src", "render", "doc_budget.rs");
+    const prepareWith = (words: number): { budgets: string; builds: string } => {
+      write(rust, rustTables(words));
+      frozen.prepare({ commit, dir, repo });
+      return {
+        budgets: readFileSync(join(root, frozen.FROZEN_BUDGETS), "utf8"),
+        builds: readFileSync(join(cli, "builds"), "utf8"),
+      };
+    };
+
+    const first = prepareWith(5);
+    expect(first.budgets).toContain('return {"foo":5};');
+    expect(first.builds).toBe("x");
+    expect(prepareWith(5)).toEqual(first);
+    const raised = prepareWith(6);
+    expect(raised.budgets).toContain('return {"foo":6};');
+    expect(raised.builds).toBe("xx");
   });
 });
 

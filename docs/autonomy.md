@@ -496,7 +496,7 @@ A skill file is removed only if it is still navori's unchanged copy. If the user
 stays and `render` prints a note naming it.
 
 The known divergence is `autonomia-block-and-director-skill` in `scripts/js/rust-oracle/divergences.json`:
-the pinned TS roster, asset table and ceilings have neither the block nor the skill.
+the pinned TS roster and asset table have neither the block nor the skill.
 
 ## Codex
 

@@ -4,6 +4,11 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  CEILINGS_SOURCE,
+  parseCeilingTable,
+  parseComputedTable,
+} from "../../packages/cli/scripts/doc-budgets.ts";
 import { workspaceVersion } from "./dist-assemble.mjs";
 import { isMain } from "./is-main.mjs";
 import { exitOnHelp } from "./script-help.mjs";
@@ -17,6 +22,8 @@ import { exitOnHelp } from "./script-help.mjs";
  * `crates/ported.json`) is overlaid from the working tree on every run, so the frozen code sees
  * exactly what the Rust binary embeds (`crates/navori-core/build.rs`) and an asset edit after the
  * pin is not a divergence. Deleting TS under `packages/cli/src` in dev never changes the reference.
+ * The word ceilings are data too: the pin carries its own copy, which gets the values of the Rust
+ * tables in `doc_budget.rs` (#2207).
  *
  * The one exception to "the code of the pin" is the declared patch
  * (`scripts/js/rust-oracle/frozen-ts.patch`, declared in `frozen-ts-patch.json`): a closed list of
@@ -172,6 +179,55 @@ export function overlay(root, repo = REPO_ROOT, commit = undefined) {
   run("node", ["scripts/copy-assets.mjs"], join(root, "packages", "cli"), true);
   writeFileSync(stampPath, hash);
   return true;
+}
+
+/** The module of the pin that holds its own copy of the word ceilings, relative to a repo root. */
+export const FROZEN_BUDGETS = "packages/cli/src/lib/assets/doc-budgets.ts";
+const FROZEN_COMPUTED_RE = /^(export const COMPUTED_BLOCK_FORMULAS: [^=]+= )\{[\s\S]*?^\};/m;
+const FROZEN_STATIC_RE =
+  /^(export function managedBlockCeilings\(\): Record<string, number> )\{[\s\S]*?^\}/m;
+
+/**
+ * The pin's budgets module with the ceilings of the Rust tables instead of its own. Only the values
+ * change: the frozen code still adds them up, compares them and reports them.
+ * @param {string} pinned source of {@link FROZEN_BUDGETS} at the pin
+ * @param {string} rust source of `CEILINGS_SOURCE`
+ * @returns {string}
+ * @throws {Error} when either side does not have the expected shape
+ */
+export function withCeilings(pinned, rust) {
+  for (const re of [FROZEN_COMPUTED_RE, FROZEN_STATIC_RE]) {
+    if (!re.test(pinned)) throw new Error(`${FROZEN_BUDGETS} of the pin does not match ${re}`);
+  }
+  const computed = JSON.stringify(parseComputedTable(rust));
+  const ceilings = JSON.stringify(parseCeilingTable(rust));
+  return pinned
+    .replace(FROZEN_COMPUTED_RE, (_, head) => `${head}${computed};`)
+    .replace(FROZEN_STATIC_RE, (_, head) => `${head}{\n  return ${ceilings};\n}`);
+}
+
+/**
+ * Gives the frozen tree the ceilings of `repo` and rebuilds its `dist`, which bundles them. A no-op
+ * when they did not change. A repo without the Rust tables (tests) keeps the tree as extracted.
+ * @param {string} root frozen tree
+ * @param {string} repo
+ * @param {string} commit the pinned commit the tree was built from
+ */
+function overlayCeilings(root, repo, commit) {
+  const rust = join(repo, CEILINGS_SOURCE);
+  if (!existsSync(rust)) return;
+  // From git, not from the tree, whose copy may already carry earlier ceilings.
+  ensureCommit(commit, repo);
+  const pinned = git(["show", `${commit}:${FROZEN_BUDGETS}`], repo);
+  if (pinned.status !== 0) throw new Error(`commit ${commit} has no ${FROZEN_BUDGETS}`);
+  const text = withCeilings(pinned.stdout, readFileSync(rust, "utf8"));
+  const stampPath = join(root, ".ceilings");
+  const hash = createHash("sha256").update(text).digest("hex");
+  if (existsSync(stampPath) && readFileSync(stampPath, "utf8") === hash) return;
+  writeFileSync(join(root, FROZEN_BUDGETS), text);
+  run("bun", ["run", "build"], join(root, "packages", "cli"), true);
+  // Stamped after the build, so an interrupted one is redone.
+  writeFileSync(stampPath, hash);
 }
 
 /**
@@ -381,6 +437,7 @@ export function prepare(opts = {}) {
     built = true;
   }
   overlay(root, repo, commit);
+  overlayCeilings(root, repo, commit);
   stampWorkspaceVersion(root, repo);
   const version = JSON.parse(readFileSync(join(root, "packages", "cli", "package.json"), "utf8")).version;
   return {
@@ -426,7 +483,7 @@ export function frozenStepEnv(prepareFn = prepare) {
 const USAGE = `usage: node scripts/js/frozen-ts.mjs [--commit <sha>] [--env]
   Prepares target/frozen-ts/<commit>/ (default: the pin of packaging/legacy.json): the TS of that
   commit, patched with scripts/js/rust-oracle/frozen-ts.patch when declared for it, built, with the
-  current assets and crates/ported.json overlaid.
+  current assets, crates/ported.json and word ceilings overlaid.
   --env   print NAVORI_FROZEN_TS and NAVORI_TS_CLI as KEY=VALUE lines (for $GITHUB_ENV / eval)
   Default output: JSON { root, commit, cli, src, version }.`;
 

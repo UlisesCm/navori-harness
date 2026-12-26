@@ -2886,7 +2886,12 @@ mod tests {
         assert_eq!(report.managed_words, Some(3));
         assert_eq!(report.own_words, Some(3));
         assert_eq!(report.unbudgeted_words, Some(1));
-        assert_eq!(report.ceiling, Some(42));
+        let ceiling = CEILINGS
+            .iter()
+            .find(|(id, _)| *id == "tipado-fuerte")
+            .map(|(_, words)| *words);
+        assert!(ceiling.is_some());
+        assert_eq!(report.ceiling, ceiling);
         assert_eq!(report.over_by, Some(0));
         assert_eq!(report.per_subagent_words, Some(6));
         assert_eq!(report.blocks.len(), 2);
