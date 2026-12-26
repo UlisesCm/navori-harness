@@ -34,6 +34,14 @@ fn computed_ceilings_scale_with_the_rows() {
 }
 
 #[test]
+fn only_top_level_list_lines_count_as_rows() {
+    for (id, base, per_row) in COMPUTED {
+        let measured = measure_doc_budget(&block(id, "- a\n  - nested\n-c\n* d\n- b"));
+        assert_eq!(measured.ceiling, base + per_row * 2, "{id}");
+    }
+}
+
+#[test]
 fn computed_ceilings_are_generous_enough_for_real_consumer_configs() {
     let project = measure_doc_budget(&block("contexto-proyecto", &rows(9)));
     assert!(project.ceiling > 335, "{}", project.ceiling);
