@@ -282,14 +282,9 @@ export const TRANSITIONAL_DELEGATION = {
   commands: [],
   // Batch C (plan-gate, general-purpose-confirm, session-start-context, model-advisor and
   // pii-egress-guard) left this list when #1811 activated it; subagent-stop-handoff, the last
-  // one, left with its activation (Ulises, 24 Nov). autonomy-guard (spec 0073 E2) ships in
-  // shadow and leaves this list when its activation PR merges.
-  hooks: [
-    {
-      hook: "autonomy-guard",
-      reason: "port nativo en sombra (spec 0073 E2); se activa tras el tráfico de sombra",
-    },
-  ],
+  // one, left with its activation (Ulises, 24 Nov), and autonomy-guard (spec 0073 E2) with its
+  // own. No hook is in shadow today.
+  hooks: [],
 };
 validateTransitional(TRANSITIONAL_DELEGATION);
 

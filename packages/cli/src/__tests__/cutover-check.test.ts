@@ -714,10 +714,10 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("la lista transitoria real lleva motivo en cada entrada, no repite la permanente y deja en sombra solo hooks de Claude", () => {
+  it("la lista transitoria real lleva motivo en cada entrada, no repite la permanente y no deja ningún hook en sombra", () => {
     const list = areas.TRANSITIONAL_DELEGATION;
     for (const entry of [...list.commands, ...list.hooks]) expect(entry.reason.trim()).not.toBe("");
-    expect(list.hooks.map((h) => h.hook).sort()).toEqual(["autonomy-guard"]);
+    expect(list.hooks).toEqual([]);
     expect(() =>
       areas.validateTransitional({
         commands: [{ path: ["master", "close"], reason: "r" }],

@@ -9,6 +9,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use navori_core::platform::os_str;
 use navori_hooks::hooks::autonomy_guard::{self as hook, Host};
 use navori_hooks::runner::{Evaluation, Failure};
 use navori_hooks::shell::prepare::{Limits, Request};
@@ -28,14 +29,14 @@ struct GitHost<'a> {
 }
 
 impl GitHost<'_> {
-    /// Trimmed stdout of `git args`, `None` when `git` is missing, fails or prints nothing.
-    fn git(&self, args: &[&str]) -> Option<String> {
+    /// Stdout of `git args` without its trailing line breaks, `None` when `git` is missing,
+    /// fails or prints nothing.
+    fn git_bytes(&self, args: &[OsString]) -> Option<Vec<u8>> {
         let program = self.git.as_ref()?;
         let env = subcommand::child_env(self.env, OsStr::new(self.pwd), None, program, &[]);
-        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let done = subcommand::run(&Call {
             program,
-            args: &args,
+            args,
             cwd: self.cwd,
             env: &env,
             input: Input::Bytes(&[]),
@@ -46,9 +47,47 @@ impl GitHost<'_> {
         if done.status != 0 {
             return None;
         }
-        let text = String::from_utf8(done.stdout).ok()?;
-        let text = text.trim_end_matches('\n').to_owned();
-        (!text.is_empty()).then_some(text)
+        let mut out = done.stdout;
+        while out.last() == Some(&b'\n') {
+            out.pop();
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// [`Self::git_bytes`] decoded lossily. The shell keeps the bytes, so a value that is not
+    /// UTF-8 stays a value that matches no rule: dropping it would turn an unfollowable
+    /// `push.default` or `remote.<name>.push` into "none set".
+    fn git(&self, args: &[&str]) -> Option<String> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        self.git_bytes(&args)
+            .map(|out| String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// The first `remote.<name>.push` of the remote `name`, given as the bytes of its key.
+    fn refspec(&self, name: &[u8]) -> Option<String> {
+        let key = [&b"remote."[..], name, b".push"].concat();
+        let args = ["config".into(), "--get-all".into(), os_str::from_bytes(key)];
+        let out = self.git_bytes(&args)?;
+        // `head -n 1`: a carriage return is part of the value.
+        out.split(|byte| *byte == b'\n')
+            .next()
+            .map(|first| String::from_utf8_lossy(first).into_owned())
+    }
+
+    /// The bytes of the upstream's remote `name`: one that went through the lossy decoding of
+    /// [`Self::upstream`] is read again, so that `git config` is asked for the real key.
+    fn upstream_remote_bytes(&self, name: &str) -> Vec<u8> {
+        let raw = name
+            .contains(char::REPLACEMENT_CHARACTER)
+            .then(|| {
+                let args = ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"];
+                let up = self.git_bytes(&args.map(OsString::from))?;
+                let end = up.iter().position(|byte| *byte == b'/')?;
+                up.get(..end).map(<[u8]>::to_vec)
+            })
+            .flatten()
+            .filter(|raw| String::from_utf8_lossy(raw) == name);
+        raw.unwrap_or_else(|| name.as_bytes().to_vec())
     }
 }
 
@@ -66,18 +105,31 @@ impl Host for GitHost<'_> {
     }
 
     fn remote_push(&self, remote: &str) -> Option<String> {
-        let text = self.git(&["config", "--get-all", &format!("remote.{remote}.push")])?;
-        text.lines().next().map(str::to_owned)
+        self.refspec(remote.as_bytes())
+    }
+
+    fn upstream_remote_push(&self, remote: &str) -> Option<String> {
+        self.refspec(&self.upstream_remote_bytes(remote))
     }
 
     fn config_text(&self) -> Option<String> {
-        let top = self.git(&["rev-parse", "--show-toplevel"])?;
-        fs::read_to_string(Path::new(&top).join("navori.config.json")).ok()
+        let top = self.git_bytes(&["rev-parse".into(), "--show-toplevel".into()])?;
+        // Lossy: one stray byte must not hide the integration branches.
+        let bytes = fs::read(checkout_config(top)).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn origin_url(&self) -> Option<String> {
-        self.git(&["remote", "get-url", "origin"])
+        // Strict, unlike the other facts: a lossy name would compare equal to one that holds
+        // U+FFFD. Unknown, every named repo asks, as the shell's byte comparison does.
+        let bytes = self.git_bytes(&["remote".into(), "get-url".into(), "origin".into()])?;
+        String::from_utf8(bytes).ok()
     }
+}
+
+/// The project config of the checkout at `toplevel`, as `git rev-parse` printed it.
+fn checkout_config(toplevel: Vec<u8>) -> PathBuf {
+    PathBuf::from(os_str::from_bytes(toplevel)).join("navori.config.json")
 }
 
 /// Registry adapter for autonomy-guard.
@@ -123,4 +175,18 @@ pub fn prepare<'a>(
             hook::evaluate_prepared(&prepared, payload, &host)
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    // The file systems of macOS refuse such a name, so the path is checked and not opened.
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_path_that_is_not_utf8_keeps_its_bytes() {
+        let path = super::checkout_config(b"/work/a\xffb".to_vec());
+        assert_eq!(
+            navori_core::platform::os_str::to_bytes(path.as_os_str()),
+            b"/work/a\xffb/navori.config.json"
+        );
+    }
 }

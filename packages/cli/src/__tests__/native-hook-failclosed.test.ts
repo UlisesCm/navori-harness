@@ -120,29 +120,31 @@ function harness(): RenderedHarness {
   return rendered;
 }
 
-let orchestrated: RenderedHarness | undefined;
 /**
  * The native-runtime wrapper the Rust render writes into the `engine` copy of a shipped hook with
- * this `gating` and `mode`, cut from the file between its start and end lines. Orchestrated
- * autonomy is on so the one shadow hook (`autonomy-guard`) is rendered too. Codex and Pi get the
- * same wrapper (only Claude's gating verdict differs, `native_safe_failure`), so a shape one of them
- * does not render (Pi ships no advisory hook, Codex no shadow one) is read from the other.
+ * this `gating`, cut from the file between its start and end lines. Codex and Pi get the same
+ * wrapper (only Claude's gating verdict differs, `native_safe_failure`), so a shape one of them
+ * does not render (Pi ships no advisory hook) is read from the other. No shipped hook is in
+ * shadow, so that variant is derived with the one edit the renderer makes for it: `--shadow`
+ * after the script argument.
  */
 function shippedWrapper(engine: NativeEngine, gating: boolean, mode: NativeHook["mode"]): string {
-  orchestrated ??= renderFresh({ ...CONFIG, autonomy: { mode: "orchestrated" } }, {});
   const sources: readonly NativeEngine[] =
     engine === "claude" ? ["claude"] : [engine, engine === "pi" ? "codex" : "pi"];
   for (const source of sources)
     for (const [hook, descriptor] of Object.entries(loadNativeHooks())) {
-      if (descriptor.gating !== gating || descriptor.mode !== mode) continue;
-      const path = orchestrated.path(targetsOf(hook)[source]);
+      if (descriptor.gating !== gating || descriptor.mode !== "active") continue;
+      const path = harness().path(targetsOf(hook)[source]);
       if (!existsSync(path)) continue;
       const found = /^# navori:native-runtime start\n[\s\S]*?\n# navori:native-runtime end$/m.exec(
         readFileSync(path, "utf8"),
       );
-      if (found !== null) return found[0];
+      if (found === null) continue;
+      if (mode === "active") return found[0];
+      expect(found[0]).toContain('--via-script "$0"');
+      return found[0].replace('--via-script "$0"', '--via-script "$0" --shadow');
     }
-  throw new Error(`no shipped ${mode} hook with gating=${String(gating)} renders for ${engine}`);
+  throw new Error(`no shipped hook with gating=${String(gating)} renders for ${engine}`);
 }
 
 /** The command a host runs for `hook` on `engine`, from the rendered registration; undefined when not rendered. */

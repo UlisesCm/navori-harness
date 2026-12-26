@@ -304,8 +304,8 @@ aparte; lo que dicen sobre comandos nativos y hooks describe el binario, y ning�
 - **Hooks nativos:** un hook de `ported.json` corre nativo solo donde `navori-rust` está en `PATH`;
   si no, corre el shell renderizado. `NAVORI_HOOK_IMPL=shell` fuerza el shell y
   `NAVORI_HOOK_IMPL=rust` fuerza la evaluación nativa, que falla en vez de diferir. El
-  journal de sombra ya no existe: `tools rust-shadow` y `.navori/state/rust-shadow/` se eliminaron. Solo
-  `autonomy-guard` sigue en `shadow`, donde decide el cuerpo shell y no se registra nada. Los hooks fallan
+  journal de sombra ya no existe: `tools rust-shadow` y `.navori/state/rust-shadow/` se eliminaron. Hoy
+  ningún hook está en `shadow`. Los hooks fallan
   cerrados: un caso no modelado o un fallo del hook pregunta solo en Claude Code con los modos `default`,
   `acceptEdits` y `auto`, y en otro caso bloquea con salida 2 (salida 1 en hooks informativos).
 - **Fuente de la extensión Pi:** `navori-rust` escribe `.pi/extensions/navori.ts` desde

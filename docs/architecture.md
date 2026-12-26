@@ -16,9 +16,8 @@
 - **The frozen TypeScript CLI** (its commit pinned in
   [packaging/legacy.json](../packaging/legacy.json)) no longer ships: it is the oracle's reference
   and supports the artifact suites. No command delegates to it:
-  `PERMANENT_DELEGATION` and `TRANSITIONAL_DELEGATION.commands` in
-  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) are empty. The one `TRANSITIONAL_DELEGATION.hooks`
-  entry, `autonomy-guard`, runs natively in shadow. The commands retired by the port are answered by
+  `PERMANENT_DELEGATION` and `TRANSITIONAL_DELEGATION` in
+  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) are empty. The commands retired by the port are answered by
   [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs), and their oracle cases sit in
   `retiredOracleCases` of [scripts/js/test-preservation.config.json](../scripts/js/test-preservation.config.json).
   `NAVORI_TS_CLI` is ignored silently.
@@ -50,8 +49,9 @@
   - **Language.** A bash that translates its messages is eligible. Native diagnostics are always in English.
     Such a host also gets the other safe failures of the native form, which can be stricter than the shell.
 
-  Only `autonomy-guard` still ships in `shadow`, the mode in which the call carries `--shadow`: the shell
-  body decides and nothing is recorded. The shadow journal under `.navori/state/rust-shadow/` and
+  No hook ships in `shadow` today, the mode in which the call carries `--shadow`: the shell body decides
+  and nothing is recorded. A hook therefore leaves `shadow` on evidence, not on traffic: corpus rows for
+  the repository facts and a hook-specific fuzz grammar, identical in both lanes. The shadow journal under `.navori/state/rust-shadow/` and
   `tools rust-shadow` are gone. `crates/ported.json` holds each hook's mode;
   `rust-manifest-check.mjs` validates every `shadow` → `active` change against an `activate` line in
   the append-only `crates/ported-history.jsonl`. Headers and hashes are regenerated with

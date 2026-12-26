@@ -312,8 +312,8 @@ impl World {
     }
 
     /// The registered `autonomy-guard.sh` fed one Bash call, from the main checkout: the shell
-    /// form (`NAVORI_HOOK_IMPL=shell`), which is what decides in production. Returns the exit
-    /// code and stdout plus stderr.
+    /// form (`NAVORI_HOOK_IMPL=shell`), which answers without the binary and on a deferral.
+    /// Returns the exit code and stdout plus stderr.
     fn guard(&self, command: &str) -> Result<(i32, String), Box<dyn Error>> {
         self.hook(command, false, false)
     }
@@ -735,7 +735,7 @@ fn a_subagent_cannot_write_the_directors_second_review() -> TestResult {
     Ok(())
 }
 
-// The native evaluation of the same hook (a shadow in production) answers the same.
+// The native evaluation of the same hook, which decides on eligible hosts, answers the same.
 #[test]
 fn the_native_hook_answers_like_the_shell_one() -> TestResult {
     let world = World::new("native")?;

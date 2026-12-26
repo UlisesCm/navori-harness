@@ -77,6 +77,11 @@ pub trait Host {
     fn push_default(&self) -> Option<String>;
     /// The first `git config --get-all remote.<name>.push` of the remote, `None` when none is set.
     fn remote_push(&self, remote: &str) -> Option<String>;
+    /// [`Self::remote_push`] for a remote named by [`Self::upstream`] instead of by the command:
+    /// a host whose answers are decoded may have to read that name again to find its key.
+    fn upstream_remote_push(&self, remote: &str) -> Option<String> {
+        self.remote_push(remote)
+    }
     /// The text of the project's `navori.config.json`, from the top of the checkout.
     fn config_text(&self) -> Option<String>;
     /// `git remote get-url origin`.
@@ -180,28 +185,26 @@ fn owner_name(url: &str, rules: &Rules) -> String {
 }
 
 /// The `integrationBranches` of the config text, read as the shell's sed and tr read it: the
-/// last occurrence, on the text with its line breaks removed, quotes and blanks dropped.
+/// last occurrence of the key that is followed by a closed array (sed backtracks past the other
+/// mentions), on the text with its line breaks removed, quotes and blanks dropped.
 fn integration_branches(config: &str) -> BTreeSet<String> {
     const KEY: &str = "\"integrationBranches\"";
+    // `[[:space:]]` once the line breaks are gone.
+    const BLANKS: [char; 4] = [' ', '\t', '\u{b}', '\u{c}'];
     let flat: String = config
         .chars()
         .filter(|c| !matches!(c, '\n' | '\r'))
         .collect();
-    let Some(at) = flat.rfind(KEY) else {
+    let array_after = |at: usize| {
+        let rest = flat[at + KEY.len()..].trim_start_matches(BLANKS);
+        let rest = rest.strip_prefix(':')?.trim_start_matches(BLANKS);
+        let rest = rest.strip_prefix('[')?;
+        rest.find(']').map(|end| &rest[..end])
+    };
+    let Some(array) = flat.rmatch_indices(KEY).find_map(|(at, _)| array_after(at)) else {
         return BTreeSet::new();
     };
-    let rest = flat[at + KEY.len()..].trim_start_matches([' ', '\t']);
-    let Some(rest) = rest.strip_prefix(':') else {
-        return BTreeSet::new();
-    };
-    let rest = rest.trim_start_matches([' ', '\t']);
-    let Some(rest) = rest.strip_prefix('[') else {
-        return BTreeSet::new();
-    };
-    let Some(end) = rest.find(']') else {
-        return BTreeSet::new();
-    };
-    rest[..end]
+    array
         .chars()
         .filter(|c| !matches!(c, '"' | ' ' | '\t'))
         .collect::<String>()
@@ -221,9 +224,10 @@ fn tokens(segment: &str) -> Vec<&str> {
 /// The branches a `git push` writes: `None` where one cannot be told.
 fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
     let all = tokens(segment);
-    let Some(at) = all.iter().position(|t| *t == "push") else {
-        return Vec::new();
-    };
+    // The push rule matches any `[[:space:]]`, tokens split on space and tab, so a segment may
+    // hold no `push` token. As in the shell, every token is then read for `-c`, none is a
+    // positional and the destination is the implicit one.
+    let at = all.iter().position(|t| *t == "push").unwrap_or(all.len());
     // A `-c push.*` or `-c remote.*` before the subcommand rewrites where the push goes.
     let mut unknown = false;
     let mut prev = "";
@@ -237,7 +241,7 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
     }
     let mut positional = Vec::new();
     let mut skip = false;
-    for token in &all[at + 1..] {
+    for token in all.get(at + 1..).unwrap_or_default() {
         if skip {
             skip = false;
         } else if matches!(
@@ -255,16 +259,18 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
     }
     let current = || host.current_branch().filter(|b| !b.is_empty());
     let implicit = || {
-        let remote = positional
-            .first()
-            .map(|r| (*r).to_owned())
-            .or_else(|| {
-                host.upstream()
-                    .and_then(|u| u.split_once('/').map(|(r, _)| r.to_owned()))
-            })
-            .filter(|r| !r.is_empty())
-            .unwrap_or_else(|| "origin".to_owned());
-        if host.remote_push(&remote).is_some_and(|p| !p.is_empty()) {
+        let refspec = match positional.first() {
+            Some(typed) => host.remote_push(typed),
+            None => match host
+                .upstream()
+                .and_then(|u| u.split_once('/').map(|(r, _)| r.to_owned()))
+                .filter(|r| !r.is_empty())
+            {
+                Some(upstream) => host.upstream_remote_push(&upstream),
+                None => host.remote_push("origin"),
+            },
+        };
+        if refspec.is_some_and(|p| !p.is_empty()) {
             return None;
         }
         match host.push_default().as_deref() {
@@ -290,7 +296,8 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
         let dst = reference.split_once(':').map_or(reference, |(_, d)| d);
         let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
         match dst {
-            "" => None,
+            // `?` is the shell's marker for an unknown destination, so a literal one asks too.
+            "" | "?" => None,
             "HEAD" | "@" => current(),
             other => Some(other.to_owned()),
         }

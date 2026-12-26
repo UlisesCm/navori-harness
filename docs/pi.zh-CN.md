@@ -217,7 +217,7 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 
 当 `navori.config.json` 中有 `autonomy` 键时（见[自主模式](autonomy.md)），Pi 会获得：
 
-- **`autonomy-guard`**：作用于 `bash`（`tool_call`、enforced、交互式、10 秒），仅在存在该键时注册。它以 shadow 模式发布：由 shell 形式决定。
+- **`autonomy-guard`**：作用于 `bash`（`tool_call`、enforced、交互式、10 秒），仅在存在该键时注册。在符合条件的主机上由原生形式决定，其他情况由 shell 形式决定。
 - **权限覆盖层的文件规则**（#1970）。仅在存在该键时注入扩展的通道会阻止对 `~/.navori/autonomy/**` 的 `write`/`edit`，并对 `.navori/flight-rules.json` 和 `navori.config.json` 要求操作者输入确认；子会话和无 UI 时确认会被拒绝。该通道按 Pi 的方式解析路径（`@`、`~`、`file://`、先处理 `..` 再跟随链接）。没有该键时，扩展逐字节不变。
 - **`mode: "orchestrated"` 时**，`.pi/navori/orchestrator.md` 中的 `autonomia` 块和 `director` 技能。导演通道基于文件：`navori director report` 写入，`navori director inbox` 读取；仅拉取，因此空闲的 Pi 会话不会被唤醒。
 - **`mode: "routine"`** 会被校验，但不授予超出 `off` 的任何权限：Spec 0065 中 Pi 的行为尚未交付。

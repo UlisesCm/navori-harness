@@ -150,7 +150,7 @@ node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target
   `render` 相同。
 - **原生 hook：** `ported.json` 中的 hook 仅在 `PATH` 中有 `navori-rust` 时以原生方式运行；否则运行
   渲染出的 shell。`NAVORI_HOOK_IMPL=shell` 强制使用 shell，`NAVORI_HOOK_IMPL=rust` 强制原生评估，
-  无法评估时直接失败而不是回退。shadow 日志已不存在：`tools rust-shadow` 与 `.navori/state/rust-shadow/` 均已移除。只有 `autonomy-guard` 仍在 shadow 中运行：由 shell 主体裁决，且不记录任何内容。钩子采用失败关闭：未建模的情形或钩子失败时，仅在 Claude Code 的 `default`、`acceptEdits` 和 `auto` 权限模式下询问，其他情况以退出码 2 阻止（建议性钩子为 1）。
+  无法评估时直接失败而不是回退。shadow 日志已不存在：`tools rust-shadow` 与 `.navori/state/rust-shadow/` 均已移除。目前没有钩子处于 shadow 模式。钩子采用失败关闭：未建模的情形或钩子失败时，仅在 Claude Code 的 `default`、`acceptEdits` 和 `auto` 权限模式下询问，其他情况以退出码 2 阻止（建议性钩子为 1）。
 - **Pi 扩展的源文件：** `navori-rust` 依据 `crates/navori-core/assets/pi/extension.ts.in`
   写出 `.pi/extensions/navori.ts`；该源文件由人工编辑，没有生成器。其语法由
   `crates/navori-oracle-tests/tests/pi_engine_parity.rs` 中的 `rendered_pi_extension_parses_as_typescript` 检查。
