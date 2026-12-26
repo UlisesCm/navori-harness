@@ -280,9 +280,8 @@ Codex gets no hook. Shell form: `packages/core/core-assets/hooks/autonomy-guard.
 `crates/navori-hooks/src/hooks/autonomy_guard/mod.rs`.
 
 It is `active` (`crates/ported.json`, `autonomy-guard`): **the native form decides on eligible hosts.**
-The shell form answers without the binary, when the native form defers (for example on Windows, with
-a bash that translates its messages, or when a host probe runs out of time) and under
-`NAVORI_HOOK_IMPL=shell`. Both implement the same classification and are compared on the same corpus
+The shell form answers without the binary, when the native form defers (for example on Windows, or
+when a host probe runs out of time) and under `NAVORI_HOOK_IMPL=shell`. Both implement the same classification and are compared on the same corpus
 (`packages/cli/src/__tests__/fixtures/hook-verdict-corpus/autonomy-guard.sh.jsonl`) and on a
 hook-specific fuzz (`scripts/js/hook-fuzz.mjs`).
 

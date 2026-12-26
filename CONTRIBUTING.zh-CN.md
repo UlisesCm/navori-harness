@@ -193,7 +193,7 @@ navori 注入的所有文案都留在每个会话的常驻上下文中，因此�
 | `.claude/context/*.md` | navori | **暂不设上限**（#919） | `navori doctor`（只报告） |
 | `AGENTS.md`（各 engine 的文案） | navori | **消费者侧不设上限**，按 host 上限报告；**本仓库根目录的 `AGENTS.md`：设上限**，整文件词数上限 | 根文件用 `bun run check:doc-budgets`；消费者用 `navori doctor`（达到 80% 后显示黄色警告） |
 
-仓库 gate 从 `packages/cli/scripts/doc-budgets.ts` 读取上限。`doctor` 和 `render` 从 `crates/navori-core/src/render/doc_budget.rs` 中的 `CEILINGS` 读取托管块的上限，这些值已编译进二进制文件；修改上限时，必须在同一改动中更新这两张表。政策是：每个上限都要比实测值至少高 **5%**，并且提出上调的改动必须说明理由。把上限设成刚好通过的数值，最终导致 `CLAUDE.md` 达到 2548/2550。
+托管块的上限只保存在 `crates/navori-core/src/render/doc_budget.rs` 的 `CEILINGS` 中：`doctor` 和 `render` 使用编译进二进制文件的值，仓库 gate 读取同一张表，因此修改上限只需改一处。`packages/cli/scripts/doc-budgets.ts` 只保存仅由 gate 读取的整文件上限。政策是：每个上限都要比实测值至少高 **5%**，并且提出上调的改动必须说明理由。把上限设成刚好通过的数值，最终导致 `CLAUDE.md` 达到 2548/2550。
 
 有三项决定可能不太直观：
 

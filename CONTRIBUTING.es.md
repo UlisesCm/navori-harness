@@ -354,9 +354,10 @@ y se tratan distinto a propósito.
 | `.claude/context/*.md` | navori | **No todavía** (#919) | `navori doctor` (reporta) |
 | `AGENTS.md` (engines prosa) | navori | **Consumidores: No**, se reporta contra el cap del host. **El `AGENTS.md` raíz de este repo: sí**, un techo de palabras por archivo completo | `bun run check:doc-budgets` para el archivo raíz; `navori doctor` (aviso amarillo desde el 80 %) para consumidores |
 
-El gate del repo lee sus techos de `packages/cli/scripts/doc-budgets.ts`. `doctor` y `render` leen los
-techos de los bloques managed de `CEILINGS`, en `crates/navori-core/src/render/doc_budget.rs`, compilados
-en el binario; un cambio de techo actualiza las dos tablas en el mismo cambio. Política: cada
+Los techos de los bloques managed viven solo en `CEILINGS`, en `crates/navori-core/src/render/doc_budget.rs`:
+`doctor` y `render` los llevan compilados y el gate del repo lee esa misma tabla, así que un techo se
+cambia en un solo lugar. `packages/cli/scripts/doc-budgets.ts` guarda solo los techos de archivo completo,
+que únicamente lee el gate. Política: cada
 techo carga **≥5 % de margen** sobre lo medido, y la subida se justifica en el cambio que la pide —
 poner el número exacto que pasa es cómo `CLAUDE.md` llegó a 2548/2550.
 

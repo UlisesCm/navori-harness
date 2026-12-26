@@ -1,27 +1,34 @@
-//! `measureDocBudget` (`lib/diagnose/health.ts`) over a rendered `CLAUDE.md` (spec 0058 M8): the
-//! words of its top-level managed blocks against the ceilings of `lib/assets/doc-budgets.ts`.
-//! `render --apply` warns when a render takes the file from within its budget to over it.
+//! `measureDocBudget` over a rendered `CLAUDE.md` (spec 0058 M8): the words of its top-level
+//! managed blocks against their ceilings. `render --apply` warns when a render takes the file from
+//! within its budget to over it.
 //!
-//! [`CEILINGS`] is `managedBlockCeilings()` and [`COMPUTED`] is `COMPUTED_BLOCK_FORMULAS`; the
-//! oracle test `doc_budget_parity.rs` fails when either drifts from the TS tables.
+//! [`CEILINGS`] and [`COMPUTED`] are the only copy of the ceilings. The repo gate
+//! (`packages/cli/scripts/doc-budgets.ts`) reads [`CEILINGS`] from this file as text: keep one
+//! `("id", words),` row per line. It fails when the rows it reads differ from the declared length.
+//!
+//! A ceiling keeps at least 5% headroom over the measured words; a recalibration leaves 10%
+//! (`ceil(words × 1.10)`, #955) and is paid for by trimming prose in the same change.
 
 use crate::integrity::is_js_whitespace;
 use crate::markers::{CommentStyle, locate_managed_blocks};
 
-/// `managedBlockCeilings()`: rendered block id → word ceiling, markers included.
+/// Rendered block id → word ceiling; navori markers are not words.
 pub const CEILINGS: [(&str, usize); 31] = [
+    // The single wrapper block a prose engine renders everything into (#930): a flat approximation,
+    // measured on a Codex consumer (2992 words × 1.05). This repo cannot re-measure it.
     ("navori-agents", 3142),
     ("arranque-sesion", 200),
-    // Spec 0073 E4: the TS table has it too (`doc-budgets.ts`, 300).
     ("autonomia", 300),
+    // Claude-only text moved out of the shared blocks (spec 0064).
     ("claude-apendice", 153),
     ("code-discovery-routing", 159),
     ("codex-cross-review", 146),
     ("formato-respuesta", 172),
     ("idioma-rol", 134),
+    // The source carries both forms (Claude pointer, full text for prose engines): it measures
+    // more than any single render (#1273). Same for `sdd`, with both engine branches.
     ("intake-tickets", 272),
     ("operaciones-seguras", 304),
-    // 670 words measured → ×1.10 (#1945: wall-clock rules), as in the TS table.
     ("orquestacion", 885),
     ("plan-maestro", 87),
     ("planificacion", 472),
@@ -45,7 +52,9 @@ pub const CEILINGS: [(&str, usize); 31] = [
     ("stack-vite-react-ts-mantine", 120),
 ];
 
-/// `COMPUTED_BLOCK_FORMULAS`: block id → (`base`, `perRow`).
+/// Blocks computed from the consumer's config: block id → (`base`, `per_row`), per `- ` row.
+/// Generous on purpose (#917): it prices a config entry and does not punish a repo for using it
+/// (9 rows / 335 words of `contexto-proyecto` in a real consumer are legitimate).
 pub const COMPUTED: [(&str, usize, usize); 2] = [
     ("contexto-proyecto", 30, 45),
     ("agentes-disponibles", 60, 40),

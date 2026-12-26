@@ -1436,6 +1436,18 @@
         {
           "title": "ships the ceilings inside the published bundle",
           "reason": "Wave 4 of the TypeScript retirement: the case asserted that `dist/index.js` carries the doc-budget ceilings because `doctor` and `render` imported them; both commands left the TypeScript, so the bundle no longer includes them. The Rust binary embeds and enforces the same ceilings (crates/navori-core/src/render/doc_budget.rs)."
+        },
+        {
+          "title": "gives each computed block a formula, since it can have no constant",
+          "reason": "The TS copy of the computed formulas is deleted: they live only in COMPUTED (crates/navori-core/src/render/doc_budget.rs). Moved to computed_ceilings_scale_with_the_rows in crates/navori-core/tests/doc_budget.rs."
+        },
+        {
+          "title": "keeps the computed ceilings generous enough for real consumer configs",
+          "reason": "The TS copy of the computed formulas is deleted. Moved to computed_ceilings_are_generous_enough_for_real_consumer_configs in crates/navori-core/tests/doc_budget.rs."
+        },
+        {
+          "title": "merges PROSE_WRAPPER_CEILINGS into managedBlockCeilings as-is",
+          "reason": "Both are deleted: `navori-agents` is a row of CEILINGS itself, so there is nothing to merge. Its ceiling is exercised by ceiling_sums_every_budgeted_block in crates/navori-core/tests/doc_budget.rs, and its missing source asset by the gate fixtures."
         }
       ]
     },
