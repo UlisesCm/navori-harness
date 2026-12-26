@@ -273,16 +273,18 @@ This is a seatbelt against skipping a step by accident, not a boundary.
   permission prompt is what stops it.
 - Rulesets and credentials are the real boundary.
 
-## Autonomy guard (E2, ships in shadow)
+## Autonomy guard (E2)
 
 Registered only when the key is present, and only in Claude Code and Pi (`autonomy_guard::ENGINES`).
 Codex gets no hook. Shell form: `packages/core/core-assets/hooks/autonomy-guard.sh`. Native form:
 `crates/navori-hooks/src/hooks/autonomy_guard/mod.rs`.
 
-It ships in `shadow` (`crates/ported.json`, `autonomy-guard`). **The shell form decides in production.**
-The native port implements the same classification and both are compared on the same corpus
-(`packages/cli/src/__tests__/fixtures/hook-verdict-corpus/autonomy-guard.sh.jsonl`), but it does not
-decide yet. Activating the native port is a later delivery, in E3 or E4.
+It is `active` (`crates/ported.json`, `autonomy-guard`): **the native form decides on eligible hosts.**
+The shell form answers without the binary, when the native form defers (for example on Windows, with
+a bash that translates its messages, or when a host probe runs out of time) and under
+`NAVORI_HOOK_IMPL=shell`. Both implement the same classification and are compared on the same corpus
+(`packages/cli/src/__tests__/fixtures/hook-verdict-corpus/autonomy-guard.sh.jsonl`) and on a
+hook-specific fuzz (`scripts/js/hook-fuzz.mjs`).
 
 Deny (exit 2, "do not retry"):
 

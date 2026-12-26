@@ -506,3 +506,83 @@ fn a_path_or_variable_program_word_does_not_bypass_merge_and_director() {
         assert_eq!(run(cmd, true, &repo("feature")), None, "{cmd}");
     }
 }
+
+/// The shell marks an unknown destination with `?`, so a literal one asks there too.
+#[test]
+fn a_literal_question_mark_destination_asks() {
+    for cmd in [
+        "git push origin ?",
+        "git push origin '?'",
+        "git push origin x:?",
+        "git push origin refs/heads/?",
+    ] {
+        expect(cmd, Some(("ask", "push-unknown-destination")));
+    }
+}
+
+/// The shell's sed backtracks to the last occurrence of the key that is followed by an array.
+#[test]
+fn a_later_mention_of_the_key_without_an_array_keeps_the_integration_branches() {
+    for config in [
+        r#"{"autonomy":{"integrationBranches":["dev"]},"note":"integrationBranches"}"#,
+        r#"{"autonomy":{"integrationBranches":["dev"]},"x":{"integrationBranches":null}}"#,
+        r#"{"autonomy":{"integrationBranches":["dev"]},"integrationBranches":["open""#,
+        "{\"autonomy\":{\"integrationBranches\"\u{b}:\u{c}[\"dev\"]}}",
+    ] {
+        let host = Repo {
+            config: Some(config),
+            ..repo("feature")
+        };
+        assert_eq!(
+            run("git push origin dev", false, &host),
+            Some(("ask", "push-integration")),
+            "{config}"
+        );
+    }
+}
+
+/// The push rule matches any `[[:space:]]`, but tokens split on space and tab only. With no
+/// `push` token the shell reads every token for `-c` and takes the implicit destination.
+#[test]
+fn unusual_whitespace_around_push_takes_the_implicit_destination() {
+    let blanks = [
+        ("\u{b}", Locale::C),
+        ("\u{c}", Locale::C),
+        ("\r", Locale::C),
+        ("\u{a0}", Locale::Utf8),
+        ("\u{2003}", Locale::Utf8),
+    ];
+    for (blank, locale) in blanks {
+        for (cmd, branch, want) in [
+            (
+                format!("git push{blank} origin x"),
+                "main",
+                Some(("deny", "push-main")),
+            ),
+            (
+                format!("git push{blank}origin x"),
+                "dev",
+                Some(("ask", "push-integration")),
+            ),
+            (
+                format!("git{blank}push origin x"),
+                "dev",
+                Some(("ask", "push-integration")),
+            ),
+            (format!("git push{blank}origin main"), "feature", None),
+            (
+                format!("git -c push.default=matching push{blank}origin"),
+                "feature",
+                Some(("ask", "push-unknown-destination")),
+            ),
+            (
+                format!("git push{blank} -c remote.origin.push=x"),
+                "feature",
+                Some(("ask", "push-unknown-destination")),
+            ),
+        ] {
+            let got = classify(&cmd, false, locale, &repo(branch)).map(|d| rule(&d));
+            assert_eq!(got.ok(), Some(want), "{cmd:?} on {branch}");
+        }
+    }
+}

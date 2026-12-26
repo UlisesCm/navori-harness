@@ -17,9 +17,8 @@
 - **El CLI de TypeScript congelado** (su commit fijado en
   [packaging/legacy.json](../packaging/legacy.json)) ya no se publica: es la referencia del oráculo
   y sostiene las suites de artefacto. Ningún comando se le delega: `PERMANENT_DELEGATION`
-  y `TRANSITIONAL_DELEGATION.commands` de [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) están
-  vacíos. La única entrada de `TRANSITIONAL_DELEGATION.hooks`, `autonomy-guard`, corre de forma nativa en
-  sombra. Los comandos retirados por el port los responde
+  y `TRANSITIONAL_DELEGATION` de [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) están
+  vacíos. Los comandos retirados por el port los responde
   [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs), y sus casos de oráculo están en
   `retiredOracleCases` de [scripts/js/test-preservation.config.json](../scripts/js/test-preservation.config.json).
   `NAVORI_TS_CLI` se ignora sin aviso.
@@ -53,8 +52,9 @@
   - **Idioma.** Un bash que traduce sus mensajes es elegible. Los diagnósticos nativos siempre salen en inglés.
     Ese equipo recibe también los demás fallos seguros de la forma nativa, que pueden ser más estrictos que el shell.
 
-  Solo `autonomy-guard` sigue en `shadow`, el modo en que la llamada lleva `--shadow`: decide el cuerpo shell
-  y no se registra nada. El journal de sombra en `.navori/state/rust-shadow/` y `tools rust-shadow` ya no
+  Hoy ningún hook está en `shadow`, el modo en que la llamada lleva `--shadow`: decide el cuerpo shell
+  y no se registra nada. Por eso un hook sale de `shadow` con evidencia, no con tráfico: casos del corpus
+  para los datos del repositorio y una gramática de fuzz propia, idénticos en las dos vías. El journal de sombra en `.navori/state/rust-shadow/` y `tools rust-shadow` ya no
   existen. `crates/ported.json` guarda el modo de cada hook;
   `rust-manifest-check.mjs` valida cada cambio de `shadow` a `active` contra una línea `activate` en
   `crates/ported-history.jsonl`, que es de solo agregar. Las cabeceras y los hashes se regeneran con
