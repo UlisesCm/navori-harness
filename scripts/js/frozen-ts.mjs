@@ -224,9 +224,11 @@ function overlayCeilings(root, repo, commit) {
   const stampPath = join(root, ".ceilings");
   const hash = createHash("sha256").update(text).digest("hex");
   if (existsSync(stampPath) && readFileSync(stampPath, "utf8") === hash) return;
+  // No stamp while the tree changes: a build that fails is redone, even if the ceilings go back to
+  // the values of the last stamp.
+  rmSync(stampPath, { force: true });
   writeFileSync(join(root, FROZEN_BUDGETS), text);
   run("bun", ["run", "build"], join(root, "packages", "cli"), true);
-  // Stamped after the build, so an interrupted one is redone.
   writeFileSync(stampPath, hash);
 }
 

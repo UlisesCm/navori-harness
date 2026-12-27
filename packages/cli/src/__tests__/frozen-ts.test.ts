@@ -423,7 +423,11 @@ describe("ceilings of the Rust tables (#2207)", () => {
       JSON.stringify({
         name: "navori",
         version: "9.9.9",
-        scripts: { build: "node -e \"require('fs').appendFileSync('builds','x')\"" },
+        // Fails while a `broken` file exists.
+        scripts: {
+          build:
+            "node -e \"const fs=require('fs');if(fs.existsSync('broken'))process.exit(1);fs.appendFileSync('builds','x')\"",
+        },
       }),
     );
     write(join(root, frozen.FROZEN_BUDGETS), PINNED_BUDGETS);
@@ -444,6 +448,14 @@ describe("ceilings of the Rust tables (#2207)", () => {
     const raised = prepareWith(6);
     expect(raised.budgets).toContain('return {"foo":6};');
     expect(raised.builds).toBe("xx");
+
+    // A failed build leaves no stamp: going back to the last good values builds again.
+    write(join(cli, "broken"), "");
+    expect(() => prepareWith(7)).toThrow();
+    rmSync(join(cli, "broken"));
+    const back = prepareWith(6);
+    expect(back.budgets).toContain('return {"foo":6};');
+    expect(back.builds).toBe("xxx");
   });
 });
 

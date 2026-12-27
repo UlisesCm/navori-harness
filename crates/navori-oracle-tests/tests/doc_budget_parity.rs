@@ -1,7 +1,7 @@
 //! `navori_core::render::doc_budget` against `lib/diagnose/health.ts` (spec 0058 M8):
-//! `measureDocBudget` agrees on the managed and unbudgeted words of documents with budgeted,
-//! computed and unknown blocks, nested blocks, list rows and Unicode whitespace. The ceiling
-//! values are Rust's alone, so `ceiling` and `overBy` are not compared with the pinned TS.
+//! `measureDocBudget` agrees on documents of budgeted, computed and unknown blocks, nested blocks,
+//! list rows and Unicode whitespace. The ceiling values are Rust's alone: `frozen-ts.mjs` gives
+//! them to the pinned TS, so what this compares is the arithmetic.
 
 mod support;
 
@@ -21,7 +21,7 @@ fn prelude() -> String {
 static NODE: Shared = Shared::new(
     prelude,
     "const m = h.measureDocBudget(request.content);\n\
-     return [m.managedWords, m.unbudgetedWords];",
+     return [m.managedWords, m.unbudgetedWords, m.ceiling, m.overBy];",
 );
 
 fn word() -> BoxedStrategy<String> {
@@ -91,7 +91,7 @@ proptest! {
         let rust = measure_doc_budget(&content);
         prop_assert_eq!(
             ts,
-            json!([rust.managed_words, rust.unbudgeted_words]),
+            json!([rust.managed_words, rust.unbudgeted_words, rust.ceiling, rust.over_by]),
             "{}",
             content
         );
