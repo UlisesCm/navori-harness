@@ -81,8 +81,9 @@ With `merge`, the work session delivers the PR ready, with a sealed review and i
 level 0/1 PR from the direct route qualifies once its background review is sealed. The session
 reports to the director, which runs its second review and merges with `navori merge` (see "Merge
 and director log, E3"). There is no merge without the director role.
-When no other director is live, the session that has the ready PR takes the role from the main checkout
-with `navori director status`; the second review is still mandatory.
+A session that works alone, with no other `director` session open, takes the role itself from the main
+checkout with `navori director status` and merges its own PR; the second review by a fresh `reviewer`
+is still mandatory (spec 0076 R4, decided 2026-12-29).
 
 ## Repo identity
 

@@ -431,7 +431,10 @@ pub fn check_role(role: &Role) -> Result<(), Refusal> {
     if !role.at_director_checkout {
         return Err(Refusal::new(
             Condition::Checkout,
-            format!("{}; ask the director to merge", who(role)),
+            format!(
+                "{}: run it there. If no other session is the director, `navori director status` in that checkout takes the role",
+                who(role)
+            ),
         ));
     }
     match &role.lease {
@@ -446,7 +449,7 @@ pub fn check_role(role: &Role) -> Result<(), Refusal> {
         LeaseOutcome::None => Err(Refusal::new(
             Condition::Lease,
             format!(
-                "{}: this session holds no live director lease and nobody else does; run `navori director status` here to take the role, then merge",
+                "{}: this session holds no live director lease. If no other session is the director, `navori director status` in that checkout takes the role",
                 who(role)
             ),
         )),

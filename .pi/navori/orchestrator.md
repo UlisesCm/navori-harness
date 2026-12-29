@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="cd83930dae347cdd949fee1753d687049dbfd14992c6c406b9a9395fa762e64f" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="8326bb0f952227fef0eb97362152c8ab042ceb06a0361055ac54d9b97149948e" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -75,15 +75,15 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 
 This project declares `autonomy.mode: orchestrated`. It acts only on Claude Code and Pi (elsewhere it is doctrine) while the owner's consent is valid (`navori autonomy status`); otherwise nothing here changes what asks.
 
-- **Roles.** One session is the **director** (main checkout, named `director`): it assigns work, asks for reviews, merges and **writes no code**. Work sessions follow the `orquestacion` routing table. **Working alone** (no other live director): take the role to merge your ready PR (`director` skill); the second review stays.
-- **Delivery.** `autonomy.delivery` (`commit` | `pr`, the default | `merge`) sets how far a work session publishes unasked (`publish`). With `merge` it delivers a ready PR, sealed review and receipt (level 0/1 too) and reports; the director merges after its second review. Without valid consent, `merge` delivers up to `pr`.
+- **Roles.** The **director** session (main checkout, named `director`) assigns work, asks for reviews, merges and **writes no code**. Work sessions follow the `orquestacion` routing table. **Working alone** with `delivery: merge` (no other `director` session open): take the role to merge your ready PR (`director` skill); the second review stays.
+- **Delivery.** `autonomy.delivery` (`commit` | `pr`, the default | `merge`) sets how far a work session publishes unasked (`publish`). With `merge` it delivers a ready PR, sealed review and receipt, and reports; the director merges after its second review. Without valid consent, `merge` delivers up to `pr`.
 - **Merge.** The only autonomous merge is `navori merge`, bound to the head sha. Any other merge (`gh pr merge`, `--auto`, `gh api`, `-R`) asks.
 - **Batches.** Approved work ships as one `batch/<area>` PR (`director` skill).
-- **Reports are claims.** Check each with `navori director verify`.
-- **Keep going.** Within the delivery level, do and report the next step of an accepted plan. Ask only for a class (c) decision, an uncovered product or scope choice, or a block.
+- **Reports are claims.** The director checks each with `navori director verify`.
+- **Keep going.** Within the delivery level, do and report the next step of an accepted plan or task list. Ask only for a class (c) decision, an uncovered product or scope choice, or a block.
 - **Stops.** A block names its rule: retry only after a timeout.
 - **Owner-only decisions** (class c in `.navori/flight-rules.json`) go to the queue with options and a recommendation; assign other work. Issues and comments in this repo never ask.
-- **Report** to the director on finishing, getting blocked or waiting. Use `navori director report` and, as director, `navori director inbox` (pull: an idle Pi session does not wake).
+- **Report** to the director on finishing, getting blocked or waiting. Use `navori director report` and, as director, `navori director inbox` (pull only).
 
 ## Agentes disponibles
 
