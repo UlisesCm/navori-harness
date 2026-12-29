@@ -104,6 +104,11 @@ beforeAll(() => {
     join(REAL_ROOT, "packages", "cli", "package.json"),
     join(root, "packages", "cli", "package.json"),
   );
+  // frozen-ts imports the parser of the word ceilings.
+  cpSync(
+    join(REAL_ROOT, "packages", "cli", "scripts", "doc-budgets.ts"),
+    join(root, "packages", "cli", "scripts", "doc-budgets.ts"),
+  );
   // post-cutover-check reads the manifest at module load (read-only), before its entry guard.
   mkdirSync(join(root, "crates"));
   cpSync(join(REAL_ROOT, "crates", "ported.json"), join(root, "crates", "ported.json"));
