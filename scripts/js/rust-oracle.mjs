@@ -41,9 +41,9 @@ import { compareDoctorJson } from "./rust-oracle/json-compare.mjs";
  *   node scripts/js/rust-oracle.mjs --self-check           TS against itself: proves the harness is deterministic
  *
  * The TS side is the FROZEN TS (`scripts/js/frozen-ts.mjs`): the code of the commit pinned in
- * `packaging/legacy.json`, built once into `target/frozen-ts/`, with the current assets and
- * `crates/ported.json` overlaid. `NAVORI_TS_CLI` overrides the dist. The checkout has no TS CLI
- * of its own any more, so the frozen tree is the only reference.
+ * `packaging/legacy.json`, built once into `target/frozen-ts/`, with the current assets,
+ * `crates/ported.json` and word ceilings overlaid. `NAVORI_TS_CLI` overrides the dist. The
+ * checkout has no TS CLI of its own any more, so the frozen tree is the only reference.
  *
  * Each case copies its fixture to ONE path (`<tmp>/w/repo`), runs the TS CLI, snapshots, wipes the
  * whole work dir, copies the fixture again to the SAME path and runs `navori-rust`. Path-derived

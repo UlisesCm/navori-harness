@@ -96,7 +96,7 @@ plane" no longer applies. These rules hold after the cutover:
 
 - **The TS in `packages/cli/src` is frozen.** The TS CLI entry, the dist build and the Pi generator are deleted. No product module remains: the asset suites read the assets through test helpers (`packages/cli/src/__tests__/helpers`) and repo tooling (`scripts/js`, `packages/cli/scripts`) (#2183). The Pi extension's single source is `crates/navori-core/assets/pi/extension.ts.in`. navori ends without TypeScript except that source (decided 2026-12-02); each deletion declares the tests it retires under `retired` in `scripts/js/test-preservation.config.json`.
 - **The TS oracle survives the deletion of dev TS.** It compares Rust against the TS of the pin in
-  `packaging/legacy.json`, with the current assets and `crates/ported.json` overlaid. Every post-pin
+  `packaging/legacy.json`, with the current assets, `crates/ported.json` and word ceilings (`doc_budget.rs`) overlaid. Every post-pin
   divergence is declared in `scripts/js/rust-oracle/divergences.json`, citing the PR that introduced
   it, with a Rust test or golden that covers it; the independent reviewer validates each entry. A
   stale or changed entry fails CI. The last legal pin is the parent of the first TS-deletion merge.
