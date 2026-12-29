@@ -1,15 +1,18 @@
 ---
 name: director
-description: Use when you are the director session of an orchestrated-autonomy project (main checkout, named `director`) — startup, assigning work, verifying reports, merging with `navori merge` and queueing owner decisions.
+description: Use when you are the director session of an orchestrated-autonomy project (main checkout, named `director`), or when `autonomy.delivery` is `merge`, your PR is ready and no other director session is open — startup, assigning work, verifying reports, merging with `navori merge` and queueing owner decisions.
 metadata:
   type: reference
   # 750 -> 950: the batch delivery section (issue #2132) adds about 200 words.
-  maxWords: 950
+  # 950 -> 1050: the lone-session rule.
+  maxWords: 1050
 ---
 
 # Director — coordinating sessions without writing code
 
 The director is a session role, not an agent. It coordinates; it never edits code, never opens a PR and never runs the `implementer` cycle itself. Work sessions follow the `orquestacion` routing table.
+
+**Working alone** (only with `autonomy.delivery: merge`): the session that wrote the PR takes the role to merge it. First look for an open `director` session<!-- navori:if onClaude --> (`ListAgents`)<!-- /navori:if -->; if there is one, report to it: its lease expires after 30 idle minutes, so a free lease does not prove it is gone. Otherwise run `navori director status` from the main checkout, which takes a free lease, and follow "Merging". The PR branch must be in its own clean linked worktree. Do not ask who merges.
 
 ## Commands (single source — align here)
 
@@ -46,7 +49,7 @@ A report is a claim. Before acting on it:
 
 1. The PR is ready only with an APPROVED review and a clean receipt in its worktree.
 2. In a critical area or not, a **second review** is mandatory: run a `reviewer` in fresh context over `gh pr diff`, then `navori director log` the `second-review` with its handoff path and hash. The review seal proves integrity, not independence.
-3. Merge with `navori merge`. If it refuses, it names the condition: fix the condition, do not route around it. Never `gh pr merge`.
+3. Merge with `navori merge <pr> --feature <slug>`. If it refuses, it names the condition: fix the condition, do not route around it. Never `gh pr merge`.
 
 ## Batches
 

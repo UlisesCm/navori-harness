@@ -7,7 +7,7 @@ metadata:
   maxWordsComposed: 1661
 ---
 
-<!-- navori:managed id="publish-base" hash="aa3f5fc6" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="publish-base" hash="936f598c" version="0.13.4" source="@navori/core" fmkeys="name,description,metadata" -->
 # publish — commit, PR and comments from the main session
 
 The main session publishes; there is no publisher agent. Never edit project code here.
@@ -18,7 +18,7 @@ The main session publishes; there is no publisher agent. Never edit project code
 
 - `commit`: stop after the commit; no push, no PR.
 - `pr` (default, also without the key): commit, push, draft PR, CI and review in the background, then ready.
-- `merge`: needs `autonomy.mode: orchestrated` with valid consent (`navori autonomy status`); without it, deliver up to `pr` and name what is missing. Deliver the PR ready with a sealed review and receipt, then report to the director, who merges with `navori merge` after its second review.
+- `merge`: needs `autonomy.mode: orchestrated` with valid consent (`navori autonomy status`); without it, deliver up to `pr` and name what is missing. Deliver the PR ready with a sealed review and receipt, then report to the director, who merges with `navori merge` after its second review. No other `director` session open: take the role yourself (`director` skill, Working alone).
 
 Up to the level, nothing asks. A failed condition stops delivery at the level reached and names it; no retry.
 
@@ -89,7 +89,7 @@ Foreign modified files are reported, never discarded. Never `--amend`, `reset`, 
 
 5. **Background, never blocking:** CI and, on the direct route, the `reviewer` over the delivered commit run while you take other work; never watch CI in the foreground.
 6. **Checks, read ONCE** when the wait ends: `gh pr checks <N> --json name,bucket,state,link,workflow`; `pending` → stay draft. `receipt ci`: `ok` → add `CI run <runId> attempt <runAttempt>` to the body; `refused` → run the full gate green first; `no-evidence` or `error` → stay draft and report.
-7. **Ready:** write the reviewer's verdict into the body file and run `gh pr edit <N> --body-file .navori/state/publish/pr-body.md` (never a comment). Then `gh pr ready <N>` only with no red check outside `knownReds` and no open high or critical finding; otherwise stay draft and say why (`fail` → `follow-up-prs`); never revert over a red check. Delivery `merge`: report to the director.
+7. **Ready:** write the reviewer's verdict into the body file and run `gh pr edit <N> --body-file .navori/state/publish/pr-body.md` (never a comment). Then `gh pr ready <N>` only with no red check outside `knownReds` and no open high or critical finding; otherwise stay draft and say why (`fail` → `follow-up-prs`); never revert over a red check. Delivery `merge`: report to the director, or take the role if you work alone.
 8. Close link, only if the body declares one: `gh pr view <N> --json closingIssuesReferences --jq '[.closingIssuesReferences[].number]'`; empty next to `Closes #<N>` → one line naming it, then stop.
 
 ## Body template
@@ -148,7 +148,7 @@ Report `worktree: none`, `worktree: <abs-path> — safe to remove (clean, pushed
 ## Hard rules
 
 - A stop report is the last action: no more investigating or `git`/`gh` after it.
-- Never write project files through Bash; never merge (`gh pr merge` asks; `merge` goes through the director) or approve the PR yourself — the work ends with the final stop.
+- Never write project files through Bash; never merge with `gh pr merge` (it asks; `merge` goes through the director role) or approve the PR yourself — the work ends with the final stop.
 - More than 25 unrelated files in `--stat` → ask before one mixed PR. Never `gh pr create --web`.
 <!-- /navori:managed id="publish-base" -->
 
