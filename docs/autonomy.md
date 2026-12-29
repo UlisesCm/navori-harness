@@ -80,7 +80,9 @@ session at delivery `pr` or `merge`, without a repo flag, and `gh pr edit` only 
 With `merge`, the work session delivers the PR ready, with a sealed review and its receipt. A
 level 0/1 PR from the direct route qualifies once its background review is sealed. The session
 reports to the director, which runs its second review and merges with `navori merge` (see "Merge
-and director log, E3"). There is no merge without the director.
+and director log, E3"). There is no merge without the director role.
+When no other director is live, the session that has the ready PR takes the role from the main checkout
+with `navori director status`; the second review is still mandatory.
 
 ## Repo identity
 

@@ -1,16 +1,19 @@
 ---
 name: director
-description: Use when you are the director session of an orchestrated-autonomy project (main checkout, named `director`) — startup, assigning work, verifying reports, merging with `navori merge` and queueing owner decisions.
+description: Use when you are the director session of an orchestrated-autonomy project (main checkout, named `director`), or when a PR is ready to merge and no other director is live — startup, assigning work, verifying reports, merging with `navori merge` and queueing owner decisions.
 metadata:
   type: reference
   # 750 -> 950: the batch delivery section (issue #2132) adds about 200 words.
-  maxWords: 950
+  # 950 -> 1000: the lone-session rule.
+  maxWords: 1000
 ---
 
-<!-- navori:managed id="director" hash="3af64b9b" version="0.13.2" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="director" hash="cacf2540" version="0.13.4" source="@navori/core" fmkeys="name,description,metadata" -->
 # Director — coordinating sessions without writing code
 
 The director is a session role, not an agent. It coordinates; it never edits code, never opens a PR and never runs the `implementer` cycle itself. Work sessions follow the `orquestacion` routing table.
+
+**Working alone:** with no other live director, the session that wrote the PR takes the role only to merge it. Run `navori director status` from the main checkout (it takes a free lease), then follow "Merging". Do not ask who merges, and do not use `gh pr merge`.
 
 ## Commands (single source — align here)
 

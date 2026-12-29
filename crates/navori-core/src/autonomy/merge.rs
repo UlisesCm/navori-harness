@@ -446,7 +446,7 @@ pub fn check_role(role: &Role) -> Result<(), Refusal> {
         LeaseOutcome::None => Err(Refusal::new(
             Condition::Lease,
             format!(
-                "{}: this session holds no live director lease; ask the director to merge",
+                "{}: this session holds no live director lease and nobody else does; run `navori director status` here to take the role, then merge",
                 who(role)
             ),
         )),
@@ -1178,9 +1178,10 @@ mod tests {
             f.role.lease = LeaseOutcome::Foreign("other-session".to_owned());
         });
         assert!(foreign.message.contains("director") && foreign.message.contains("other-session"));
-        refuses(eligible(), Condition::Lease, |f| {
+        let free = refuses(eligible(), Condition::Lease, |f| {
             f.role.lease = LeaseOutcome::None
         });
+        assert!(free.message.contains("`navori director status`"));
         refuses(eligible(), Condition::Lease, |f| {
             f.role.lease = LeaseOutcome::NoSession
         });
