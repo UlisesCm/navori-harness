@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getCoreRoot } from "../../__tests__/helpers/asset-roots.ts";
 import { expandHookIncludes } from "../../../../../scripts/js/hook-includes.mjs";
-import { writeRustShim } from "../../__tests__/helpers/rust-bin.ts";
+import { RUST_BIN, writeRustShim } from "../../__tests__/helpers/rust-bin.ts";
 import { acrossShells, type HookShell } from "./helpers/shells.ts";
 import { hookRegistration, minimalConfig } from "../../__tests__/helpers/rust-render.ts";
 
@@ -444,5 +444,130 @@ describe("pr-publisher-confirm — wiring (#705)", () => {
     expect(registration).toBeDefined();
     expect(registration?.matcher).toBe("Bash");
     expect(registration?.installed).toBe(true);
+  });
+});
+
+/**
+ * pr-publisher-formas: pass, ask or return. Runs the repo's rendered copy (delivery `merge`, target
+ * `dev`) under bash and zsh, and the native hook on the same bytes. The native gates come from the
+ * real cache, so it is compared with a red gate only.
+ */
+type Verdict = "allow" | "ask" | "return";
+const RENDERED = resolve(getCoreRoot(), "..", "..", ".claude/hooks/pr-publisher-confirm.sh");
+const DRAFT = "gh pr create --draft --base dev --title x --body-file b.md";
+const HIDDEN = "gh pr ready 5 -R other/repo";
+/** A heredoc writing `body` to a text file, then `after`. */
+const written = (body: string, after: string): string =>
+  ["cat > notes.txt <<'EOF'", body, "EOF", after].join("\n");
+
+/** `[command, verdict with a green gate, verdict with a red one]`; `{wt}` is an own worktree. */
+const TABLE: readonly (readonly [string, Verdict, Verdict])[] = [
+  [DRAFT, "allow", "ask"],
+  [`git push -u origin HEAD && ${DRAFT}`, "allow", "ask"],
+  [`cd "{wt}" && ${DRAFT}`, "allow", "ask"],
+  [`cd '{wt}'; ${DRAFT}`, "allow", "ask"],
+  [`cd "{wt}"\ngh pr ready 5`, "allow", "allow"],
+  ["gh pr create --draft --base dev \\\n  --title x --body-file b.md", "allow", "ask"],
+  ["gh pr ready 5 2>&1 | tail -3", "allow", "allow"],
+  ['gh pr edit 5 --title "a: -R b" --body-file b.md', "allow", "allow"],
+  // Returned: proved destination, unreadable form.
+  [`S=1; ${DRAFT}`, "return", "return"],
+  [`${DRAFT}; ${DRAFT}`, "return", "return"],
+  ["gh pr create --draft --base dev --head feat/x --title x", "return", "return"],
+  [`git push && ${written("body", DRAFT)}`, "return", "return"],
+  ["gh pr create --draft --title x", "return", "return"],
+  ["git fetch && gh pr create --fill", "return", "return"],
+  ["gh pr ready 5 && gh pr merge 5 --merge", "return", "return"],
+  [`git status  # ; ${written("gh pr merge 5", DRAFT)}`, "return", "return"],
+  // Doubt about the destination.
+  ["gh pr create --draft --base dev --head other --title x", "ask", "ask"],
+  ["gh pr create --draft --base develop --title x", "ask", "ask"],
+  ["S=1; gh pr create --base develop --title x", "ask", "ask"],
+  ["S=1; gh pr create -B main --title x", "ask", "ask"],
+  ["git fetch origin && gh pr create --base main --head dev --title x", "ask", "ask"],
+  ['gh pr create --draft --base dev "-R" o/r --title x', "ask", "ask"],
+  ['gh pr create --draft --base dev --re"po" o/r --title x', "ask", "ask"],
+  ["gh pr create --draft --title x # --base dev", "ask", "ask"],
+  [`cd /x; ${DRAFT}`, "ask", "ask"],
+  ["cd ../other && gh pr ready", "ask", "ask"],
+  [`source ./e.sh && ${DRAFT}`, "ask", "ask"],
+  [`git status  # ; ${written(HIDDEN, DRAFT)}`, "ask", "ask"],
+  [`${DRAFT} # n \\\n${HIDDEN}`, "ask", "ask"],
+  [`gh pr edit 5 --body-file b.md # n \\\n${HIDDEN}`, "ask", "ask"],
+  ['gh pr create --draft --base dev --title "no --head here"', "ask", "ask"],
+  // Text only: as before.
+  ['git commit -m "fix: x; gh pr create notes"', "allow", "ask"],
+  [written("gh pr create -R o/r --base main", "true"), "allow", "ask"],
+  ['echo "run: git push && gh pr ready 5"', "ask", "ask"],
+];
+
+/** A repo on `feat/x` with a linked worktree and a `navori` stub whose exit code is the gate. */
+function formsRepo(): { root: string; wt: string; path: string } {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "navori-prforms-")));
+  const wt = join(root, "w t");
+  const main = join(root, "main");
+  mkdirSync(main);
+  const git = (...args: string[]): void => {
+    const r = spawnSync("git", args, { cwd: main, encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+  };
+  const who = ["-c", "user.name=t", "-c", "user.email=t@example.test"];
+  git("init", "-q", "-b", "feat/x");
+  git(...who, "commit", "-q", "--allow-empty", "-m", "x");
+  git("worktree", "add", "-q", "--detach", wt);
+  // The native runtime only evaluates a hook that lives in the project it runs in.
+  mkdirSync(join(main, ".claude/hooks"), { recursive: true });
+  writeFileSync(join(main, ".claude/hooks/pr-publisher-confirm.sh"), readFileSync(RENDERED));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "navori"), '#!/bin/sh\nexit "${NV_GATE:-1}"\n', { mode: 0o755 });
+  return { root: main, wt, path: `${bin}:${process.env.PATH ?? ""}` };
+}
+
+function verdictFrom(r: { status: number | null; stdout: string; stderr: string }): Verdict {
+  if (r.status === 2 && r.stderr.includes("Nothing ran")) return "return";
+  if (r.status === 0 && r.stdout.includes('"permissionDecision":"ask"')) return "ask";
+  expect([r.status, r.stdout], r.stderr).toEqual([0, ""]);
+  return "allow";
+}
+
+describe.runIf(runsBash)("pr-publisher-confirm — pasa, pregunta o devuelve", () => {
+  const repo = formsRepo();
+  const run = (lane: string, command: string, green: boolean): Verdict => {
+    // A clean environment: the native runtime defers when the runner's own variables reach it.
+    const env = {
+      HOME: repo.root,
+      LANG: "en_US.UTF-8",
+      PATH: repo.path,
+      NV_GATE: green ? "0" : "1",
+      CLAUDE_PROJECT_DIR: repo.root,
+      // The rendered prologue would hand a shell lane to whatever `navori-rust` is on PATH.
+      NAVORI_HOOK_IMPL: lane === "native" ? "rust" : "shell",
+      // A loaded machine exhausts the native host-fact probe budget before the hook reads anything.
+      NAVORI_TEST_HOOK_PROBE_EXTRA_MS: "4000",
+    };
+    const input = JSON.stringify({ ...bash(command.replaceAll("{wt}", repo.wt)), cwd: repo.root });
+    const script = join(repo.root, ".claude/hooks/pr-publisher-confirm.sh");
+    const [program, args] =
+      lane === "native"
+        ? [RUST_BIN, ["hook", "--via-command", "PreToolUse", script]]
+        : [lane, [script]];
+    const out = spawnSync(program, args, { cwd: repo.root, env, input, encoding: "utf8" });
+    return verdictFrom(out);
+  };
+  const shells = spawnSync("zsh", ["-c", "exit 0"]).status === 0 ? ["bash", "zsh"] : ["bash"];
+
+  it("usa la copia renderizada con target dev", () => {
+    const source = readFileSync(RENDERED, "utf8");
+    expect(source).toContain("navori_pr_target='dev'");
+    expect(source).toContain("navori_pr_delivery='merge'");
+  });
+
+  it.each(TABLE)("%j", (command, green, red) => {
+    for (const shell of shells) {
+      expect(run(shell, command, true), `${shell} green`).toBe(green);
+      expect(run(shell, command, false), `${shell} red`).toBe(red);
+    }
+    expect(run("native", command, false), "native red").toBe(red);
   });
 });

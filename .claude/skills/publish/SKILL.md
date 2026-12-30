@@ -7,7 +7,7 @@ metadata:
   maxWordsComposed: 1661
 ---
 
-<!-- navori:managed id="publish-base" hash="4ddf4521" version="0.13.4" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="publish-base" hash="8faa3220" version="0.13.4" source="@navori/core" fmkeys="name,description,metadata" -->
 # publish — commit, PR and comments from the main session
 
 The main session publishes; there is no publisher agent. Never edit project code here.
@@ -63,7 +63,7 @@ A real PR base other than `dev` goes in `--target`. If `navori plan classify <fe
 
 ## Gate
 
-A draft PR is decided by the fast gate: `bun run check:fast` green and `navori gate probe --clean` exit 0 on the clean tree. At delivery `pr` or `merge`, a main-session `gh pr create --draft` with an explicit `--base dev`, no `-R/--repo` and no `--head` then passes without a dialog; anything else asks, and a subagent always asks. CI is the draft's full gate. A PR opened ready needs `navori gate full` green; a cached green for the same bytes (probe hit) counts. The gate's first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
+A draft PR is decided by the fast gate: `bun run check:fast` green and `navori gate probe --clean` exit 0 on the clean tree. At delivery `pr` or `merge`, a main-session `gh pr create --draft --base dev`, alone and with literal values, then passes without a dialog. With other steps, variables or `--head` it comes back unrun: repeat the same `gh pr` command alone (that is its route, not a retry). Another repo or base asks, and a subagent always asks. CI is the draft's full gate. A PR opened ready needs `navori gate full` green; a cached green for the same bytes (probe hit) counts. The gate's first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
 
 ## Commit
 
@@ -81,7 +81,7 @@ Foreign modified files are reported, never discarded. Never `--amend`, `reset`, 
    When the fork point (`dev`) is not the PR target, count `git rev-list --count origin/<target>..origin/dev`; above 0, foreign commits ride along, so warn and suggest a rebase.
 2. Title in `conventional-es`, at most 70 chars. Body from the template below; every claim traces to the diff, the spec or the handoffs; no emojis, no AI attribution.
 3. `git push -u origin HEAD` (never force; a rejection is a stop report).
-4. Write the body to `.navori/state/publish/pr-body.md`, then create as a draft with an explicit base (and `--label <label>` if the pre-flight printed one); an inline `--body` with quotes makes the draft check ask:
+4. Write the body to `.navori/state/publish/pr-body.md`, then create as a draft with an explicit base (and `--label <label>` if the pre-flight printed one). One call per step; never chain `gh pr` with the push or the body file:
 
    ```bash
    gh pr create --draft --base dev --title "<title>" --body-file .navori/state/publish/pr-body.md

@@ -62,12 +62,21 @@ At `pr` or `merge`, the `pr-publisher-confirm` hook lets a main-session `gh pr c
 without a dialog when the fast gate is green for the clean tree (`navori gate probe --clean`), the
 command passes an explicit `--base` equal to `prTarget`, targets the own repo (no `-R`/`--repo`,
 no `--head`) and has no segment that changes the cwd or the repo. A PR opened ready still needs
-the full gate green. Anything else asks, and a subagent always asks.
+the full gate green, with the same repo and base. A subagent always asks.
 
-A first segment `cd <path> &&` is accepted only when the path is absolute and literal (no quotes,
-`$`, backtick, backslash, `~` or `..`) and its canonical form is the canonical form of an entry of
-`git worktree list --porcelain` run from the hook's cwd. The gates are then probed in that directory.
-A relative path, another repo, a `cd` later in the chain or `cd -` asks.
+What the hook cannot read is split in two. Doubt about the destination goes to the person: another
+repo, base, head or directory, or a flag the hook does not know, asks even with a green gate. A
+destination that is proved inside a form it cannot read (other steps in the same call, a variable, a
+`--head` equal to the current branch) goes back to the agent: the call exits 2, nothing runs, and the
+reason says to repeat the same `gh pr` command alone. A `gh pr create` whose only gap is `--base`
+also goes back, to name the base. Text that the hook had to drop to read the command (a heredoc
+body, a comment) never lets it pass. With delivery `commit` nothing goes back; it asks.
+
+A first segment `cd <path>`, followed by `&&`, `;` or a newline, is accepted only when the path is
+absolute and literal (no `$`, backtick, backslash, `~` or `..`; blanks only inside one pair of quotes)
+and its canonical form is the canonical form of an entry of `git worktree list --porcelain` run from
+the hook's cwd. The gates are then probed in that directory. A relative path, another repo, a `cd`
+later in the chain or `cd -` asks.
 
 In every engine, `guard-destructive` blocks a push to `main`, and a push with no refspec or with
 `HEAD` while the current branch is `main` or the base branch (reason `push-base`).

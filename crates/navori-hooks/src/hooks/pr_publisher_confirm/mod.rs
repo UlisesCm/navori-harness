@@ -1,10 +1,10 @@
 //! The `gh pr create` confirmation (spec 0060 T14, R70, R72).
 //!
-//! `pr-publisher-confirm.sh` routes a `gh pr create` to the user: under Claude (spec 0075 R10) a
-//! main session passes when a green `full` gate exists for the clean tree, and asks (or, where the
-//! host cannot show a prompt, refuses) otherwise; a subagent always asks. Spec 0076 R3: at delivery
-//! `pr` or `merge` a main-session DRAFT into the PR target also passes on a green `fast` gate (see
-//! [`draft_form`]). A draft-bound `ask`
+//! `pr-publisher-confirm.sh` routes a `gh pr create|ready|edit` under Claude (spec 0075 R10, 0076
+//! R3/R9, 0082 R5): a main session passes a readable command into the PR target that a green gate
+//! covers, asks the person on any doubt about where it publishes, and gets a command of a proved
+//! destination and unreadable form back (exit 2) to repeat it alone (see [`decide`]); a subagent
+//! always asks. A draft-bound `ask`
 //! under Pi, and under Codex the deny-as-confirmation that `navori codex approval request`
 //! builds, or a fixed one. That request records an approval, so a shadow call answers "unobserved" there;
 //! every other branch only reads.
@@ -34,8 +34,6 @@ const BLOCK_END: &str = "# navori:managed end id=\"pr-publisher-confirm-base\"";
 
 const CODEX_DENY: &str = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"[navori] this `gh pr create` opens a PR and Codex hooks cannot prompt. Show the user the title and body, and let them confirm and run the command themselves.\"}}\n";
 const PI_FALLBACK: &str = "[navori] this call opens a GitHub pull request and its draft could not be read or rendered (no readable body, or no jq/node on PATH to parse it). Review the exact command above before confirming.";
-const EDIT_REASON: &str = "[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.";
-const CLAUDE_REASON: &str = "[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.";
 
 /// What the script carries besides its rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +106,9 @@ pub trait Host: DraftHost {
     /// (an entry of `git worktree list --porcelain` from the hook's directory, both sides
     /// canonicalized); `None` for anything else, failures included.
     fn worktree_dir(&self, path: &str) -> Option<String>;
+    /// `git symbolic-ref -q --short HEAD` in `dir` (the hook's directory when `None`); `None`
+    /// when detached or unreadable.
+    fn current_branch(&self, dir: Option<&str>) -> Option<String>;
     /// `navori gate probe --full`: a green `full` gate is recorded for the clean tree of `dir`
     /// (the hook's directory when `None`). Read only; any failure to compute it is `false`.
     fn full_green(&self, dir: Option<&str>) -> bool;
@@ -162,7 +163,8 @@ fn trigger(locale: Locale, create_only: bool) -> Result<&'static Regex, Failure>
 }
 
 /// Whether the command carries a `--head`/`-H` flag in any spelling (`--head x`, `--head=x`, `-Hx`,
-/// a short cluster ending in `H`). Deliberately loose: a false positive only asks.
+/// a short cluster ending in `H`). Deliberately loose: a false positive only asks. No green covers
+/// such a command.
 fn names_head(cmd: &str) -> bool {
     static HEAD: LazyLock<Result<Regex, regex::Error>> =
         LazyLock::new(|| Regex::new(r"(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)"));
@@ -171,37 +173,40 @@ fn names_head(cmd: &str) -> bool {
 
 const UNSET_DELIVERY: &str = "<not configured: autonomy.delivery>";
 
-/// A leading `cd <path> &&` (spec 0082 R5): the path and the rest of the command. The path must be
-/// absolute and literal (only `A-Za-z0-9._/@+=,-`, no `..`); the caller still checks that it is a
-/// worktree of the same repository. Same reading as the script's `navori_pr_split_cd`.
-fn lead_cd(cmd: &str) -> Option<(&str, &str)> {
-    let blank = |c: char| matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r');
-    let rest = cmd.trim_start_matches(blank).strip_prefix("cd")?;
-    let rest = rest.strip_prefix(blank)?.trim_start_matches(blank);
-    let end = rest
-        .find(|c: char| {
-            !(c.is_ascii_alphanumeric()
-                || matches!(c, '.' | '_' | '/' | '@' | '+' | '=' | ',' | '-'))
-        })
-        .unwrap_or(rest.len());
-    let (path, after) = rest.split_at(end);
-    let after = after.trim_start_matches(blank).strip_prefix("&&")?;
-    (path.starts_with('/') && !path.contains("..")).then_some((path, after))
+/// A leading `cd <path>` (spec 0082 R5): the path and the rest of the command, or `Err` for any
+/// other leading `cd`, which asks. The path must be absolute and literal (`A-Za-z0-9._/@+=,-`, plus
+/// blanks inside one pair of quotes, no `..`) and be followed by `&&`, `;` or a newline; the caller
+/// still checks that it is a worktree of the same repository. Same as the script's
+/// `navori_pr_split_cd`.
+fn lead_cd(cmd: &str) -> Result<Option<(&str, &str)>, ()> {
+    static LEADS: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r"^[[:space:]]*cd[[:space:]]"));
+    static ACCEPTED: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(
+            r#"^[[:space:]]*cd[ \t]+(?:(/[A-Za-z0-9._/@+=,-]+)|"(/[A-Za-z0-9._/@+=, -]+)"|'(/[A-Za-z0-9._/@+=, -]+)')[ \t]*(?:&&|;|\n)"#,
+        )
+    });
+    let (Ok(leads), Ok(accepted)) = (LEADS.as_ref(), ACCEPTED.as_ref()) else {
+        return Err(());
+    };
+    if !leads.is_match(cmd) {
+        return Ok(None);
+    }
+    let found = accepted.captures(cmd).ok_or(())?;
+    let path = (1..=3).find_map(|group| found.get(group)).ok_or(())?;
+    let rest = &cmd[found.get(0).ok_or(())?.end()..];
+    let path = path.as_str();
+    (!path.contains(".."))
+        .then_some(Some((path, rest)))
+        .ok_or(())
 }
 
-/// Whether the command's first word is `cd`. Same as the script's `navori_pr_stray_cd` test.
-fn starts_with_cd(cmd: &str) -> bool {
-    let blank = |c: char| matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r');
-    cmd.trim_start_matches(blank)
-        .strip_prefix("cd")
-        .is_some_and(|rest| rest.starts_with(blank))
-}
-
-/// Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
+/// Whether a segment other than the `gh pr ...` ones is an allowed companion: empty, `git add ...`,
 /// `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter
-/// (`tail`, `head`, `cat`), or a read-only `gh pr view` ([`view_ok`]). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the
-/// branch asks. An allowlist: a new way to change the cwd or the repo is denied by default. Same as
-/// the script's `navori_pr_companion_ok`.
+/// (`tail`, `head`, `cat`), or a read-only `gh pr view` ([`view_ok`]). Anything else (`cd`,
+/// `builtin cd`, `declare -x`, `if ...`) is not, so the command is not readable. An allowlist: a new
+/// way to change the cwd or the repo is denied by default. Same as the script's
+/// `navori_pr_companion_ok`.
 fn companion_ok(segment: &str) -> bool {
     let words: Vec<&str> = segment
         .split([' ', '\t'])
@@ -230,141 +235,323 @@ fn view_ok(args: &[&str]) -> bool {
     })
 }
 
-/// Whether `body` is ONE `gh pr create` segment at a segment start plus allowed companions only,
-/// with no quote, `$`, backtick, backslash or parenthesis left after quoted spans are blanked: the
-/// chain cannot change the repo or cwd. Same reading as the script's `navori_pr_create_chain`.
-fn lone_create_chain(body: &str) -> bool {
-    static ANY: LazyLock<Result<Regex, regex::Error>> =
-        LazyLock::new(|| Regex::new(r"gh[[:space:]]+pr[[:space:]]+create"));
-    static AT_START: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
-        Regex::new(r"^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)")
+/// Drop the body of `cat > file <<'TAG'` (quoted tag, last on its line): text written to a file.
+/// The second value says whether any line was dropped. Same as the script's `navori_pr_drop_bodies`.
+fn drop_bodies(text: &str) -> (String, bool) {
+    static OPENER: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(
+            r"(^|[;&])[ \t]*cat[ \t]+>>?[ \t]*[^ \t;&|<>]+[ \t]*<<[ \t]*'([A-Za-z0-9_]+)'[ \t]*$",
+        )
     });
-    static QUOTED: LazyLock<Result<Regex, regex::Error>> =
-        LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#));
-    let (Ok(any), Ok(at_start), Ok(quoted)) = (ANY.as_ref(), AT_START.as_ref(), QUOTED.as_ref())
-    else {
-        return false;
+    let Ok(opener) = OPENER.as_ref() else {
+        return (text.to_owned(), false);
     };
-    let flat = quoted
-        .replace_all(&body.replace('\n', "\u{1}"), "_Q_")
-        .into_owned();
-    if flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) {
-        return false;
-    }
-    let flat = flat.replace("2>&1", " ");
-    let mut found = false;
-    for segment in flat.split([';', '&', '|', '\u{1}']) {
-        if any.is_match(segment) {
-            if !at_start.is_match(segment) || found {
-                return false;
+    let mut kept = Vec::new();
+    let mut tag: Option<&str> = None;
+    for line in text.split('\n') {
+        if let Some(end) = tag {
+            if line == end {
+                tag = None;
             }
-            found = true;
-        } else if !companion_ok(segment) {
-            return false;
+            continue;
         }
+        kept.push(line);
+        tag = opener
+            .captures(line)
+            .and_then(|c| c.get(2))
+            .map(|m| m.as_str());
     }
-    found
+    let kept = kept.join("\n");
+    let dropped = kept.trim_end_matches('\n') != text.trim_end_matches('\n');
+    (kept, dropped)
 }
 
-/// Whether the one `gh pr ready`/`gh pr edit` in `cmd` passes without asking (spec 0076 R3 ready
-/// condition, R9): delivery `pr` or `merge` (or unset), no repo flag or URL, no segment that changes
-/// the repo or cwd, and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same quote reading as
-/// [`draft_form`]; every doubt is `false`. Same as the script's `navori_pr_edit_form`.
-fn edit_form(cmd: &str, rendered: &Rendered) -> bool {
-    static HIT: LazyLock<Result<Regex, regex::Error>> =
-        LazyLock::new(|| Regex::new(r"gh[[:space:]]+pr[[:space:]]+(create|ready|edit)"));
-    static AT_START: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
-        Regex::new(r"^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(ready|edit)([[:space:]]|$)")
-    });
-    static QUOTED: LazyLock<Result<Regex, regex::Error>> =
-        LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#));
-    let (Ok(hit), Ok(at_start), Ok(quoted)) = (HIT.as_ref(), AT_START.as_ref(), QUOTED.as_ref())
-    else {
-        return false;
-    };
-    if !matches!(rendered.delivery.as_str(), "pr" | "merge" | UNSET_DELIVERY) {
-        return false;
+/// What the script's `navori_pr_read` leaves about a command.
+#[derive(Default)]
+struct Reading {
+    /// `gh pr create|ready|edit` segments that start their segment.
+    segments: usize,
+    /// One that does not start it.
+    hidden: bool,
+    /// Doubt about where a segment goes.
+    doubt: bool,
+    /// A `create` with no `--base` where one is required.
+    no_base: bool,
+    /// Nothing but allowed companions and one segment without `--head`, with nothing unreadable.
+    readable: bool,
+    /// No quote or backslash left over once quoted spans and comments are blanked.
+    trusted: bool,
+    /// The segment says `--draft`.
+    draft: bool,
+    /// A comment or a heredoc body was left out of the reading.
+    dropped: bool,
+}
+
+/// The facts a segment is judged against.
+struct Facts<'a> {
+    /// The PR target; empty when the rendered one is unusable.
+    target: &'a str,
+    /// Delivery `pr` or `merge`.
+    deliver: bool,
+    /// The leading `cd` worktree.
+    dir: Option<&'a str>,
+    host: &'a dyn Host,
+}
+
+impl Facts<'_> {
+    fn base_ok(&self, value: &str) -> bool {
+        self.target.is_empty() || value == self.target
     }
-    let flat = quoted
-        .replace_all(&cmd.replace('\n', "\u{1}"), "_Q_")
-        .into_owned();
-    if flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) {
-        return false;
+
+    fn head_ok(&self, value: &str) -> bool {
+        value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
+            && self.host.current_branch(self.dir).as_deref() == Some(value)
     }
-    // A stderr merge is no companion segment: keep `2>&1` from splitting at its `&`.
-    let flat = flat.replace("2>&1", " ");
-    let mut found: Option<&str> = None;
-    for segment in flat.split([';', '&', '|', '\u{1}']) {
-        if hit.is_match(segment) {
-            if !at_start.is_match(segment) || found.is_some() {
-                return false;
-            }
-            found = Some(segment);
-        } else if !companion_ok(segment) {
-            return false;
-        }
+}
+
+/// Read the arguments of one `gh pr create|ready|edit` segment (quotes already blanked) into `read`.
+/// `false` on any doubt about where it goes: only listed flags are known. `head` is set when the
+/// segment names one. Same as the script's `navori_pr_args`.
+fn args_ok(segment: &str, facts: &Facts<'_>, read: &mut Reading, head: &mut bool) -> bool {
+    enum Want {
+        Nothing,
+        Any,
+        Base,
+        Head,
     }
-    let Some(segment) = found else {
-        return false;
-    };
     let mut tokens = segment.split([' ', '\t']).filter(|t| !t.is_empty()).skip(2);
-    let edit = tokens.next() == Some("edit");
-    let mut value = false;
+    let verb = tokens.next().unwrap_or_default();
+    let create = verb == "create";
+    let (mut based, mut positionals, mut want) = (false, 0, Want::Nothing);
     for token in tokens {
-        if value {
-            value = false;
+        match std::mem::replace(&mut want, Want::Nothing) {
+            Want::Any => continue,
+            Want::Base if facts.base_ok(token) => continue,
+            Want::Head if facts.head_ok(token) => continue,
+            Want::Base | Want::Head => return false,
+            Want::Nothing => {}
+        }
+        // A redirection is not an argument.
+        let redirect = token.strip_prefix(['1', '2']).unwrap_or(token);
+        if redirect == ">" || redirect == ">>" {
+            want = Want::Any;
             continue;
         }
-        if token.contains(':') || token.starts_with("--repo") || token.starts_with("-R") {
-            return false;
-        }
-        if !token.starts_with('-') {
+        if redirect
+            .strip_prefix('>')
+            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['&', '<', '>']))
+        {
             continue;
         }
-        match token {
-            "--body-file" | "-F" | "--title" | "-t" if edit => value = true,
-            _ if edit && (token.starts_with("--body-file=") || token.starts_with("--title=")) => {}
+        let (name, value) = token
+            .split_once('=')
+            .map_or((token, None), |(n, v)| (n, Some(v)));
+        match (create, verb, name, value) {
+            (true, _, "--draft", None | Some("true")) | (true, _, "-d", None) => read.draft = true,
+            (
+                true,
+                _,
+                "--fill" | "--fill-first" | "--fill-verbose" | "-f" | "--no-maintainer-edit",
+                None,
+            ) => {}
+            (true, _, "--base" | "-B", None) => (based, want) = (true, Want::Base),
+            (true, _, "--base" | "-B", Some(value)) if facts.base_ok(value) => based = true,
+            (true, ..)
+                if token
+                    .strip_prefix("-B")
+                    .is_some_and(|value| facts.base_ok(value)) =>
+            {
+                based = true;
+            }
+            (true, _, "--head" | "-H", None) => (*head, want) = (true, Want::Head),
+            (true, _, "--head", Some(value)) if facts.head_ok(value) => *head = true,
+            (
+                true,
+                _,
+                "--title" | "-t" | "--body" | "-b" | "--body-file" | "-F" | "--label" | "-l"
+                | "--assignee" | "-a" | "--reviewer" | "-r" | "--milestone" | "-m" | "--project"
+                | "-p",
+                None,
+            )
+            | (_, "edit", "--title" | "-t" | "--body-file" | "-F", None) => want = Want::Any,
+            (
+                true,
+                _,
+                "--title" | "--body" | "--body-file" | "--label" | "--assignee" | "--reviewer"
+                | "--milestone" | "--project",
+                Some(_),
+            )
+            | (_, "edit", "--title" | "--body-file", Some(_)) => {}
+            // `ready|edit` take one plain number or branch.
+            (false, ..)
+                if !token.starts_with('-')
+                    && !token.contains("_Q_")
+                    && token.chars().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-')
+                    }) =>
+            {
+                positionals += 1;
+                if positionals > 1 {
+                    return false;
+                }
+            }
             _ => return false,
         }
     }
-    !value
-}
-
-/// Whether the one `gh pr create` in `cmd` is a draft the 0076 arm may let through: delivery `pr` or
-/// `merge` (or unset, which is `pr`), `--draft`/`--draft=true`/`-d`, no repo or head flag, and an
-/// EXPLICIT `--base`/`-B` equal to `rendered.target` (no base would open against the repo default
-/// branch), with no other segment changing the repo or cwd. Quoted spans are `_Q_` (a `--draft` inside a
-/// title is no flag); a base spelled `"dev"` is unquoted first; anything the parse cannot read (a
-/// leftover quote, `$`, backtick, backslash, parenthesis, another `gh pr create`, a short cluster
-/// holding `d`, `R`, `H` or `B`) is not a draft. Every doubt is `false`, which asks: a false positive
-/// would skip a prompt. Same reading as the script's `navori_pr_draft_form`.
-fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
-    static BASE: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
-        Regex::new(
-            r#"(^|[[:space:]])(--base|-B)[[:space:]=]+("([A-Za-z0-9._/-]+)"|'([A-Za-z0-9._/-]+)')"#,
-        )
-    });
-    static QUOTED: LazyLock<Result<Regex, regex::Error>> =
-        LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#));
-    static GH_PR_CREATE: LazyLock<Result<Regex, regex::Error>> =
-        LazyLock::new(|| Regex::new(r"gh[[:space:]]+pr[[:space:]]+create"));
-    static AT_START: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
-        Regex::new(r"^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)")
-    });
-    let (Ok(base), Ok(quoted), Ok(anywhere), Ok(at_start)) = (
-        BASE.as_ref(),
-        QUOTED.as_ref(),
-        GH_PR_CREATE.as_ref(),
-        AT_START.as_ref(),
-    ) else {
-        return false;
-    };
-    if !matches!(rendered.delivery.as_str(), "pr" | "merge" | UNSET_DELIVERY) {
+    if !matches!(want, Want::Nothing) {
         return false;
     }
+    read.no_base |= create && !based && facts.deliver && !facts.target.is_empty();
+    true
+}
+
+/// Read a command (after its leading `cd`): drop file heredoc bodies, join continuations, blank
+/// quoted spans and comments, split into segments. Also returns the text read and the joined text
+/// before anything was dropped. Same as the script's `navori_pr_read`.
+fn read_command(body: &str, facts: &Facts<'_>) -> (Reading, String, String) {
+    static SPAN: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#));
+    static VALUE: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(
+            r#"(^|[[:space:]])(--base|-B|--head|-H)[[:space:]=]+(?:"([A-Za-z0-9._/-]+)"|'([A-Za-z0-9._/-]+)')"#,
+        )
+    });
+    static BLANK: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new("(\"[^\"]*\"|'[^']*')|(^|[[:space:];&|(\u{1}])(#)[^\u{1}]*"));
+    static COMMENT: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new("(^|[[:space:];&|(\u{1}])#_Q_"));
+    static ANY: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r"gh[[:space:]]+pr[[:space:]]+(create|ready|edit)"));
+    static AT_START: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(r"^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(create|ready|edit)([[:space:]]|$)")
+    });
+    let mut read = Reading {
+        doubt: true,
+        ..Reading::default()
+    };
+    let (Ok(span), Ok(value), Ok(blank), Ok(comment), Ok(any), Ok(at_start)) = (
+        SPAN.as_ref(),
+        VALUE.as_ref(),
+        BLANK.as_ref(),
+        COMMENT.as_ref(),
+        ANY.as_ref(),
+        AT_START.as_ref(),
+    ) else {
+        return (read, body.to_owned(), body.to_owned());
+    };
+    read.doubt = false;
+    // Heredoc bodies go first: a backslash at the end of a quoted body line is literal.
+    let (mut text, dropped) = if body.contains("<<") {
+        drop_bodies(body)
+    } else {
+        (body.to_owned(), false)
+    };
+    // A backslash-newline is joined as bash does, unless a `#` outside quotes may make the
+    // backslash part of a comment: then the command is unreadable.
+    let continued = body.contains("\\\n");
+    let commented = continued && span.replace_all(&text, "").contains('#');
+    let mut raw = body.to_owned();
+    if continued && !commented {
+        text = text.replace("\\\n", "");
+        raw = raw.replace("\\\n", "");
+    }
+    let flat = text.replace('\n', "\u{1}");
+    let flat = value.replace_all(&flat, "${1}${2} ${3}${4}");
+    let flat = blank.replace_all(&flat, "${2}${3}_Q_");
+    read.dropped = dropped || comment.is_match(&flat);
+    read.trusted = !flat.contains(['"', '\'', '`', '\\']);
+    let mut readable =
+        !commented && !flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) && !flat.contains("<<");
+    let flat = flat.replace("2>&1", " ");
+    let mut head = false;
+    for segment in flat.split([';', '&', '|', '\u{1}']) {
+        if !any.is_match(segment) {
+            readable &= companion_ok(segment);
+        } else if at_start.is_match(segment) {
+            read.segments += 1;
+            read.doubt |= !args_ok(segment, facts, &mut read, &mut head);
+        } else {
+            read.hidden = true;
+        }
+    }
+    read.readable = readable && read.segments == 1 && !head;
+    (read, text, raw)
+}
+
+/// Whether `raw` (dropped bodies and comments included, quotes removed) may name another
+/// destination: another directory, repo or base. Same as the script's `navori_pr_marker`.
+fn marker(raw: &str, target: &str) -> bool {
+    static WORD: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(
+            r"(^|[^A-Za-z0-9_./-])(cd|pushd|popd|eval|source|GH_REPO|GH_HOST|GIT_DIR|GIT_WORK_TREE)([^A-Za-z0-9_./-]|$)",
+        )
+    });
+    static REPO: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(r"(^|[^A-Za-z0-9_])(-R|--repo)|(^|[;&|(]|[[:space:]])[.][[:space:]]")
+    });
+    static BASE: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r"--base|(^|[^A-Za-z0-9_-])-B"));
+    let (Ok(word), Ok(repo), Ok(base)) = (WORD.as_ref(), REPO.as_ref(), BASE.as_ref()) else {
+        return true;
+    };
+    let text = raw.replace(['"', '\''], "");
+    if word.is_match(&text) || repo.is_match(&text) {
+        return true;
+    }
+    if target.is_empty() {
+        return false;
+    }
+    // Every `--base`/`-B` naming exactly the target is removed; any other one is a marker.
+    let own = format!(
+        r"(?m)(--base[ =]|-B[ =]?){}($|[^A-Za-z0-9._/-])",
+        regex::escape(target)
+    );
+    Regex::new(&own).map_or(true, |own| base.is_match(&own.replace_all(&text, "${2}")))
+}
+
+/// What the Claude arm does with a `gh pr` command.
+enum Decision {
+    /// Silent allow.
+    Pass,
+    /// The person decides.
+    Ask(String),
+    /// Nothing runs: the agent repeats the command in a form the hook can read.
+    Return(String),
+}
+
+const SUBAGENT_REASON: &str = "[navori] a subagent does not publish a PR without confirmation.";
+const GATE_REASON: &str = "[navori] no green gate covers this PR. A draft needs `navori gate fast` (delivery pr or merge); any other PR needs `navori gate full`, on a clean tree. Run it and repeat, or confirm to open it without that green.";
+const TEXT_REASON: &str = "[navori] this command mentions `gh pr` in its text and the hook cannot rule out that it publishes. Confirm to run it.";
+const COMMIT_REASON: &str = "[navori] delivery `commit` stops before the PR. Confirm to run it.";
+
+fn destination_reason(target: &str) -> String {
+    let place = if target.is_empty() {
+        "outside this repo".to_owned()
+    } else {
+        format!("outside `{target}` of this repo")
+    };
+    format!(
+        "[navori] this call may publish {place} (another repo, base, head or directory, or a flag the hook does not know). Confirm to run it."
+    )
+}
+
+fn return_reason(target: &str, no_base: bool) -> String {
+    if no_base {
+        return "[navori] Nothing ran; this is not a refusal. This `gh pr create` names no base, so it would open against the default branch. Run the same `gh pr create` alone, on one line, with literal values and without --head, adding --base with the branch you intend; keep its leading cd if it has one. Do not put it in a script.".to_owned();
+    }
+    format!(
+        "[navori] Nothing ran; this is not a refusal. Other steps, variables or quoting hide what this call publishes. Run the other steps in their own calls (push first), then the same `gh pr` command alone, on one line, with literal values and without --head; keep its leading cd if it has one. Example: `gh pr create --draft --base {target} --title \"...\" --body-file <file>`. A draft needs only the fast gate. Do not put it in a script."
+    )
+}
+
+/// The main-session decision (spec 0075 R10, 0076 R3/R9, 0082 R5): doubt about the destination asks
+/// the person, a proved destination in a form that cannot be read goes back to the agent, and
+/// nothing left out of the reading passes silently.
+fn decide(cmd: &str, creates: bool, rendered: &Rendered, host: &dyn Host) -> Decision {
     let target = rendered.target.as_str();
-    let target = if target.is_empty()
-        || target.starts_with("<not configured")
+    let target = if target.starts_with("<not configured")
         || !target
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
@@ -373,74 +560,73 @@ fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
     } else {
         target
     };
-    let flat = cmd.replace('\n', "\u{1}");
-    let flat = base.replace_all(&flat, "${1}${2}=${4}${5}");
-    let flat = quoted.replace_all(&flat, "_Q_");
-    if flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) {
-        return false;
-    }
-    // A stderr merge is no companion segment: keep `2>&1` from splitting at its `&`.
-    let flat = flat.replace("2>&1", " ");
-    let mut hit: Option<&str> = None;
-    for segment in flat.split([';', '&', '|', '\u{1}']) {
-        if anywhere.is_match(segment) {
-            if !at_start.is_match(segment) || hit.is_some() {
-                return false;
-            }
-            hit = Some(segment);
-        } else if !companion_ok(segment) {
-            return false;
-        }
-    }
-    let Some(segment) = hit else {
-        return false;
+    let deliver = matches!(rendered.delivery.as_str(), "pr" | "merge" | UNSET_DELIVERY);
+    let stray = || Decision::Ask(destination_reason(target));
+    let (dir, body) = match lead_cd(cmd) {
+        Ok(None) => (None, cmd),
+        Ok(Some((path, rest))) => match host.worktree_dir(path) {
+            Some(dir) => (Some(dir), rest),
+            None => return stray(),
+        },
+        Err(()) => return stray(),
     };
-    let is_target = |value: &str| !target.is_empty() && value == target;
-    let (mut draft, mut want, mut based) = (false, false, false);
-    for token in segment.split([' ', '\t']).filter(|t| !t.is_empty()) {
-        if want {
-            want = false;
-            if !is_target(token) {
-                return false;
-            }
-            continue;
-        }
-        match token {
-            "--draft" | "--draft=true" | "-d" => draft = true,
-            "--base" | "-B" => (want, based) = (true, true),
-            "--repo" | "-R" | "--head" | "-H" => return false,
-            _ if token.starts_with("--draft=")
-                || token.starts_with("--repo=")
-                || token.starts_with("--head=")
-                || token.starts_with("-R")
-                || token.starts_with("-H") =>
-            {
-                return false;
-            }
-            _ if token.starts_with("--base=") || token.starts_with("-B=") => {
-                based = true;
-                if !is_target(token.split_once('=').map_or("", |(_, v)| v)) {
-                    return false;
-                }
-            }
-            _ if token.starts_with("-B") => {
-                based = true;
-                if !is_target(token.strip_prefix("-B").unwrap_or(token)) {
-                    return false;
-                }
-            }
-            _ if token.len() > 2
-                && token.starts_with('-')
-                && !token.starts_with("--")
-                && token.chars().skip(1).all(|c| c.is_ascii_alphabetic())
-                && token.contains(['d', 'R', 'H', 'B']) =>
-            {
-                return false;
-            }
-            _ => {}
-        }
+    let dir = dir.as_deref();
+    let facts = Facts {
+        target,
+        deliver,
+        dir,
+        host,
+    };
+    let (read, text, raw) = read_command(body, &facts);
+    // Whether the full green of the hook's directory may still cover the call.
+    let coverable = creates && dir.is_none() && !names_head(cmd);
+    if read.segments == 0 && !read.hidden {
+        // The text only mentions the command: as before, a full green passes.
+        return if coverable && (read.trusted || !marker(&text, target)) && host.full_green(None) {
+            Decision::Pass
+        } else {
+            Decision::Ask(TEXT_REASON.to_owned())
+        };
     }
-    !want && draft && based
+    if read.hidden || read.doubt {
+        return Decision::Ask(destination_reason(target));
+    }
+    if read.readable && !read.dropped && !read.no_base {
+        if !creates {
+            return if deliver {
+                Decision::Pass
+            } else {
+                Decision::Ask(COMMIT_REASON.to_owned())
+            };
+        }
+        // No green covers a command that names `--head`, a title included.
+        let green = !names_head(cmd)
+            && (host.full_green(dir)
+                || (deliver && read.draft && !target.is_empty() && host.fast_green(dir)));
+        return if green {
+            Decision::Pass
+        } else {
+            Decision::Ask(GATE_REASON.to_owned())
+        };
+    }
+    if marker(&raw, target) {
+        return Decision::Ask(destination_reason(target));
+    }
+    if deliver && !target.is_empty() {
+        return Decision::Return(return_reason(target, read.no_base));
+    }
+    // Delivery `commit` or no target: never returns.
+    let covered = coverable && !read.dropped;
+    if covered && host.full_green(None) {
+        return Decision::Pass;
+    }
+    Decision::Ask(if covered {
+        GATE_REASON.to_owned()
+    } else if deliver {
+        destination_reason(target)
+    } else {
+        COMMIT_REASON.to_owned()
+    })
 }
 
 /// Evaluate one call.
@@ -540,43 +726,24 @@ pub fn evaluate(
         _ => {
             let subagent =
                 !fields.values[AGENT_ID].is_empty() || !fields.values[SUBAGENT_ID].is_empty();
-            let creates = scan(cmd, &CREATE_TOKENS, trigger(locale, true)?, false, locale)
-                .map_err(Failure)?;
-            let reason_line = if creates { CLAUDE_REASON } else { EDIT_REASON };
-            // `gh pr ready`/`gh pr edit` (spec 0076 R9): main session, own repo, no retarget.
-            // Spec 0082 R5: a first segment `cd <abs path> &&` is accepted only for a worktree of
-            // this repository; the forms read the rest and the gates are probed in that directory.
-            // Any other `cd` stays in `body`, where `companion_ok` refuses it.
-            let (dir, body) = lead_cd(cmd)
-                .and_then(|(path, rest)| host.worktree_dir(path).map(|dir| (Some(dir), rest)))
-                .unwrap_or((None, cmd));
-            let dir = dir.as_deref();
-            if !creates && !subagent && edit_form(body, &context.rendered) {
-                return Ok(done(Vec::new()));
-            }
-            // `--head`/`-H` may name a branch whose bytes are not the local tree: never covered.
-            // After a `cd` into a worktree the green covers that directory only if nothing else in
-            // the chain can move the command elsewhere (`lone_create_chain`); a leading `cd` that
-            // is not such a worktree is not covered by the green of the hook's directory.
-            let stray_cd = dir.is_none() && starts_with_cd(cmd);
-            if creates
-                && !subagent
-                && !names_head(cmd)
-                && !stray_cd
-                && (dir.is_none() || lone_create_chain(body))
-                && host.full_green(dir)
-            {
-                return Ok(done(Vec::new()));
-            }
-            // Spec 0076 R3: a draft into the PR target passes on the fast green.
-            if creates
-                && !subagent
-                && !names_head(cmd)
-                && draft_form(body, &context.rendered)
-                && host.fast_green(dir)
-            {
-                return Ok(done(Vec::new()));
-            }
+            // A subagent asks first, before any reading.
+            let decision = if subagent {
+                Decision::Ask(SUBAGENT_REASON.to_owned())
+            } else {
+                let creates = scan(cmd, &CREATE_TOKENS, trigger(locale, true)?, false, locale)
+                    .map_err(Failure)?;
+                decide(cmd, creates, &context.rendered, host)
+            };
+            let block = |reason: String| Evaluation {
+                verdict: Verdict::Block,
+                stdout: Vec::new(),
+                stderr: [stderr.clone(), format!("{reason}\n").into_bytes()].concat(),
+            };
+            let reason = match decision {
+                Decision::Pass => return Ok(done(Vec::new())),
+                Decision::Return(reason) => return Ok(block(reason)),
+                Decision::Ask(reason) => reason,
+            };
             let mode = payload::extract(&captured, &["permission_mode"], context.profile)?
                 .values
                 .into_iter()
@@ -584,16 +751,10 @@ pub fn evaluate(
                 .unwrap_or_default();
             // Where the host shows no hook prompt a missing green must not pass silently.
             if !matches!(mode.as_str(), "default" | "acceptEdits" | "auto") {
-                return Ok(Evaluation {
-                    verdict: Verdict::Block,
-                    stdout: Vec::new(),
-                    stderr: [stderr, format!("{reason_line}\n").into_bytes()].concat(),
-                });
+                return Ok(block(reason));
             }
             // The reason is one plain line, so the output is the same with or without jq/node.
-            Ok(done(
-                decision_json("ask", reason_line, None, true).into_bytes(),
-            ))
+            Ok(done(decision_json("ask", &reason, None, true).into_bytes()))
         }
     }
 }

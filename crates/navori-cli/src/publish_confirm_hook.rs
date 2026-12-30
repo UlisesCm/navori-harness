@@ -140,6 +140,15 @@ impl pr_publisher_confirm::Host for SystemHost<'_> {
             .flatten()
     }
 
+    fn current_branch(&self, dir: Option<&str>) -> Option<String> {
+        let (cwd, env) = self.probe_scope(dir);
+        let cwd = cwd.to_str()?;
+        let args = ["-C", cwd, "symbolic-ref", "-q", "--short", "HEAD"];
+        let (status, out) = self.run_with_env(&env, "git", &args, &[]).ok()??;
+        let branch = String::from_utf8(out).ok()?;
+        (status == 0).then(|| branch.trim_end_matches('\n').to_owned())
+    }
+
     fn full_green(&self, dir: Option<&str>) -> bool {
         use navori_core::gate::cache;
         let (cwd, env) = self.probe_scope(dir);

@@ -35,7 +35,7 @@ Entorno: Mac, Claude Code, navori del paquete construido. Repo fabricado en GitH
 - R7 — Nivel 0 o 1 sin área crítica: la sesión principal implementa, revisa su diff una vez y publica. Sin `implementer`, `reviewer`, receipt ni archivos de handoff; la evidencia va en el cuerpo del PR. Ese PR no es elegible para `navori merge` (0073 R4).
 - R8 — Área crítica o nivel 2 o mayor: `implementer` y `reviewer` independiente, con receipt, como hoy. El papeleo se limita a un reporte y un veredicto, con un comando de registro antes de la revisión y uno después.
 - R9 — El `publisher` se retira (criterio de admisión: su arranque en frío cuesta más que el commit y el PR). Su contrato de commit, PR y comentarios pasa a una skill de publicación que la sesión principal carga bajo demanda, también tras un `APPROVED`.
-- R10 — Abrir un PR desde la sesión principal no pregunta si existe el verde del gate completo para los bytes que se publican; si falta, pregunta nombrándolo. Un subagente siempre pregunta.
+- R10 — Abrir un PR a `prTarget` del repo desde la sesión principal no pregunta con el verde del gate completo para esos bytes; sin él, pregunta nombrándolo. Un subagente siempre pregunta.
 - R11 — No cambian: el diálogo de merge, push forzado, aprobar revisiones y Jira; los guards; las reglas `deny`; las specs y el nivel 2.
 - R12 — Tras el push, la sesión lee los checks una vez y reporta. No vigila el CI; el seguimiento se pide aparte.
 - R13 — `doctor` avisa cuando las áreas críticas cubren más del 25% de los archivos versionados, y lista las entradas que más pesan.
