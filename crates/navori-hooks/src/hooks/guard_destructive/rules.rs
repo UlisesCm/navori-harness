@@ -878,7 +878,7 @@ pub(super) fn evaluate(
         }
         // Still unreadable: a heredoc that names nothing owned and copies nothing is data.
         if verdict == CopyDest::Unparsed {
-            verdict = heredoc_copy::verdict(cmd, rules, &inputs)?;
+            verdict = heredoc_copy::verdict(cmd, &inputs);
         }
         match verdict {
             CopyDest::Safe => {}
