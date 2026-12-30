@@ -58,13 +58,33 @@ const GATE: [&str; 16] = [
 
 const GIT: &str = r"(^|[[:space:]])git([[:space:]]+(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+";
 const GH: &str = r"(^|[[:space:]])gh([[:space:]]+(-R|--repo)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+";
-const OPAQUE: &str = r"\$\(|`|(^|[;&|(]|[[:space:]])(sh|bash|zsh|dash|ksh)[[:space:]]+-[a-z]*c|(^|[;&|(]|[[:space:]])eval([[:space:]]|$)";
-const RAW_TRIGGER: &str = r"git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+(merge|director|worktree[[:space:]]+reclaim)|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy";
+/// What may stand before `sh -c` or `eval`.
+const START: &str = r"(^|[;&|(]|[[:space:]]|/)";
+/// A shell and its `-c`, with any words between them (`bash -o pipefail -c`).
+const SHELL_C: &str =
+    r#"(sh|bash|zsh|dash|ksh)([[:space:]]+[^[:space:];&|<>"']+)*[[:space:]]+-[a-z]*c"#;
+/// A command substitution (three levels of parentheses) or a backtick span.
+const SPAN: &str = r"\$\([^()]*(\([^()]*(\([^()]*\)[^()]*)*\)[^()]*)*\)|`[^`]*`";
+/// A quoted string, as the shell would pair it.
+const TEXT: &str = r#"("(\\.|[^"\\])*"|'[^']*')"#;
+/// A word with a separator, quoted or escaped: the segment split cuts the call there.
+const CUT: &str =
+    r#"("[^"[:space:]]*[;&|][^"[:space:]]*"|'[^'[:space:]]*[;&|][^'[:space:]]*'|\\[;&|])"#;
+/// One word of a call, quoted text included.
+const WORD: &str = r#"([^;&|[:space:]"'\\]|"(\\.|[^"\\])*"|'[^']*'|\\.)"#;
 const GRAPHQL_MERGE: &str = r"mergePullRequest|enablePullRequestAutoMerge";
 const PROTECTED: &str = r"(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)";
-const WRITE: &str = r"(>|(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i)";
+const WRITE_VERB: &str = r"(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i";
+/// `gh` command groups whose [`GH_READ_VERBS`] are known to only read.
+const GH_GROUPS: [&str; 12] = [
+    "pr", "issue", "release", "run", "workflow", "repo", "label", "cache", "ruleset", "secret",
+    "variable", "project",
+];
+const GH_READ_VERBS: [&str; 8] = [
+    "view", "list", "diff", "checks", "status", "watch", "download", "search",
+];
 const API_PATH: &str =
-    r"(^|/)pulls/[0-9]+/merge([?/[:space:]]|$)|/git/refs|/releases([/?[:space:]]|$)";
+    r"(^|/)pulls/([0-9]+|\$)/merge([?/[:space:]]|$)|/git/refs|/releases([/?[:space:]]|$)";
 const LITERAL_METHOD: &str = r"^(GET|HEAD)$";
 
 /// What the rules need to know about the repository. Every answer is `None` when unknown.
@@ -99,6 +119,14 @@ pub enum Decision {
     Ask(&'static str, &'static str),
 }
 
+const OPAQUE_ASK: Decision =
+    Decision::Ask("opaque", "this command runs code the guard cannot read");
+
+const PROTECTED_WRITE: Decision = Decision::Ask(
+    "protected-write",
+    "a shell write to flight rules, project config, Claude settings, hooks or the consent store needs confirmation",
+);
+
 struct Rules {
     push: Regex,
     merge: Regex,
@@ -119,17 +147,35 @@ struct Rules {
     gh_api: Regex,
     gh_any: Regex,
     opaque: Regex,
-    raw_trigger: Regex,
+    /// `git -C <dir>`: a directory, never the program.
+    git_dir: Regex,
+    span: Regex,
+    script_text: Regex,
+    script_expansion: Regex,
+    text: Regex,
+    unquote: Regex,
+    blanked: Regex,
+    substitution: Regex,
+    backticks: Regex,
+    hidden_release: Regex,
+    hidden_api_word: Regex,
+    hidden_api_path: Regex,
     graphql: Regex,
     protected: Regex,
-    write: Regex,
+    write_verb: Regex,
+    target_protected: Regex,
+    target_unknown: Regex,
     api_path: Regex,
     literal_method: Regex,
+    quote_cut: Regex,
+    forced_redirect: Regex,
     origin: Regex,
 }
 
 fn rules(locale: Locale) -> Result<Rules, regex::Error> {
     let r = |text: &str| locale.ere(text);
+    let gh_api = format!("{GH}api([[:space:]]|$)");
+    let script = format!("{START}({SHELL_C}|eval)[[:space:]]+");
     Ok(Rules {
         push: r(&format!("{GIT}push([[:space:]]|$)"))?,
         merge: r(&format!("{GH}pr[[:space:]]+merge([[:space:]]|$)"))?,
@@ -161,15 +207,40 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         var_program: r(
             r"(^|[[:space:]])\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)",
         )?,
-        gh_api: r(&format!("{GH}api([[:space:]]|$)"))?,
+        gh_api: r(&gh_api)?,
         gh_any: r(r"(^|[[:space:]])gh([[:space:]]|$)")?,
-        opaque: r(OPAQUE)?,
-        raw_trigger: r(RAW_TRIGGER)?,
+        opaque: r(&format!(
+            r"\$\(|`|{START}{SHELL_C}|{START}eval([[:space:]]|$)"
+        ))?,
+        git_dir: r(r"(^|[[:space:]])git[[:space:]]+-C[[:space:]]+[^[:space:]]+")?,
+        span: r(SPAN)?,
+        script_text: r(&format!("{script}{TEXT}"))?,
+        script_expansion: r(&format!(r#"{script}"?(\$|`)"#))?,
+        text: r(TEXT)?,
+        unquote: r(r"\x01.([^\x02\x03[:space:]]*).\x02")?,
+        blanked: r(r"\x01[^\x02]*\x02")?,
+        substitution: r(r"\$\([^()]*\)")?,
+        backticks: r("`[^`]*`")?,
+        hidden_release: r(&format!(r"{GH}release[[:space:]]+(\$[[:space:]]|_Q_|`)"))?,
+        hidden_api_word: r(&format!(
+            r"{GH}api[[:space:]]+([^[:space:]]+[[:space:]]+)*(\$[[:space:]]|`)"
+        ))?,
+        hidden_api_path: r(&format!(
+            r"{GH}api[[:space:]]+(.*[[:space:]])?[^[:space:]=]*\$([[:space:]]|$)|{GH}api[[:space:]]+((-X|--method)[[:space:]]+[A-Z]+[[:space:]]+)?_Q_"
+        ))?,
         graphql: r(GRAPHQL_MERGE)?,
         protected: r(PROTECTED)?,
-        write: r(WRITE)?,
+        write_verb: r(WRITE_VERB)?,
+        target_protected: r(&format!(">[>[:space:]]*[^[:space:];&|<>]*{PROTECTED}"))?,
+        // A redirect target that is not the literal path: it asks when the text names one.
+        target_unknown: r(r"(>[>[:space:]]*([^[:space:]<>]*(\$|`|_Q_|\\|\*|\?|\[)|$|<))")?,
+        // In opaque code: an expansion, glob or placeholder target, or a relative one after `cd`.
         api_path: r(API_PATH)?,
         literal_method: r(LITERAL_METHOD)?,
+        quote_cut: r(&format!(
+            r#"(^|[^[:alnum:]_-])gh([[:space:]]+{WORD}+)*[[:space:]]+api([[:space:]]+{WORD}+)*[[:space:]]+{WORD}*{CUT}{WORD}*([[:space:]]+{WORD}+)*[[:space:]]+["']?[$`-]"#
+        ))?,
+        forced_redirect: r(r">&([^0-9\n-])")?,
         origin: r(r"^.*[:/]([^/:]+/[^/]+)$")?,
     })
 }
@@ -358,9 +429,153 @@ fn api_writes(segment: &str, rules: &Rules) -> bool {
     }
 }
 
+/// Whether the `gh api` call that starts `text` may write: like [`api_writes`], plus attached
+/// and clustered short flags and any word the shell expands before the next separator.
+fn api_tail_writes(text: &str, rules: &Rules) -> bool {
+    let text = text.replace(['(', ')', '{', '}'], " ");
+    let (mut has_method, mut data, mut same_command) = (false, false, true);
+    let mut iter = tokens(&text).into_iter();
+    while let Some(token) = iter.next() {
+        if same_command && token.starts_with(['$', '`']) {
+            return true;
+        }
+        if token.contains([';', '&', '|']) {
+            same_command = false;
+        }
+        let mut method = None;
+        if token == "--method" {
+            method = Some(iter.next().unwrap_or(""));
+        } else if let Some(value) = token.strip_prefix("--method=") {
+            method = Some(value);
+        } else if token.starts_with("--") {
+            data |= ["--field", "--raw-field", "--input"]
+                .iter()
+                .any(|flag| token.split('=').next() == Some(*flag));
+        } else if let Some(cluster) = token.strip_prefix('-') {
+            let end = cluster
+                .find(|c: char| !c.is_ascii_alphabetic())
+                .unwrap_or(cluster.len());
+            let letters = &cluster[..end];
+            if let Some(at) = letters.find('X') {
+                let value = &cluster[at + 1..];
+                method = Some(if value.is_empty() {
+                    iter.next().unwrap_or("")
+                } else {
+                    value
+                });
+            } else {
+                data |= letters.contains(['f', 'F']);
+            }
+        }
+        if let Some(value) = method {
+            has_method = true;
+            let value = value.trim_end_matches([';', '&', '|']);
+            if !rules.literal_method.is_match(value) {
+                return true;
+            }
+        }
+    }
+    data && !has_method
+}
+
+/// Whether a `gh` segment is a call known to only read.
+fn gh_reads(segment: &str, rules: &Rules) -> bool {
+    let all = tokens(segment);
+    if segment.contains('`') || all.iter().filter(|t| **t == "gh").count() != 1 {
+        return false;
+    }
+    let mut rest = all.iter().copied().skip_while(|t| *t != "gh").skip(1);
+    let mut word = || loop {
+        match rest.next()? {
+            "-R" | "--repo" => {
+                rest.next();
+            }
+            token if token.starts_with("--repo=") => {}
+            token => return Some(token),
+        }
+    };
+    match word() {
+        Some("api") => {
+            // A quoted word with blanks may be a flag unless it is the value of one of these.
+            let hidden_flag = all.iter().enumerate().any(|(at, token)| {
+                *token == "_Q_"
+                    && !matches!(
+                        at.checked_sub(1).and_then(|p| all.get(p)).copied(),
+                        Some(
+                            "-H" | "--header"
+                                | "-q"
+                                | "--jq"
+                                | "-t"
+                                | "--template"
+                                | "-p"
+                                | "--preview"
+                        )
+                    )
+            });
+            !hidden_flag && !api_tail_writes(segment, rules)
+        }
+        Some("search") => true,
+        Some(group) if GH_GROUPS.contains(&group) => {
+            word().is_some_and(|verb| GH_READ_VERBS.contains(&verb))
+        }
+        _ => false,
+    }
+}
+
+/// Whether a segment writes a protected path: a redirect to it (or to a target that cannot be
+/// told while the segment names one) or a write verb next to it.
+fn writes_protected(segment: &str, rules: &Rules) -> bool {
+    rules.target_protected.is_match(segment)
+        || (rules.protected.is_match(segment)
+            && (rules.target_unknown.is_match(segment) || rules.write_verb.is_match(segment)))
+}
+
+/// The text the segment rules may miss, read line by line: every substitution and script
+/// without its quotes; the command with its quotes paired left to right across lines; and the
+/// command with each substitution collapsed to `$`, so what surrounds it keeps its shape.
+fn hidden_code(joined: &str, rules: &Rules) -> String {
+    let lines = || joined.split('\n');
+    let spans = lines()
+        .flat_map(|line| rules.span.find_iter(line))
+        .map(|m| m.as_str().strip_prefix("$(").unwrap_or(m.as_str()));
+    let scripts = lines()
+        .flat_map(|line| rules.script_text.find_iter(line))
+        .map(|m| m.as_str());
+    let mut out: Vec<String> = spans
+        .chain(scripts)
+        .map(|found| found.replace(['\'', '"', '\\'], "").replace('`', ";"))
+        .collect();
+    let one_line = joined.replace('\n', "\u{3}");
+    let marked = rules.text.replace_all(&one_line, "\u{1}${0}\u{2}");
+    let unquoted = rules.unquote.replace_all(&marked, "${1}");
+    out.push(
+        rules
+            .blanked
+            .replace_all(&unquoted, "_Q_")
+            .replace('\u{3}', "\n"),
+    );
+    out.extend(lines().map(|line| {
+        let inner = rules.substitution.replace_all(line, "$$");
+        let outer = rules.substitution.replace_all(&inner, "$$");
+        rules.backticks.replace_all(&outer, "$$").into_owned()
+    }));
+    out.join("\n")
+}
+
+/// What holds for the whole command while its segments are judged.
+#[derive(Clone, Copy)]
+struct Command {
+    /// The payload carries an `agent_id`.
+    agent: bool,
+    /// It may hide code from the segment rules.
+    gate: bool,
+    /// A `gh api` call goes on after a cut: no `gh` segment is a known read.
+    cut: bool,
+}
+
 fn segment_decision(
     segment: &str,
-    agent: bool,
+    command: Command,
     rules: &Rules,
     host: &dyn Host,
     integration: &BTreeSet<String>,
@@ -402,7 +617,7 @@ fn segment_decision(
     if m(&rules.merge) && m(&rules.admin) {
         return (deny("admin-merge", "gh pr merge --admin is blocked"), asks);
     }
-    if agent && m(&rules.navori_merge) {
+    if command.agent && m(&rules.navori_merge) {
         return (
             deny(
                 "merge-from-agent",
@@ -411,7 +626,7 @@ fn segment_decision(
             asks,
         );
     }
-    if agent && m(&rules.navori_director) && !m(&rules.navori_director_inbox) {
+    if command.agent && m(&rules.navori_director) && !m(&rules.navori_director_inbox) {
         return (
             deny(
                 "merge-from-agent",
@@ -420,7 +635,7 @@ fn segment_decision(
             asks,
         );
     }
-    if agent && m(&rules.navori_reclaim) {
+    if command.agent && m(&rules.navori_reclaim) {
         return (
             deny(
                 "merge-from-agent",
@@ -460,6 +675,7 @@ fn segment_decision(
         ));
     }
     if m(&rules.gh_any)
+        && (command.cut || !gh_reads(segment, rules))
         && named_repos(segment)
             .iter()
             .any(|repo| origin.is_empty() || repo != origin)
@@ -475,17 +691,22 @@ fn segment_decision(
             "navori merge with HOME overridden needs confirmation",
         ));
     }
-    if m(&rules.var_program) {
-        asks.push(Decision::Ask(
-            "opaque",
-            "this command runs code the guard cannot read",
-        ));
+    if rules
+        .var_program
+        .is_match(&rules.git_dir.replace_all(segment, " git"))
+    {
+        asks.push(OPAQUE_ASK);
     }
-    if m(&rules.protected) && m(&rules.write) {
-        asks.push(Decision::Ask(
-            "protected-write",
-            "a shell write to flight rules, project config, Claude settings, hooks or the consent store needs confirmation",
-        ));
+    // A `gh release` or `gh api` with a part that cannot be told.
+    if command.gate
+        && (m(&rules.hidden_release)
+            || m(&rules.hidden_api_word)
+            || (m(&rules.hidden_api_path) && api_writes(segment, rules)))
+    {
+        asks.push(OPAQUE_ASK);
+    }
+    if writes_protected(segment, rules) {
+        asks.push(PROTECTED_WRITE);
     }
     (None, asks)
 }
@@ -513,24 +734,59 @@ pub fn classify(
     // The shell tests the raw text with its line breaks turned into blanks.
     let flat = cmd.replace('\n', " ");
     let mut asks = Vec::new();
-    if rules.opaque.is_match(&flat) && rules.raw_trigger.is_match(&flat) {
-        asks.push(Decision::Ask(
-            "opaque",
-            "this command runs code the guard cannot read",
-        ));
-    }
     if rules.graphql.is_match(&flat) && rules.gh_api.is_match(&flat) {
         asks.push(Decision::Ask(
             "graphql-merge",
             "a GraphQL merge mutation needs confirmation",
         ));
     }
+    let gate = rules.opaque.is_match(&flat);
+    let command = Command {
+        agent,
+        gate,
+        // Line by line, as `grep` reads it.
+        cut: cmd
+            .replace("\\\n", " ")
+            .split('\n')
+            .any(|line| rules.quote_cut.is_match(line)),
+    };
+    let judge =
+        |segment: &str| segment_decision(segment, command, &rules, host, &integration, &origin);
     for segment in &segments {
-        let (deny, found) = segment_decision(segment, agent, &rules, host, &integration, &origin);
+        let (deny, found) = judge(segment);
         if let Some(deny) = deny {
             return Ok(deny);
         }
         asks.extend(found);
+    }
+    // In the hidden code nothing denies: whatever the rules would stop there asks `opaque`.
+    if gate && asks.is_empty() {
+        let joined = cmd.replace("\\\n", " ");
+        let stops = guard_segments(&hidden_code(&joined, &rules), locale)
+            .map_err(Failure)?
+            .iter()
+            .any(|segment| {
+                let (deny, found) = judge(segment);
+                deny.is_some() || !found.is_empty()
+            });
+        if stops
+            || joined
+                .split('\n')
+                .any(|line| rules.script_expansion.is_match(line))
+        {
+            asks.push(OPAQUE_ASK);
+        }
+    }
+    // `>|` and `>&file` write too, but the segment split cuts them at the `|` or `&`.
+    let forced = cmd.replace(">|", "> ");
+    let forced = rules.forced_redirect.replace_all(&forced, "> ${1}");
+    if forced != cmd
+        && guard_segments(&forced, locale)
+            .map_err(Failure)?
+            .iter()
+            .any(|segment| writes_protected(segment, &rules))
+    {
+        asks.push(PROTECTED_WRITE);
     }
     Ok(asks.into_iter().next().unwrap_or(Decision::Pass))
 }

@@ -15,7 +15,16 @@
 #     a `gh api` write to merges, refs or releases (also an inferred POST and a method that is not
 #     a literal GET), a GraphQL merge mutation, a `gh` call naming a repo other than origin,
 #     `HOME=... navori merge`, a shell write to the flight rules, the project config, Claude
-#     settings, hooks or the consent store, and a `sh -c`, `eval` or `$(...)` it cannot open.
+#     settings, hooks or the consent store (a redirect to it or a write verb), and `opaque`.
+#     A `gh` read (view, list, diff, checks, status, watch, download, search, `gh api` GET) of
+#     another repo passes.
+#
+# `opaque` asks when code the segment rules could not read contains something they would stop:
+# `$(...)`, backticks, the script of `sh -c` or `eval`, and the command with its quotes paired
+# across lines, each judged by the same rules; also a `sh -c`/`eval` script that is an expansion
+# and a `gh release` or `gh api` write with a part that cannot be told. Denies come only from the
+# visible command. Past 6 s a long command asks instead of running into the hook timeout, which does not
+# block (the native lane has no such ceiling).
 #
 # The native binary implements the same classification, so both lanes answer alike. Without the
 # binary this script is the guard. It is a seatbelt, not a sandbox: `npx`, `corepack`, `node -e`
@@ -34,6 +43,7 @@
 #     navori merge from a subagent); the message names the rule and says not to retry.
 #   - everything else asks (exit 0 with an `ask` answer): the call can still be confirmed.
 set -euo pipefail
+SECONDS=0
 
 nv_payload_fields="permission_mode tool_input.command"
 payload_load() { :; }
@@ -47,8 +57,6 @@ esac
 
 payload_load
 cmd=$(extract_cmd)
-
-
 
 # UNREADABLE COMMAND (#1895) — same fail-safe as guard-destructive: a command string this lane
 # could not read must not pass as "no command". The native `payload::unreadable_evaluation`
@@ -70,14 +78,32 @@ case "$payload" in *'"agent_id"'*) nv_agent=1 ;; esac
 
 GIT='(^|[[:space:]])git([[:space:]]+(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+'
 GH='(^|[[:space:]])gh([[:space:]]+(-R|--repo)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+'
-OPAQUE='\$\(|`|(^|[;&|(]|[[:space:]])(sh|bash|zsh|dash|ksh)[[:space:]]+-[a-z]*c|(^|[;&|(]|[[:space:]])eval([[:space:]]|$)'
-RAW_TRIGGER='git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+(merge|director|worktree[[:space:]]+reclaim)|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy'
+# Code the segment rules may not read whole: a substitution, `sh -c` (words may stand before
+# `-c`, as in `bash -o pipefail -c`) or `eval`.
+START='(^|[;&|(]|[[:space:]]|/)'
+SHELL_C='(sh|bash|zsh|dash|ksh)([[:space:]]+[^[:space:];&|<>"'\'']+)*[[:space:]]+-[a-z]*c'
+OPAQUE='\$\(|`|'"${START}${SHELL_C}|${START}eval([[:space:]]|\$)"
+# A substitution (three levels of parentheses) or a backtick span, and a quoted string.
+SPAN='\$\([^()]*(\([^()]*(\([^()]*\)[^()]*)*\)[^()]*)*\)|`[^`]*`'
+TEXT="(\"(\\\\.|[^\"\\\\])*\"|'[^']*')"
+# What a `sh -c` or an `eval` runs comes right after this.
+SCRIPT="${START}(${SHELL_C}|eval)[[:space:]]+"
+NV_OPAQUE="this command runs code the guard cannot read"
+# A `gh api` call that goes on, with a flag or an expansion, after a separator inside a quoted
+# word or escaped: the segment split cuts it there and hides what follows. CUT is that word;
+# WORD is one word of a call, quoted text included.
+CUT="(\"[^\"[:space:]]*[;&|][^\"[:space:]]*\"|'[^'[:space:]]*[;&|][^'[:space:]]*'|\\\\[;&|])"
+WORD="([^;&|[:space:]\"'\\\\]|\"(\\\\.|[^\"\\\\])*\"|'[^']*'|\\\\.)"
+QUOTE_CUT="(^|[^[:alnum:]_-])gh([[:space:]]+${WORD}+)*[[:space:]]+api([[:space:]]+${WORD}+)*[[:space:]]+${WORD}*${CUT}${WORD}*([[:space:]]+${WORD}+)*[[:space:]]+[\"']?[\$\`-]"
 GRAPHQL_MERGE='mergePullRequest|enablePullRequestAutoMerge'
 PROTECTED='(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)'
-WRITE='(>|(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i)'
-API_PATH='(^|/)pulls/[0-9]+/merge([?/[:space:]]|$)|/git/refs|/releases([/?[:space:]]|$)'
+WRITE_VERB='(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i'
+API_PATH='(^|/)pulls/([0-9]+|\$)/merge([?/[:space:]]|$)|/git/refs|/releases([/?[:space:]]|$)'
 GH_API="${GH}api([[:space:]]|\$)"
 GH_ANY='(^|[[:space:]])gh([[:space:]]|$)'
+# Redirect targets: the protected path itself, or one that cannot be told.
+TARGET_PROTECTED=">[>[:space:]]*[^[:space:];&|<>]*${PROTECTED}"
+TARGET_UNKNOWN='(>[>[:space:]]*([^[:space:]<>]*(\$|`|_Q_|\\|\*|\?|\[)|$|<))'
 
 # Repository facts; any failure is "unknown" (an empty answer).
 nv_current() { git symbolic-ref --quiet --short HEAD 2>/dev/null || true; }
@@ -95,6 +121,120 @@ nv_integration() {
     | tr -d '" \t' | tr ',' '\n'
 }
 
+# `G <text> <regex>`: whether a line of the text matches.
+G() { grep -Eq -- "$2" <<<"$1"; }
+
+# Whether the `gh api` call that starts the text may write: like `nv_api_writes`, plus attached
+# and clustered short flags and any word the shell expands before the next separator.
+nv_api_tail_writes() {
+  local take=0 has_method=0 data=0 same=1 t cluster letters method
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    if [ "$take" = 1 ]; then
+      take=0
+      method=${t%"${t##*[!;&|]}"}
+      case "$method" in GET | HEAD) ;; *) return 0 ;; esac
+      continue
+    fi
+    if [ "$same" = 1 ]; then
+      case "$t" in '$'* | '`'*) return 0 ;; esac
+    fi
+    case "$t" in *';'* | *'&'* | *'|'*) same=0 ;; esac
+    case "$t" in
+      --method)
+        take=1
+        has_method=1
+        continue
+        ;;
+      --method=*) method=${t#--method=} ;;
+      --field | --field=* | --raw-field | --raw-field=* | --input | --input=*)
+        data=1
+        continue
+        ;;
+      --*) continue ;;
+      -*)
+        cluster=${t#-}
+        letters=${cluster%%[!A-Za-z]*}
+        case "$letters" in
+          *X*)
+            method=${cluster#*X}
+            if [ -z "$method" ]; then
+              take=1
+              has_method=1
+              continue
+            fi
+            ;;
+          *[fF]*)
+            data=1
+            continue
+            ;;
+          *) continue ;;
+        esac
+        ;;
+      *) continue ;;
+    esac
+    has_method=1
+    method=${method%"${method##*[!;&|]}"}
+    case "$method" in GET | HEAD) ;; *) return 0 ;; esac
+  done <<EOF
+$(printf '%s\n' "$1" | tr '(){}' '    ' | tr -s ' \t' '\n\n')
+EOF
+  # A method flag with nothing after it.
+  [ "$take" = 0 ] || return 0
+  [ "$data" = 1 ] && [ "$has_method" = 0 ]
+}
+
+# Whether the current `gh` segment is a call known to only read.
+nv_gh_reads() {
+  local t seen=0 count=0 skip=0 group="" verb="" prev="" quoted_flag=0
+  case "$seg" in *'`'*) return 1 ;; esac
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    if [ "$t" = _Q_ ]; then
+      case "$prev" in
+        -H | --header | -q | --jq | -t | --template | -p | --preview) ;;
+        *) quoted_flag=1 ;;
+      esac
+    fi
+    prev=$t
+    if [ "$t" = gh ]; then
+      count=$((count + 1))
+      seen=1
+      continue
+    fi
+    if [ "$seen" = 0 ] || [ -n "$verb" ]; then continue; fi
+    if [ "$skip" = 1 ]; then
+      skip=0
+      continue
+    fi
+    case "$t" in
+      -R | --repo) skip=1 ;;
+      --repo=*) ;;
+      *) if [ -z "$group" ]; then group=$t; else verb=$t; fi ;;
+    esac
+  done <<EOF
+$(nv_tokens)
+EOF
+  [ "$count" = 1 ] || return 1
+  case "$group" in
+    api) [ "$quoted_flag" = 0 ] && ! nv_api_tail_writes "$seg" ;;
+    search) return 0 ;;
+    pr | issue | release | run | workflow | repo | label | cache | ruleset | secret | variable | project)
+      case "$verb" in
+        view | list | diff | checks | status | watch | download | search) return 0 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# Whether the current segment writes a protected path: a redirect to it (or to a target that
+# cannot be told while the segment names one) or a write verb next to it.
+nv_writes_protected() {
+  M "$TARGET_PROTECTED" || { M "$PROTECTED" && { M "$TARGET_UNKNOWN" || M "$WRITE_VERB"; }; }
+}
+
 nv_integration_list=$(nv_integration || true)
 nv_origin_name=$(nv_origin || true)
 
@@ -105,7 +245,13 @@ nv_tokens() { printf '%s\n' "$seg" | tr -s ' \t' '\n\n'; }
 # `M <regex>`: whether the current segment matches.
 M() { printf '%s' "$seg" | grep -Eq -- "$1"; }
 
+# In the hidden code nothing denies: whatever the rules would stop there asks `opaque`.
+nv_hidden=0
 nv_deny() {
+  if [ "$nv_hidden" = 1 ]; then
+    nv_ask opaque "$NV_OPAQUE"
+    return 0
+  fi
   echo "[navori] BLOCKED by autonomy-guard (rule $1): $2. Do not retry: this is a block, not a timeout." >&2
   exit 2
 }
@@ -113,10 +259,10 @@ nv_deny() {
 nv_first_rule=""
 nv_first_text=""
 nv_ask() {
-  if [ -z "$nv_first_rule" ]; then
-    nv_first_rule="$1"
-    nv_first_text="$2"
-  fi
+  [ -z "$nv_first_rule" ] || return 0
+  if [ "$nv_hidden" = 1 ]; then set -- opaque "$NV_OPAQUE"; fi
+  nv_first_rule="$1"
+  nv_first_text="$2"
 }
 
 # The first `remote.<name>.push` of the remote: a refspec the command line does not show.
@@ -280,24 +426,36 @@ EOF
   [ "$data" = 1 ]
 }
 
-nv_flat=$(printf '%s' "$cmd" | tr '\n' ' ')
-if printf '%s' "$nv_flat" | grep -Eq -- "$OPAQUE" && printf '%s' "$nv_flat" | grep -Eq -- "$RAW_TRIGGER"; then
-  nv_ask opaque "this command runs code the guard cannot read"
-fi
-if printf '%s' "$nv_flat" | grep -Eq -- "$GRAPHQL_MERGE" && printf '%s' "$nv_flat" | grep -Eq -- "$GH_API"; then
-  nv_ask graphql-merge "a GraphQL merge mutation needs confirmation"
-fi
+# One segment per line of the text given.
+nv_split() {
+  local norm=${1//$'\\\n'/ }
+  printf '%s\n' "$norm" | sed -E \
+    -e 's/[0-9]*>&[0-9-]//g' \
+    -e "s/'([^' [:space:]]*)'/\\1/g" \
+    -e 's/"([^" [:space:]]*)"/\1/g' \
+    -e "s/'[^']*'/_Q_/g" \
+    -e 's/"[^"]*"/_Q_/g' \
+    -e "s/['\"]//g" | tr ';|&(){}' '\n\n\n    '
+}
 
-nv_norm=${cmd//$'\\\n'/ }
-nv_segments=$(printf '%s\n' "$nv_norm" | sed -E \
-  -e 's/[0-9]*>&[0-9-]//g' \
-  -e "s/'([^' [:space:]]*)'/\\1/g" \
-  -e 's/"([^" [:space:]]*)"/\1/g' \
-  -e "s/'[^']*'/_Q_/g" \
-  -e 's/"[^"]*"/_Q_/g' \
-  -e "s/['\"]//g" | tr ';|&(){}' '\n\n\n    ')
+# Only segments some rule can match are judged, and a repeated one only once: this filter must
+# stay a superset of every rule below.
+NV_CANDIDATE="(npm|pnpm|bun|yarn)[[:space:]].*publish|${GH_ANY}|${GIT}(tag|push)([[:space:]]|\$)|\\\$.*[[:space:]](merge|director)([[:space:]]|\$)|HOME=.*merge|${PROTECTED}"
+[ "$nv_agent" = 0 ] || NV_CANDIDATE="$NV_CANDIDATE|navori(-rust)?[[:space:]]+(merge|director|worktree)"
 
+# The segment rules over the text given. The 6 s ceiling starts after 20 segments, so a short
+# command keeps its verdict on a loaded machine.
+nv_read=0
+nv_judge() {
+  local nv_segments
+  nv_segments=$(nv_split "$1" | grep -E -- "$NV_CANDIDATE" | awk '!seen[$0]++' || true)
 while IFS= read -r seg; do
+  nv_read=$((nv_read + 1))
+  if [ "$nv_read" -gt 20 ] && [ "$SECONDS" -ge 6 ]; then
+    nv_hidden=0
+    nv_ask opaque "this command is too long to read in time"
+    break
+  fi
   seg=${seg#"${seg%%[![:space:]]*}"}
   seg=${seg%"${seg##*[![:space:]]}"}
   [ -n "$seg" ] || continue
@@ -359,7 +517,8 @@ while IFS= read -r seg; do
   if M "$GH_API" && M "$API_PATH" && nv_api_writes; then
     nv_ask api-write "a gh api write to merge, refs or releases needs confirmation"
   fi
-  if M "$GH_ANY"; then
+  # What is left of a cut call may hide its fields, so it is never a known read.
+  if M "$GH_ANY" && { [ "$nv_cut" = 1 ] || ! nv_gh_reads; }; then
     while IFS= read -r nv_repo; do
       [ -n "$nv_repo" ] || continue
       if [ -z "$nv_origin_name" ] || [ "$nv_repo" != "$nv_origin_name" ]; then
@@ -370,15 +529,71 @@ while IFS= read -r seg; do
   if M '(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?navori(-rust)?[[:space:]]+merge([[:space:]]|$)'; then
     nv_ask home-merge "navori merge with HOME overridden needs confirmation"
   fi
-  if M '(^|[[:space:]])\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)'; then
-    nv_ask opaque "this command runs code the guard cannot read"
+  # The value of `git -C` is a directory, never the program.
+  if G "$(sed -E 's/(^|[[:space:]])git[[:space:]]+-C[[:space:]]+[^[:space:]]+/ git/g' <<<"$seg")" \
+    '(^|[[:space:]])\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)'; then
+    nv_ask opaque "$NV_OPAQUE"
   fi
-  if M "$PROTECTED" && M "$WRITE"; then
+  # A `gh release` or `gh api` with a part that cannot be told.
+  if [ "$nv_gate" = 1 ] && { M "${GH}release[[:space:]]+(\\\$[[:space:]]|_Q_|\`)" \
+    || M "${GH}api[[:space:]]+([^[:space:]]+[[:space:]]+)*(\\\$[[:space:]]|\`)" \
+    || { M "${GH}api[[:space:]]+(.*[[:space:]])?[^[:space:]=]*\\\$([[:space:]]|\$)|${GH}api[[:space:]]+((-X|--method)[[:space:]]+[A-Z]+[[:space:]]+)?_Q_" && nv_api_writes; }; }; then
+    nv_ask opaque "$NV_OPAQUE"
+  fi
+  if nv_writes_protected; then
     nv_ask protected-write "a shell write to flight rules, project config, Claude settings, hooks or the consent store needs confirmation"
   fi
 done <<EOF
 $nv_segments
 EOF
+}
+
+# The text the segment rules may miss, read line by line: every substitution and script without
+# its quotes; the command with its quotes paired left to right across lines; and the command with
+# each substitution collapsed to `$`, so what surrounds it keeps its shape.
+nv_hidden_code() {
+  local a=$'\001' b=$'\002' n=$'\003'
+  {
+    grep -oE -- "$SPAN" <<<"$nv_joined" | sed 's/^\$(//' || true
+    grep -oE -- "$SCRIPT$TEXT" <<<"$nv_joined" || true
+  } | tr -d "'\"\\\\" | tr '`' ';'
+  tr '\n' '\003' <<<"$nv_joined" \
+    | sed -E -e "s/$TEXT/${a}&${b}/g" -e "s/${a}.([^${b}${n}[:space:]]*).${b}/\\1/g" -e "s/${a}[^${b}]*${b}/_Q_/g" \
+    | tr '\003' '\n'
+  sed -E -e 's/\$\([^()]*\)/$/g' -e 's/\$\([^()]*\)/$/g' -e 's/`[^`]*`/$/g' <<<"$nv_joined"
+}
+
+nv_flat=$(printf '%s' "$cmd" | tr '\n' ' ')
+nv_gate=0
+if G "$nv_flat" "$OPAQUE"; then nv_gate=1; fi
+nv_cut=0
+if G "${cmd//$'\\\n'/ }" "$QUOTE_CUT"; then nv_cut=1; fi
+if G "$nv_flat" "$GRAPHQL_MERGE" && G "$nv_flat" "$GH_API"; then
+  nv_ask graphql-merge "a GraphQL merge mutation needs confirmation"
+fi
+nv_judge "$cmd"
+
+if [ "$nv_gate" = 1 ] && [ -z "$nv_first_rule" ]; then
+  nv_joined=${cmd//$'\\\n'/ }
+  nv_hidden=1
+  nv_judge "$(nv_hidden_code)"
+  if G "$nv_joined" "${SCRIPT}\"?(\\\$|\`)"; then
+    nv_ask opaque "$NV_OPAQUE"
+  fi
+  nv_hidden=0
+fi
+
+# `>|` and `>&file` write too, but the segment split cuts them at the `|` or `&`.
+nv_forced=$(printf '%s' "$cmd" | sed -E -e 's/>\|/> /g' -e 's/>&([^0-9-])/> \1/g')
+if [ "$nv_forced" != "$cmd" ]; then
+  while IFS= read -r seg; do
+    if [ -n "$seg" ] && nv_writes_protected; then
+      nv_ask protected-write "a shell write to flight rules, project config, Claude settings, hooks or the consent store needs confirmation"
+    fi
+  done <<EOF
+$(nv_split "$nv_forced" | grep -E -- "$PROTECTED" | awk '!seen[$0]++' || true)
+EOF
+fi
 
 if [ -n "$nv_first_rule" ]; then
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[navori] autonomy-guard (rule %s): %s. Confirm before it runs."}}\n' "$nv_first_rule" "$nv_first_text"

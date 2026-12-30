@@ -471,7 +471,7 @@ fn a_non_utf8_origin_stays_another_repo() -> TestResult {
     fs::write(&config, bytes)?;
     for lane in ["shell", "rust"] {
         assert_asks(
-            &world.run("gh issue list -R acme/app\u{fffd}", lane)?,
+            &world.run("gh issue edit 1 -R acme/app\u{fffd}", lane)?,
             "other-repo",
         );
     }
