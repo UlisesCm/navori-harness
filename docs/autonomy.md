@@ -69,7 +69,9 @@ repo, base, head or directory, or a flag the hook does not know, asks even with 
 destination that is proved inside a form it cannot read (other steps in the same call, a variable, a
 `--head` equal to the current branch) goes back to the agent: the call exits 2, nothing runs, and the
 reason says to repeat the same `gh pr` command alone. A `gh pr create` whose only gap is `--base`
-also goes back, to name the base. Text that the hook had to drop to read the command (a heredoc
+also goes back, to name the base. In the same call, a `git` or `gh` step outside a short list (`unlisted`
+in `pr_publisher_confirm/mod.rs`: reads, `git add`, `git commit`, `git fetch` and a push to `origin`) also
+asks: it may change the remote, repo or branch, and that change would outlive the call. Text that the hook had to drop to read the command (a heredoc
 body, a comment) never lets it pass. With delivery `commit` nothing goes back; it asks.
 
 A first segment `cd <path>`, followed by `&&`, `;` or a newline, is accepted only when the path is
