@@ -1994,12 +1994,19 @@ fn a_plain_push_to_the_base_branch_is_blocked() -> TestResult {
 /// #2009: the exit code of one command through the Rust port and through the rendered shell
 /// hook, both against this checkout's own render-owned paths.
 fn heredoc_quoting_verdicts(command: &str) -> Result<(Verdict, i32), Box<dyn Error>> {
+    let root = workspace().canonicalize()?;
+    verdicts_in(root.to_str().ok_or("workspace path")?, command)
+}
+
+/// [`heredoc_quoting_verdicts`] for a command run in the project at `root`.
+fn verdicts_in(root: &str, command: &str) -> Result<(Verdict, i32), Box<dyn Error>> {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
-    let root = workspace().canonicalize()?;
-    let root = root.to_str().ok_or("workspace path")?.to_owned();
-    let script = root.clone() + "/.claude/hooks/guard-destructive.sh";
+    let root = root.to_owned();
+    let script = workspace()
+        .canonicalize()?
+        .join(".claude/hooks/guard-destructive.sh");
     let source = fs::read_to_string(&script)?;
     let context = Context {
         engine: Engine::Claude,
@@ -2119,11 +2126,15 @@ fn heredoc_bodies_with_apostrophes_stay_data_but_owned_writes_still_block() -> T
     ] {
         blocked.push(format!("true\n{prefix} <<'EOF'\ncp x {owned}\nEOF"));
     }
-    // Known over-reads, pinned so a later change of the tell does not silently flip them: a
-    // substitution after a separator inside a string, and a leading `v=$(node -v)`, count as an
-    // execution and fall back to the whole command (blocked, as before #2009).
-    blocked.push(format!("echo \"a; $(date)\"\n{body}"));
-    blocked.push(format!("v=$(node -v)\n{body}"));
+    // Former over-reads of the tell: a substitution after a separator inside a string, and a
+    // leading `v=$(node -v)`, count as an execution and leave the walk unreadable. Neither names
+    // an owned path nor holds a copy verb in a body, so they pass.
+    let over_reads = [
+        "echo \"a; $(date)\"\ncat >> notes.txt <<'EOF'\n- don't\nEOF".to_owned(),
+        "v=$(node -v)\ncat >> notes.txt <<'EOF'\n- don't\nEOF".to_owned(),
+    ];
+    let wrong = verdict_mismatches(&over_reads, false)?;
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     // A parseable heredoc whose body holds a copy line keeps the verdict it always had.
     blocked.push(format!(
         "cat {note} <<'EOF'\ncp x {owned}\nEOF\necho \"$(date)\""
@@ -2358,5 +2369,160 @@ fn a_shell_dash_c_copy_onto_an_owned_path_blocks_but_reads_pass() -> TestResult 
         assert_eq!(rust, Verdict::Permit, "rust: {command}");
         assert_eq!(shell, 0, "shell: {command}");
     }
+    Ok(())
+}
+
+/// Every command whose verdict in either lane differs from `blocked`, so one run names them all.
+fn verdict_mismatches(commands: &[String], blocked: bool) -> Result<Vec<String>, Box<dyn Error>> {
+    let (verdict, code) = if blocked {
+        (Verdict::Block, 2)
+    } else {
+        (Verdict::Permit, 0)
+    };
+    let mut wrong = Vec::new();
+    for command in commands {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        if rust != verdict || shell != code {
+            wrong.push(format!("rust {rust:?}, shell {shell}: {command:?}"));
+        }
+    }
+    Ok(wrong)
+}
+
+/// A heredoc that makes the copy walk end unreadable: `./check` counts as an execution, and the
+/// body holds an apostrophe and a `$`.
+const UNREADABLE: &str = "./check\ncat > notes.md <<'EOF'\nit's $HOME\nEOF\n";
+
+/// An unreadable heredoc passes 6d when the command names no render-owned file or directory, no
+/// body holds a copy verb and the walk over the text outside the bodies clears it.
+#[test]
+fn an_unreadable_heredoc_that_names_nothing_and_copies_nothing_in_a_body_passes() -> TestResult {
+    let permitted = [
+        format!("{UNREADABLE}echo ok"),
+        "./check\ncat > notes.md <<'EOF'\nit's for bash\nEOF".to_owned(),
+        "./check\ncat > notes.md <<'EOF'\nit's in git\nEOF".to_owned(),
+        "./check\ncat > notes.md <<'EOF'\nit's fine\nEOF\necho \"$HOME\"".to_owned(),
+        format!("{UNREADABLE}cp a b"),
+        "./check\ncat > x.ts <<'EOF'\n// it's $HOME\nEOF\ncp a b".to_owned(),
+        "./check\ncat > docs/install.md <<'EOF'\nit's $HOME\nEOF".to_owned(),
+        "./check\ncat > logs/cp.py <<'EOF'\nit's $HOME\nEOF".to_owned(),
+    ];
+    let wrong = verdict_mismatches(&permitted, false)?;
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// What the same rule keeps blocked: a named file or directory, a copy verb in a body, `rsync`,
+/// a directory copy the walk confirms, and unreadable quoting without a heredoc.
+#[test]
+fn an_unreadable_heredoc_that_names_a_file_or_copies_still_blocks() -> TestResult {
+    // Unnamed directory copies, confirmed by the walk over the text outside the bodies.
+    let mut blocked: Vec<String> = [
+        "cp -r x .",
+        "cp -r x ..",
+        "cp -r x /",
+        "cp -r /tmp/new/hooks .claude/",
+        "mv .claude /tmp/x",
+        "echo $((1<<2))\ncp -r x .",
+        "# see <<EOF\ncp -r x .",
+        "echo 'a <<EOF'\ncp -r x .",
+        "rsync -a out/ ./",
+        "rsync -a out/ .claude/",
+        "bash <<'END-X'\nrsync -a out/ ./\nEND-X",
+        "dd if=/tmp/x of=CLAUDE.md",
+    ]
+    .iter()
+    .map(|tail| format!("{UNREADABLE}{tail}"))
+    .collect();
+    // Every name form, in a body with no verb to count (`$TOOL`); the last two hide a verb that
+    // the count reads anyway.
+    for body in [
+        "$TOOL x CLAUDE.md",
+        "$TOOL x claude.MD",
+        "$TOOL x CLAU\"DE.md\"",
+        "$TOOL x CLAU\\\nDE.md",
+        "$TOOL x \"$PWD/.claude/settings.json\"",
+        "cd .claude/hooks\n$TOOL x y",
+        "$TOOL x .claude/hooks/*",
+        "$CP x CLAUDE.md",
+        "$'c''p' x CLAUDE.md",
+    ] {
+        blocked.push(format!(
+            "./check\ncat > f <<'EOF'\nit's $HOME\n{body}\nEOF\npython3 f"
+        ));
+    }
+    // A verb in a body.
+    for verb in ["cp", "/bin/mv", "install", "ln", "rsync"] {
+        blocked.push(format!(
+            "./check\ncat > s.sh <<'EOF'\nit's $HOME\n{verb} -r x .\nEOF\nbash s.sh"
+        ));
+    }
+    blocked.push("./check\nbash <<-'EOF'\n\tit's $HOME\n\tcp -r x .\n\tEOF".to_owned());
+    blocked.push("./check\ncat > n <<'EOF'\nit's $HOME\ncp -r x .\n".to_owned());
+    // No heredoc: out of this rule.
+    blocked.push("echo \"$(date)\" 'unterminated".to_owned());
+    let wrong = verdict_mismatches(&blocked, true)?;
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// The body is found by the guard itself, never by rewriting the command: a dot in the project
+/// path, an opener line continued with a backslash and a body the elision cannot delimit all
+/// keep the block.
+#[test]
+fn an_unreadable_heredoc_cannot_hide_a_copy_behind_the_elision() -> TestResult {
+    let root = scratch("my.repo")?.canonicalize()?;
+    let root = root.to_str().ok_or("scratch path")?.to_owned();
+    let dotted = [
+        format!("cat > b.md <<'EOF' && cp -r /tmp/x/ {root}\nx\nEOF"),
+        format!("cat > b.md <<'EOF' && mv {root}/.claude /tmp/x\nx\nEOF"),
+        format!("cat > b.md <<'EOF' && cp -r /tmp/x {root}/.claude\nx\nEOF"),
+        format!("git -C {root} mv .claude old <<'X'\nX"),
+        format!("echo $((1<<2)) && cp -r /tmp/x/ {root}"),
+    ];
+    let mut wrong = Vec::new();
+    for tail in &dotted {
+        let command = format!("{UNREADABLE}{tail}");
+        let (rust, shell) = verdicts_in(&root, &command)?;
+        if rust != Verdict::Block || shell != 2 {
+            wrong.push(format!("rust {rust:?}, shell {shell}: {command:?}"));
+        }
+    }
+    let mut blocked: Vec<String> = [
+        // An opener line continued onto the next one.
+        "cat > b.md <<'EOF' && cp -r x \\\n.\nx\nEOF",
+        "cat > b.md <<'EOF' && mv \\\n.claude /tmp/x\nx\nEOF",
+        "cat > b.md <<'EOF' && cp -r x \\\n.claude/\nx\nEOF",
+        // A comment is not continued by the shell, so the copy under it runs.
+        "# note \\\ncp -r x .",
+        // Bodies no second reading can delimit, and a verb split inside a body.
+        "python3 <<'END-X'\nimport os\nos.system(\"cp -r x .\")\nEND-X",
+        "bash <<'END-X'\neval \"cp -r x .\"\nEND-X",
+        "python3 -c \"$(cat <<'EOF'\nimport os; os.system(\"cp -r x .\")\nEOF\n)\"",
+        "python3 <<'PY'\nimport os\nos.system(\"c\\\np -r x .\")\nPY",
+        "python3 <<\\PY\nos.system(\"cp -r x .\")\nPY",
+        "cat <<A <<B\nA\nos.system(\"cp -r x .\")\nB",
+        "cat <<-EOF\n\tx\n  EOF\ncp a b",
+        // A delimiter that only starts like an identifier, bare or quoted.
+        "python3 <<END-X\nEND\nos.system(\"cp -r x .\")\nEND-X",
+        "python3 <<'END-X'\nEND\nos.system(\"cp -r x .\")\nEND-X",
+        "python3 <<'END X'\nEND\nos.system(\"cp -r x .\")\nEND X",
+        // An opener inside a comment, and a body that never ends.
+        "# <<EOF\nx\nEOF\ncp a b",
+        "cp a b && cat <<NOPE\nx",
+    ]
+    .iter()
+    .map(|tail| format!("{UNREADABLE}{tail}"))
+    .collect();
+    // An odd delimiter keeps the block with no verb in sight but the one outside.
+    blocked.push("./check\ncat <<'E.F'\nit's $HOME\nE.F\ncp a b".to_owned());
+    wrong.extend(verdict_mismatches(&blocked, true)?);
+    let permitted = [
+        format!("{UNREADABLE}cat > b.md <<-'EOF' && cp a b\n\tx\n\tEOF"),
+        format!("{UNREADABLE}cat > b.md <<EOF && \\\ncp a b\nx\nEOF"),
+    ];
+    wrong.extend(verdict_mismatches(&permitted, false)?);
+    let _ = fs::remove_dir_all(&root);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
