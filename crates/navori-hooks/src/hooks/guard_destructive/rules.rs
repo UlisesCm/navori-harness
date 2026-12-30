@@ -7,6 +7,7 @@ use regex::Regex;
 
 use super::copy_dest::{self, CopyDest, Inputs};
 use super::discard;
+use super::heredoc_copy;
 use super::pi;
 use super::pii_bash::{self, Lane, Probe};
 use super::{Outcome, Project, Rendered, length};
@@ -854,6 +855,8 @@ pub(super) fn evaluate(
     // it retry once on the skeleton, bodies elided; that verdict replaces the first (#2009). The
     // retry also runs when an interpreter heredoc qualifies as body-free (0081): the extents of
     // its bodies are confirmed by a second read and no shell, copy verb or `$` is in play.
+    // What is left unreadable and has a heredoc goes to `heredoc_copy`: it passes when it names no
+    // owned path and no body holds a copy verb.
     if rendered.owned_paths != "-" && copy_dest_possible(&live) {
         let inputs = Inputs {
             root: project.get(),
@@ -872,6 +875,10 @@ pub(super) fn evaluate(
             if let Some(text) = retry {
                 verdict = copy_dest::verdict(&text, &inputs);
             }
+        }
+        // Still unreadable: a heredoc that names nothing owned and copies nothing is data.
+        if verdict == CopyDest::Unparsed {
+            verdict = heredoc_copy::verdict(cmd, &inputs);
         }
         match verdict {
             CopyDest::Safe => {}

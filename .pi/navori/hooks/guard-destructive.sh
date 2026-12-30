@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:667788c80fd0f3a2a1629b69c752c236c41d5e7c65cc2b028e3d5284fe4441fb impl=sha256:12c1fb5d4e528493233cff1f5f1062dfcaf58661cc7dff6b16a6be9121042b6f
-# navori:managed start id="guard-destructive-base" hash="ba06745d" version="0.13.4" source="@navori/core"
+# navori:native-hook v=1 file=sha256:64cbf239c764e5400617f3ec1fd78dfedd326aba17ffe745ebe5e6ff01be51b7 impl=sha256:38e527be8b321ed3c46279f82f072c24b1668dbcb344d1ed85382114e250f12c
+# navori:managed start id="guard-destructive-base" hash="b1ab9b55" version="0.13.4" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -3615,6 +3615,61 @@ navori_copy_dest_safe() {
 $live
 EOF
 }
+
+# 6d's last word on a heredoc whose quoting the walk cannot read. Fails when the block must stand:
+# `$1` names a render-owned path, holds `rsync` (the walk never judges it), has a heredoc opener
+# that is not of the clear form (one `<<` or `<<-` with an identifier, bare or quoted, and no `#`
+# before it), an unterminated body or a copy verb in a body. Otherwise prints `$1` without its
+# bodies (nothing when it has no copy verb at all) for the walk to judge. A continued line only
+# delays where the body starts: joining it in the output would let a comment swallow the command
+# under it. "Names" is a substring test with `\`+newline joined, quotes and backslashes dropped and
+# ASCII lower-cased: the basename of any owned path, or an ancestor directory of two or more
+# components. `.claude` alone is left out on purpose (worktree paths carry it); a glob or variable
+# that hides the basename is not seen (seatbelt).
+_nv_6d_outside() {
+  printf '%s' "$1" | LC_ALL=C NV_COPY_OWNED="$nv_owned_paths" awk '
+    function plain(s) { s = tolower(s); gsub(/\\\n/, "", s); gsub(/[\047"\\]/, "", s); return s }
+    function verb(s) { return plain(s) ~ /(^|[^a-z0-9_])(cp|mv|install|ln)($|[^a-z0-9_])/ }
+    function continued(s) { return match(s, /\\+$/) && RLENGTH % 2 }
+    BEGIN { RS = "\001" }
+    { doc = $0 }
+    END {
+      t = plain(doc)
+      if (NR > 1 || t ~ /(^|[^a-z0-9_])rsync($|[^a-z0-9_])/) exit 1
+      k = split(tolower(ENVIRON["NV_COPY_OWNED"]), o, "\n")
+      for (i = 1; i <= k; i++) {
+        p = o[i]; b = p; sub(/^.*\//, "", b); if (b != "" && index(t, b)) exit 1
+        while (match(p, /\/[^\/]*$/)) { p = substr(p, 1, RSTART - 1); if (index(p, "/") && index(t, p)) exit 1 }
+      }
+      if (!verb(doc)) exit 0
+      n = split(doc, l, "\n")
+      for (i = 1; i <= n; i++) {
+        print l[i]
+        if (continued(l[i])) { head = head substr(l[i], 1, length(l[i]) - 1); continue }
+        s = head l[i]; head = ""
+        if (!index(s, "<<")) continue
+        if (split(s, h, "<<") != 2 || index(h[1], "#")) exit 1
+        s = h[2]; tabs = sub(/^-/, "", s); sub(/^[ \t]*/, "", s)
+        q = substr(s, 1, 1); if (q == "\047" || q == "\"") s = substr(s, 2); else q = ""
+        if (!match(s, /^[A-Za-z_][A-Za-z0-9_]*/)) exit 1
+        id = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1)
+        if (q != "") { if (substr(s, 1, 1) != q) exit 1; s = substr(s, 2) }
+        if (s !~ /^([ \t;|&<>]|$)/) exit 1
+        part = ""
+        while (1) {
+          if (++i > n) exit 1
+          b = l[i]; if (tabs) sub(/^\t+/, "", b)
+          if (b == id) break
+          part = part l[i]
+          if (continued(part)) part = substr(part, 1, length(part) - 1)
+          else { if (verb(part)) exit 1; part = "" }
+        }
+        if (verb(part)) exit 1
+      }
+      if (head != "") exit 1
+    }'
+}
+
 if [ "$nv_owned_paths" != "-" ]; then
   nv_cd_rc=0
   navori_copy_dest_safe || nv_cd_rc=$?
@@ -3632,6 +3687,17 @@ if [ "$nv_owned_paths" != "-" ]; then
       nv_cd_rc=0
       live="$_hd_retry" navori_copy_dest_safe || nv_cd_rc=$?
     fi
+  fi
+  # Still unreadable: a heredoc passes when nothing owned is named, no body holds a copy verb and
+  # the walk clears the text outside the bodies.
+  if [ "$nv_cd_rc" = 3 ]; then
+    case "$cmd" in
+      *'<<'*)
+        if _nv_out=$(_nv_6d_outside "$cmd"); then
+          nv_cd_rc=0
+          live="$_nv_out" navori_copy_dest_safe || nv_cd_rc=$?
+        fi ;;
+    esac
   fi
   if [ "$nv_cd_rc" = 3 ]; then
     # Same verdict, honest reason: the quoting was unparseable (#1557), not a confirmed rewrite.
