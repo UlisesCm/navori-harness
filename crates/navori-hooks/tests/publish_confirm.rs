@@ -827,7 +827,8 @@ fn verdict_rendered(
     let command = command
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
-        .replace('\n', "\\n");
+        .replace('\n', "\\n")
+        .replace('\u{1}', "\\u0001");
     let payload = format!(
         r#"{{"permission_mode":"default",{agent}"tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
     );
@@ -1484,15 +1485,7 @@ fn returned() -> Vec<(String, String)> {
     let cd = "cd \"/wt/o k\" && ";
     [
         (format!("S=1; {D}"), D.to_owned()),
-        (
-            "gh pr create --draft --base dev --title \"say \\\"q\\\"\" --body-file b.md".to_owned(),
-            "gh pr create --draft --base dev --title 'say \"q\"' --body-file b.md".to_owned(),
-        ),
         (format!("{D}; {D}"), D.to_owned()),
-        (
-            "gh pr ready 5 && gh pr merge 5 --merge".to_owned(),
-            "gh pr ready 5".to_owned(),
-        ),
         (
             format!("{cd}cat > b.md <<'EOF'\nit's gh pr create x\nEOF\n{D}"),
             format!("{cd}{D}"),
@@ -1554,6 +1547,143 @@ fn a_returned_command_never_loops() -> TestResult {
         }
     }
     Ok(())
+}
+
+// Every reproduction of both reviews of PR #2217 asks, whatever the gate says.
+#[test]
+fn review_reproductions_ask() -> TestResult {
+    const O: &str = "gh pr ready 5 -R other/repo";
+    let cd = "cd '/wt/o k'; ";
+    every_gate(
+        "ask",
+        &[
+            // A redirection is removed before a flag takes its value.
+            "gh pr create --draft --base dev --title >f --body --repo=x/y".to_owned(),
+            "gh pr create --draft --base dev --title 2>err --body --base=main".to_owned(),
+            format!("{cd}gh pr edit 5 --title >f --title --repo=x/y"),
+            "gh pr edit 5 --title >f --title --repo=x/y".to_owned(),
+            "gh pr create --draft --base dev --title <f --body --repo=x/y".to_owned(),
+            "gh pr create --draft --base dev --title --repo=x/y".to_owned(),
+            // Persistent state changes are never returned.
+            format!("gh repo set-default other/repo && {D}"),
+            "gh repo set-default other/repo && gh pr ready 5".to_owned(),
+            "gh repo set-default x/y; gh pr edit 5 --title t".to_owned(),
+            format!("git remote set-url origin https://github.com/x/y && {D}"),
+            format!("git remote add up https://github.com/x/y && {D}"),
+            format!("git config remote.origin.url x && {D}"),
+            format!("gh auth switch && {D}"),
+            "gh pr checkout 7 && gh pr ready".to_owned(),
+            "git switch other; gh pr ready".to_owned(),
+            "chdir /other && gh pr ready 5".to_owned(),
+            format!("git switch other && {D} --head feat/x"),
+            "gh pr ready 5 && gh pr merge 5 --merge".to_owned(),
+            format!("git -C ../x commit -m y && {D}"),
+            format!("git push -u fork HEAD && {D}"),
+            format!("git fetch --set-upstream origin x && {D}"),
+            format!("git branch -u other/x && {D}"),
+            // Escaped quotes: no return loop, and nothing hidden by a wrong pairing.
+            "gh pr create --draft --base dev --title \"say \\\"q\\\"\" --body-file b.md".to_owned(),
+            "gh pr create --draft --base dev --title \"fix: \\\"foo\\\" bug\" --body-file b.md"
+                .to_owned(),
+            "gh pr edit 5 --title \"say \\\"hi\\\"\"".to_owned(),
+            "gh pr edit 5 --title 'don'\\''t'".to_owned(),
+            "gh pr edit 5 --title \"don't say \\\"x\\\"\"".to_owned(),
+            "gh pr edit 5 --title x\\ y".to_owned(),
+            format!("gh pr edit 5 --title \"\\\"\" ; {O} # \""),
+            format!("{D} --body \"\\\"\" ; {O} # \""),
+            format!("{cd}gh pr edit 5 --title \"\\\"\" ; {O} # \""),
+            "gh pr edit 5 --title \"a\\\"\" --repo=o/r --title 'b\"' --title \\'".to_owned(),
+            // Brace expansion, 0x01, non-ASCII, a glued stderr merge.
+            "gh pr edit 5 --title {a,-R,other/repo}".to_owned(),
+            "gh pr edit 5 --title {a,--repo=x/y}".to_owned(),
+            format!("{D} --label {{a,--repo=x/y}}"),
+            "gh pr edit 5 --title x\u{1}cat --repo=o/r".to_owned(),
+            "gh pr ready \u{f1}".to_owned(),
+            "gh pr create --draft --base dev2>&1 --title x".to_owned(),
+            // The base marker reads dropped text too.
+            format!("cat > f <<'EOF'\nuse --base develop\nEOF\n{D}"),
+        ],
+    )
+}
+
+/// Every step that moves the destination, on both sides of each command, never passes nor returns.
+#[test]
+fn a_destination_step_never_passes_nor_returns() -> TestResult {
+    let steps = [
+        "gh repo set-default o/r",
+        "gh auth switch",
+        "gh pr checkout 7",
+        "gh pr -R o/r checkout 7",
+        "gh alias set p 'pr create'",
+        "git remote set-url origin u",
+        "git remote add up u",
+        "git config remote.origin.url u",
+        "git switch other",
+        "git checkout other",
+        "git branch -m other",
+        "git -C ../x status",
+        "git -c remote.pushDefault=up push",
+        "git push -u up HEAD",
+        "cd ../x",
+        "pushd ../x",
+        "chdir ../x",
+        "export GH_REPO=o/r",
+    ];
+    let commands = [
+        D.to_owned(),
+        format!("gh pr create --draft {T}"),
+        "gh pr ready 5".to_owned(),
+        "gh pr edit 5 --body-file b.md".to_owned(),
+    ];
+    let mut all = Vec::new();
+    for step in steps {
+        for command in &commands {
+            for join in [" && ", "; ", "\n"] {
+                all.push(format!("{step}{join}{command}"));
+                all.push(format!("{command}{join}{step}"));
+            }
+        }
+    }
+    every_gate("ask", &all)
+}
+
+// The credential helper only signs in: in front of `push|fetch` it is returned like a plain push.
+#[test]
+fn a_credential_helper_push_is_returned_and_other_forms_ask() -> TestResult {
+    const HELPER: &str = "-c credential.helper= -c credential.helper='!gh auth git-credential'";
+    for push in [
+        format!("git {HELPER} push -u origin HEAD"),
+        format!("git {HELPER} push -q -u origin HEAD 2>&1"),
+        format!("git {HELPER} fetch origin dev"),
+        "git -c Credential.HELPER=\"store\" push -u origin HEAD".to_owned(),
+        "git push >out.log 2>&1".to_owned(),
+    ] {
+        let command = format!("{push} && {D}");
+        every_gate("return", std::slice::from_ref(&command))?;
+    }
+    every_gate(
+        "ask",
+        &[
+            "git -c credential.helper= -c remote.origin.url=x push -u origin HEAD",
+            "git -c remote.origin.url=x -c credential.helper= push -u origin HEAD",
+            "git -c credential.helperx= push -u origin HEAD",
+            "git -c credential.https://x.helper= push -u origin HEAD",
+            "git -c \"credential.helper\"= push -u origin HEAD",
+            "git -c 'credential.helper=' push -u origin HEAD",
+            "git -c credential.helper=\"$(git remote add a b)\" push -u origin HEAD",
+            "git --config-env=credential.helper=X push -u origin HEAD",
+            "git -C ../x -c credential.helper= push -u origin HEAD",
+            "git -c credential.helper= remote set-url origin u",
+            "git -c credential.helper= push other HEAD",
+            "git push other HEAD",
+            "git push https://github.com/o/r HEAD",
+            "git push >f other HEAD",
+            "git push 2>&1 other HEAD",
+            "git push &>f other HEAD",
+            "git fetch >f --set-upstream origin x",
+        ]
+        .map(|push| format!("{push} && {D}")),
+    )
 }
 
 /// The missing-base message is shown to the agent: it must not pick the branch for it.

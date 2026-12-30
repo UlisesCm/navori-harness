@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:ae283a541deb2b383eb2c3704b1e2f3625e3b1fae56e09527f9607d60ff1c078 impl=sha256:d9137cd2784cdbc69f09b1d30486f55d75e915ef85525915efced1e345df6107
-# navori:managed start id="pr-publisher-confirm-base" hash="76e0d127" version="0.13.4" source="@navori/core"
+# navori:native-hook v=1 file=sha256:fcd62332ec29393d02f5549608c5c9f1e1550bc2fdd11d0fd12a2f1ddb8010d2 impl=sha256:742640392bbf2460321c3b5d69d216a2056c7d3f0a6b0616cb7d1f9786927174
+# navori:managed start id="pr-publisher-confirm-base" hash="144f689e" version="0.13.4" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -1013,8 +1013,10 @@ navori_pr_drop_bodies() {
 }
 navori_pr_base_ok() { [ -z "$navori_pr_target" ] || [ "$1" = "$navori_pr_target" ]; }
 navori_pr_head_ok() {
-  case "$1" in *[!A-Za-z0-9._/-]*) return 1 ;; esac
-  [ "$(navori_pr_in_dir navori_pr_scrubbed git symbolic-ref -q --short HEAD 2>/dev/null)" = "$1" ]
+  # ASCII spelled out: a range follows the locale.
+  case "$1" in *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*) return 1 ;; esac
+  nv_current=$(navori_pr_in_dir navori_pr_scrubbed git symbolic-ref -q --short HEAD 2>/dev/null) || return 1
+  [ "$nv_current" = "$1" ]
 }
 # Reads the arguments of ONE `gh pr create|ready|edit` segment (quotes already blanked). Fails on
 # any doubt about where it goes: only listed flags are known. Sets nv_draft, nv_head and
@@ -1025,6 +1027,12 @@ navori_pr_args() {
   nv_want=''
   nv_i=0
   nv_pos=0
+  nv_skip=0
+  # What bash still expands or re-reads hides where the call goes: a quote, backslash or backtick
+  # left over, or a brace expansion.
+  nv_re='(^|[^$])[{]'
+  case "$1" in *[\"\'\`\\]*) return 1 ;; esac
+  [[ "$1" =~ $nv_re ]] && return 1
   while IFS= read -r nv_tok; do
     [ -n "$nv_tok" ] || continue
     nv_i=$((nv_i + 1))
@@ -1032,15 +1040,23 @@ navori_pr_args() {
       nv_verb=$nv_tok
       continue
     fi
+    if [ "$nv_skip" = 1 ]; then
+      nv_skip=0
+      continue
+    fi
+    # A redirection is not an argument: the shell removes it BEFORE a flag takes its value.
+    case "$nv_tok" in
+      '>' | '>>' | [12]'>' | [12]'>>') nv_skip=1; continue ;;
+      '>'[!'&<>']* | [12]'>'[!'&<>']* | '>>'[!'&<>']* | [12]'>>'[!'&<>']*) continue ;;
+    esac
+    # A value that looks like a flag, or holds another redirection, is doubt.
+    if [ -n "$nv_want" ]; then
+      case "$nv_tok" in -* | *'<'* | *'>'*) return 1 ;; esac
+    fi
     case "$nv_want" in
       any) nv_want=''; continue ;;
       base) nv_want=''; navori_pr_base_ok "$nv_tok" || return 1; continue ;;
       head) nv_want=''; navori_pr_head_ok "$nv_tok" || return 1; continue ;;
-    esac
-    # A redirection is not an argument.
-    case "$nv_tok" in
-      '>' | '>>' | [12]'>' | [12]'>>') nv_want=any; continue ;;
-      '>'[!'&<>']* | [12]'>'[!'&<>']* | '>>'[!'&<>']* | [12]'>>'[!'&<>']*) continue ;;
     esac
     case "$nv_verb:$nv_tok" in
       create:--draft | create:--draft=true | create:-d) nv_draft=1 ;;
@@ -1059,7 +1075,7 @@ navori_pr_args() {
       edit:--title=* | edit:--body-file=*) ;;
       # `ready|edit` take one plain number or branch.
       ready:* | edit:*)
-        case "$nv_tok" in -* | *_Q_* | *[!A-Za-z0-9._/-]*) return 1 ;; esac
+        case "$nv_tok" in -* | *_Q_* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*) return 1 ;; esac
         nv_pos=$((nv_pos + 1))
         [ "$nv_pos" = 1 ] || return 1
         ;;
@@ -1068,7 +1084,7 @@ navori_pr_args() {
   done <<EOF
 $(printf '%s\n' "$1" | tr -s ' \t' '\n\n')
 EOF
-  [ -z "$nv_want" ] || return 1
+  [ -z "$nv_want" ] && [ "$nv_skip" = 0 ] || return 1
   if [ "$nv_verb" = create ] && [ "$nv_based" = 0 ] && [ "$nv_deliver" = 1 ] && [ -n "$navori_pr_target" ]; then
     nv_nobase=1
   fi
@@ -1109,7 +1125,8 @@ navori_pr_read() {
   esac
   nv_s=$(printf '%s' "$nv_text" | tr '\n' '\001' | sed -E \
     -e "s/(^|[[:space:]])(--base|-B|--head|-H)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2 \\4\\5/g" \
-    -e "s/(\"[^\"]*\"|'[^']*')|(^|[[:space:];&|($navori_pr_soh])(#)[^$navori_pr_soh]*/\\2\\3_Q_/g")
+    -e "s/(\"[^\"]*\"|'[^']*')|(^|[[:space:];&|($navori_pr_soh])(#)[^$navori_pr_soh]*/\\2\\3_Q_/g" \
+    -e "s/(^|[[:space:]$navori_pr_soh])2>&1/\\1 /g") # a stderr merge is no companion segment
   nv_re="(^|[[:space:];&|($navori_pr_soh])#_Q_"
   [[ "$nv_s" =~ $nv_re ]] && nv_dropped=1
   nv_n=0
@@ -1123,7 +1140,6 @@ navori_pr_read() {
   [ "$nv_commented" = 0 ] || nv_read=0
   case "$nv_s" in *[\"\'\`\\\$\(\)]* | *'<<'*) nv_read=0 ;; esac
   case "$nv_s" in *[\"\'\`\\]*) nv_whole=0 ;; esac
-  nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
   nv_s=${nv_s//[\;\&\|$navori_pr_soh]/$navori_pr_nl}
   nv_any='gh[[:space:]]+pr[[:space:]]+(create|ready|edit)'
   nv_at='^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(create|ready|edit)([[:space:]]|$)'
@@ -1141,13 +1157,15 @@ navori_pr_read() {
   done <<EOF
 $nv_s
 EOF
+  # An escaped quote makes the quote pairing above unreliable: it may have swallowed a flag.
+  case "$nv_text" in *\\\"* | *\\\'*) nv_doubt=1 ;; esac
   [ "$nv_n" = 1 ] && [ "$nv_head" = 0 ] || nv_read=0
 }
 # Whether `$1` (dropped bodies and comments included, quotes removed) may name another destination:
 # another directory, repo or base. Same as the native `marker`.
 navori_pr_marker() {
   nv_q=$(printf '%s' "$1" | tr -d "\"'")
-  nv_m='(^|[^A-Za-z0-9_./-])(cd|pushd|popd|eval|source|GH_REPO|GH_HOST|GIT_DIR|GIT_WORK_TREE)([^A-Za-z0-9_./-]|$)'
+  nv_m='(^|[^A-Za-z0-9_./-])(cd|chdir|pushd|popd|eval|source|GH_REPO|GH_HOST|GIT_DIR|GIT_WORK_TREE)([^A-Za-z0-9_./-]|$)'
   [[ "$nv_q" =~ $nv_m ]] && return 0
   nv_m='(^|[^A-Za-z0-9_])(-R|--repo)|(^|[;&|(]|[[:space:]])[.][[:space:]]'
   [[ "$nv_q" =~ $nv_m ]] && return 0
@@ -1157,6 +1175,36 @@ navori_pr_marker() {
   nv_q=$(printf '%s' "$nv_q" | sed -E "s#(--base[ =]|-B[ =]?)$nv_t(\$|[^A-Za-z0-9._/-])#\\2#g")
   nv_m='--base|(^|[^A-Za-z0-9_-])-B'
   [[ "$nv_q" =~ $nv_m ]]
+}
+# Whether `$1` (dropped text included, quotes and backslashes removed) holds a `git`/`gh` call
+# outside the harmless list: it may change the remote, repo, branch or base, and that change stays
+# after the call, so running it alone first would hide it. A list, so anything new asks. `git push`
+# only to `origin`, `git fetch` only with plain names. `-c credential.helper=<value>` before them
+# changes only how git signs in, so it is removed first, while the quotes still tell a key from its
+# value. Same as the native `unlisted`.
+navori_pr_unlisted() {
+  nv_key='[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll][.][Hh][Ee][Ll][Pp][Ee][Rr]'
+  nv_value='('\''[^'\'']*'\''|"[^"$`\\]*"|[A-Za-z0-9_./!=-])*'
+  nv_cred="(^|[^A-Za-z0-9_.-])git([[:blank:]]+-c[[:blank:]]+$nv_key=$nv_value)+[[:blank:]]+(push|fetch)"'($|[^A-Za-z0-9_-])'
+  ! printf '%s\n' "$1" | sed -E "s%$nv_cred%\\1git \\4\\5%g" | tr -d "\"'\\\\" | LC_ALL=C awk '
+    BEGIN {
+      # Redirections may follow, but no further argument: the shell removes them.
+      end = "([ \t]*[0-9]*(>>|>|<<|<)(&[0-9-]|[ \t]*[^ \t;&|<>()]+))*[ \t]*(&&|&([^>]|$)|[;|)#`]|$)"
+      name = "[A-Za-z0-9_][A-Za-z0-9_./-]*"
+      git = "^((add|commit|status|diff|log|show|rev-parse|rev-list|ls-files)([^A-Za-z0-9_-]|$)" \
+        "|push([ \t]+(-u|-q|--quiet|--set-upstream))*([ \t]+origin([ \t]+" name ")?)?" end \
+        "|fetch([ \t]+(-q|--quiet|-p|--prune|--tags|" name "))*" end \
+        "|branch[ \t]+--show-current" end ")"
+      gh = "^(pr[ \t]+(create|ready|edit|view|list|checks|diff)|run[ \t]+(view|list|watch)|issue[ \t]+(view|list))([^A-Za-z0-9_-]|$)"
+    }
+    {
+      s = $0
+      while (match(s, /(^|[^A-Za-z0-9_.-])(git|gh)[ \t]+/)) {
+        head = substr(s, RSTART, RLENGTH)
+        s = substr(s, RSTART + RLENGTH)
+        if (s !~ (head ~ /git[ \t]+$/ ? git : gh)) exit 1
+      }
+    }'
 }
 # The main-session decision (spec 0075 R10, 0076 R3/R9, 0082 R5): doubt about the destination asks
 # the person, a proved destination in a form that cannot be read goes back to the agent (exit 2),
@@ -1173,6 +1221,8 @@ navori_pr_decide() {
   nv_gate='[navori] no green gate covers this PR. A draft needs `navori gate fast` (delivery pr or merge); any other PR needs `navori gate full`, on a clean tree. Run it and repeat, or confirm to open it without that green.'
   nv_commit='[navori] delivery `commit` stops before the PR. Confirm to run it.'
   navori_pr_reason=$nv_dest
+  # A literal 0x01 byte would read as a line break below.
+  case "$cmd" in *"$navori_pr_soh"*) return 0 ;; esac
   [ "$navori_pr_cd" != stray ] || return 0
   navori_pr_read
   # Whether the full green of the hook's directory may still cover the call.
@@ -1201,6 +1251,7 @@ navori_pr_decide() {
   fi
   if navori_pr_marker "$nv_raw"; then return 0; fi
   if [ "$nv_deliver" = 1 ] && [ -n "$navori_pr_target" ]; then
+    if navori_pr_unlisted "$nv_raw"; then return 0; fi
     if [ "$nv_nobase" = 1 ]; then
       echo '[navori] Nothing ran; this is not a refusal. This `gh pr create` names no base, so it would open against the default branch. Run the same `gh pr create` alone, on one line, with literal values and without --head, adding --base with the branch you intend; keep its leading cd if it has one. Do not put it in a script.' >&2
     else

@@ -321,29 +321,47 @@ fn args_ok(segment: &str, facts: &Facts<'_>, read: &mut Reading, head: &mut bool
         Base,
         Head,
     }
+    // What bash still expands or re-reads hides where the call goes: a quote, backslash or backtick
+    // left over, or a brace expansion.
+    let brace = segment
+        .match_indices('{')
+        .any(|(at, _)| !segment[..at].ends_with('$'));
+    if brace || segment.contains(['"', '\'', '`', '\\']) {
+        return false;
+    }
     let mut tokens = segment.split([' ', '\t']).filter(|t| !t.is_empty()).skip(2);
     let verb = tokens.next().unwrap_or_default();
     let create = verb == "create";
     let (mut based, mut positionals, mut want) = (false, 0, Want::Nothing);
+    let mut skip = false;
     for token in tokens {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        // A redirection is not an argument: the shell removes it BEFORE a flag takes its value.
+        let redirect = token.strip_prefix(['1', '2']).unwrap_or(token);
+        if redirect == ">" || redirect == ">>" {
+            skip = true;
+            continue;
+        }
+        if redirect
+            .strip_prefix(">>")
+            .or_else(|| redirect.strip_prefix('>'))
+            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['&', '<', '>']))
+        {
+            continue;
+        }
+        // A value that looks like a flag, or holds another redirection, is doubt.
+        if !matches!(want, Want::Nothing) && (token.starts_with('-') || token.contains(['<', '>']))
+        {
+            return false;
+        }
         match std::mem::replace(&mut want, Want::Nothing) {
             Want::Any => continue,
             Want::Base if facts.base_ok(token) => continue,
             Want::Head if facts.head_ok(token) => continue,
             Want::Base | Want::Head => return false,
             Want::Nothing => {}
-        }
-        // A redirection is not an argument.
-        let redirect = token.strip_prefix(['1', '2']).unwrap_or(token);
-        if redirect == ">" || redirect == ">>" {
-            want = Want::Any;
-            continue;
-        }
-        if redirect
-            .strip_prefix('>')
-            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['&', '<', '>']))
-        {
-            continue;
         }
         let (name, value) = token
             .split_once('=')
@@ -400,7 +418,7 @@ fn args_ok(segment: &str, facts: &Facts<'_>, read: &mut Reading, head: &mut bool
             _ => return false,
         }
     }
-    if !matches!(want, Want::Nothing) {
+    if skip || !matches!(want, Want::Nothing) {
         return false;
     }
     read.no_base |= create && !based && facts.deliver && !facts.target.is_empty();
@@ -431,13 +449,16 @@ fn read_command(body: &str, facts: &Facts<'_>) -> (Reading, String, String) {
         doubt: true,
         ..Reading::default()
     };
-    let (Ok(span), Ok(value), Ok(blank), Ok(comment), Ok(any), Ok(at_start)) = (
+    static MERGE: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new("(^|[[:space:]\u{1}])2>&1"));
+    let (Ok(span), Ok(value), Ok(blank), Ok(comment), Ok(any), Ok(at_start), Ok(merge)) = (
         SPAN.as_ref(),
         VALUE.as_ref(),
         BLANK.as_ref(),
         COMMENT.as_ref(),
         ANY.as_ref(),
         AT_START.as_ref(),
+        MERGE.as_ref(),
     ) else {
         return (read, body.to_owned(), body.to_owned());
     };
@@ -464,7 +485,8 @@ fn read_command(body: &str, facts: &Facts<'_>) -> (Reading, String, String) {
     read.trusted = !flat.contains(['"', '\'', '`', '\\']);
     let mut readable =
         !commented && !flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) && !flat.contains("<<");
-    let flat = flat.replace("2>&1", " ");
+    // A stderr merge is no companion segment.
+    let flat = merge.replace_all(&flat, "${1} ");
     let mut head = false;
     for segment in flat.split([';', '&', '|', '\u{1}']) {
         if !any.is_match(segment) {
@@ -476,6 +498,8 @@ fn read_command(body: &str, facts: &Facts<'_>) -> (Reading, String, String) {
             read.hidden = true;
         }
     }
+    // An escaped quote makes the quote pairing above unreliable: it may have swallowed a flag.
+    read.doubt |= text.contains("\\\"") || text.contains("\\'");
     read.readable = readable && read.segments == 1 && !head;
     (read, text, raw)
 }
@@ -485,7 +509,7 @@ fn read_command(body: &str, facts: &Facts<'_>) -> (Reading, String, String) {
 fn marker(raw: &str, target: &str) -> bool {
     static WORD: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
         Regex::new(
-            r"(^|[^A-Za-z0-9_./-])(cd|pushd|popd|eval|source|GH_REPO|GH_HOST|GIT_DIR|GIT_WORK_TREE)([^A-Za-z0-9_./-]|$)",
+            r"(^|[^A-Za-z0-9_./-])(cd|chdir|pushd|popd|eval|source|GH_REPO|GH_HOST|GIT_DIR|GIT_WORK_TREE)([^A-Za-z0-9_./-]|$)",
         )
     });
     static REPO: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
@@ -509,6 +533,54 @@ fn marker(raw: &str, target: &str) -> bool {
         regex::escape(target)
     );
     Regex::new(&own).map_or(true, |own| base.is_match(&own.replace_all(&text, "${2}")))
+}
+
+/// Whether `raw` (dropped text included, quotes and backslashes removed) holds a `git`/`gh` call
+/// outside the harmless list: it may change the remote, repo, branch or base, and that change stays
+/// after the call, so running it alone first would hide it. A list, so anything new asks. `git push`
+/// only to `origin`, `git fetch` only with plain names. `-c credential.helper=<value>` before them
+/// changes only how git signs in, so it is removed first, while the quotes still tell a key from its
+/// value. Same as the script's `navori_pr_unlisted`.
+fn unlisted(raw: &str) -> bool {
+    // Redirections may follow, but no further argument: the shell removes them.
+    const END: &str = r"(?:[ \t]*[0-9]*(?:>>|>|<<|<)(?:&[0-9-]|[ \t]*[^ \t;&|<>()]+))*[ \t]*(?:&&|&(?:[^>]|$)|[;|)#`]|$)";
+    static CREDENTIAL: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(
+            r#"(^|[^A-Za-z0-9_.-])git(?:[ \t]+-c[ \t]+(?i:credential\.helper)=(?:'[^']*'|"[^"$`\\]*"|[A-Za-z0-9_./!=-])*)+[ \t]+(push|fetch)($|[^A-Za-z0-9_-])"#,
+        )
+    });
+    const NAME: &str = r"[A-Za-z0-9_][A-Za-z0-9_./-]*";
+    static CALL: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r"(?:^|[^A-Za-z0-9_.-])(git|gh)[ \t]+"));
+    static GIT: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"^(?:(?:add|commit|status|diff|log|show|rev-parse|rev-list|ls-files)(?:[^A-Za-z0-9_-]|$)|push(?:[ \t]+(?:-u|-q|--quiet|--set-upstream))*(?:[ \t]+origin(?:[ \t]+{NAME})?)?{END}|fetch(?:[ \t]+(?:-q|--quiet|-p|--prune|--tags|{NAME}))*{END}|branch[ \t]+--show-current{END})"
+        ))
+    });
+    static GH: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:pr[ \t]+(?:create|ready|edit|view|list|checks|diff)|run[ \t]+(?:view|list|watch)|issue[ \t]+(?:view|list))(?:[^A-Za-z0-9_-]|$)",
+        )
+    });
+    let (Ok(call), Ok(git), Ok(gh), Ok(credential)) = (
+        CALL.as_ref(),
+        GIT.as_ref(),
+        GH.as_ref(),
+        CREDENTIAL.as_ref(),
+    ) else {
+        return true;
+    };
+    raw.split('\n').any(|line| {
+        let line = credential.replace_all(line, "${1}git ${2}${3}");
+        let line = line.replace(['"', '\'', '\\'], "");
+        call.captures_iter(&line).any(|found| {
+            let (Some(all), Some(program)) = (found.get(0), found.get(1)) else {
+                return true;
+            };
+            let harmless = if program.as_str() == "git" { git } else { gh };
+            !harmless.is_match(&line[all.end()..])
+        })
+    })
 }
 
 /// What the Claude arm does with a `gh pr` command.
@@ -562,6 +634,10 @@ fn decide(cmd: &str, creates: bool, rendered: &Rendered, host: &dyn Host) -> Dec
     };
     let deliver = matches!(rendered.delivery.as_str(), "pr" | "merge" | UNSET_DELIVERY);
     let stray = || Decision::Ask(destination_reason(target));
+    // A literal 0x01 byte would read as a line break in the script.
+    if cmd.contains('\u{1}') {
+        return stray();
+    }
     let (dir, body) = match lead_cd(cmd) {
         Ok(None) => (None, cmd),
         Ok(Some((path, rest))) => match host.worktree_dir(path) {
@@ -613,6 +689,9 @@ fn decide(cmd: &str, creates: bool, rendered: &Rendered, host: &dyn Host) -> Dec
         return Decision::Ask(destination_reason(target));
     }
     if deliver && !target.is_empty() {
+        if unlisted(&raw) {
+            return stray();
+        }
         return Decision::Return(return_reason(target, read.no_base));
     }
     // Delivery `commit` or no target: never returns.
