@@ -1110,7 +1110,8 @@ fn every_stopped_corpus_command_stays_stopped_when_wrapped()
                         run_shell(&temp, cmd, *agent).is_ok_and(|out| asks_or_denies(&out))
                     };
                     // The cheap gate passes a command with no guarded word, wrapped or not.
-                    if index.is_multiple_of(SHELL_STRIDE) && !shell_stops(cmd) && shell_stops(bare) {
+                    if index.is_multiple_of(SHELL_STRIDE) && !shell_stops(cmd) && shell_stops(bare)
+                    {
                         lanes.push("shell");
                     }
                     if !lanes.is_empty()
