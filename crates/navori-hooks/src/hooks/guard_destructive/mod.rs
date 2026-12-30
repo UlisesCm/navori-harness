@@ -23,6 +23,7 @@
 pub mod copy_dest;
 mod discard;
 pub mod entry;
+mod heredoc_copy;
 mod pi;
 pub mod pii_bash;
 pub(crate) mod rendered;

@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:84314b2f018519ff2eeb2df268ebe62f54f1371e592b4bace214223a5dace3b7 impl=sha256:12c1fb5d4e528493233cff1f5f1062dfcaf58661cc7dff6b16a6be9121042b6f
-# navori:managed start id="guard-destructive-base" hash="522a930c" version="0.13.4" source="@navori/core"
+# navori:native-hook v=1 file=sha256:6febf3baefc5f4378840480bb4713a9273489e579b47e59a535fcc7281e870b2 impl=sha256:3edbd342e85244a33878b26a57b4775a12a51ae7c4238963a645fe3a02f6d742
+# navori:managed start id="guard-destructive-base" hash="88e469ff" version="0.13.4" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -3451,6 +3451,35 @@ navori_copy_dest_safe() {
 $live
 EOF
 }
+
+# 6d's last word on a heredoc whose quoting the walk cannot read. Prints the number of copy verbs
+# (whole words) in `$1`, followed by ` keep` when the block must stand: `$1` names a render-owned
+# path, or holds `rsync`, which the walk never judges. "Names" is a substring test with `\`+newline
+# joined, quotes and backslashes dropped and ASCII lower-cased: the basename of any owned path, or
+# an ancestor directory of two or more components. `.claude` alone is left out on purpose (worktree
+# paths carry it); a glob or variable that hides the basename is not seen (seatbelt).
+_nv_6d_words() {
+  printf '%s\n' "$1" | LC_ALL=C NV_COPY_OWNED="$nv_owned_paths" awk '
+    BEGIN {
+      RS = "\001"
+      k = split(tolower(ENVIRON["NV_COPY_OWNED"]), o, "\n")
+      for (i = 1; i <= k; i++) {
+        p = o[i]; b = p; sub(/^.*\//, "", b); if (b != "") name[b] = 1
+        while (match(p, /\/[^\/]*$/)) { p = substr(p, 1, RSTART - 1); if (index(p, "/")) name[p] = 1 }
+      }
+    }
+    {
+      t = tolower($0); gsub(/\\\n/, "", t); gsub(/[\047"\\]/, "", t)
+      for (b in name) if (index(t, b)) keep = 1
+      k = split(t, w, /[^a-z0-9_]+/)
+      for (i = 1; i <= k; i++) {
+        if (w[i] == "rsync") keep = 1
+        if (w[i] == "cp" || w[i] == "mv" || w[i] == "install" || w[i] == "ln") c++
+      }
+    }
+    END { print c + 0 (keep ? " keep" : "") }'
+}
+
 if [ "$nv_owned_paths" != "-" ]; then
   nv_cd_rc=0
   navori_copy_dest_safe || nv_cd_rc=$?
@@ -3468,6 +3497,30 @@ if [ "$nv_owned_paths" != "-" ]; then
       nv_cd_rc=0
       live="$_hd_retry" navori_copy_dest_safe || nv_cd_rc=$?
     fi
+  fi
+  # Still unreadable: a heredoc passes when nothing owned is named and no body holds a copy verb.
+  # With verbs, the bodies are elided from a copy whose opener lines have their dots replaced (so
+  # a body written to a script file is elided too); the same count means no body held one, and the
+  # walk judges what is left.
+  if [ "$nv_cd_rc" = 3 ]; then
+    case "$cmd" in
+      *'<<'*)
+        _nv_w=$(_nv_6d_words "$cmd")
+        case "$_nv_w" in
+          0) nv_cd_rc=0 ;;
+          *keep) ;;
+          *)
+            _nv_hidden=$(printf '%s\n' "$cmd" | LC_ALL=C sed -E '/<</s/([A-Za-z0-9_])\.([A-Za-z0-9])/\1_\2/g')
+            if _nv_out=$(cmd=$_nv_hidden; navori_inert_skeleton; printf '%s' "$skeleton"); then
+              _nv_w=$(_nv_6d_words "$_nv_hidden")
+              _nv_o=$(_nv_6d_words "$_nv_out")
+              if [ "${_nv_w%% *}" = "${_nv_o%% *}" ]; then
+                nv_cd_rc=0
+                live="$_nv_out" navori_copy_dest_safe || nv_cd_rc=$?
+              fi
+            fi ;;
+        esac ;;
+    esac
   fi
   if [ "$nv_cd_rc" = 3 ]; then
     # Same verdict, honest reason: the quoting was unparseable (#1557), not a confirmed rewrite.

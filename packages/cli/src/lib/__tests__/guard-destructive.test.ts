@@ -420,9 +420,10 @@ echo exit=$?; git status --porcelain; git log -1 --stat --format='%H%n%s'`;
     // skipped only when an independent read of the command confirms where every quoted
     // heredoc starts and ends, nothing in the command names a shell (`sh`, `bash`, `eval`,
     // `source`, `exec`, `xargs`, quotes dropped), and the body holds no copy verb, wrapper
-    // or `$` indirection. Everything else (P1-P15, a body with a `cp`, a shell anywhere)
-    // still reads the body as shell. Either way the reason is reported as unparseable
-    // quoting, not as a confirmed "shell rewrite of a managed file".
+    // or `$` indirection. A command still unreadable after that passes only when it names no
+    // owned file or directory, no body holds a copy verb and the text outside the bodies copies
+    // onto nothing owned. The rest is reported as unparseable quoting, not as a confirmed
+    // "shell rewrite of a managed file".
     describe("unparseable quoting is blocked with its own message (#1557)", () => {
       const parseMsg = "could not parse the quoting of this command";
       const parseRoute =
