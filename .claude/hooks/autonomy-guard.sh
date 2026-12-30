@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:5c4a98895954095835316548177be2e23205c208475bea25695066383dfc107f impl=sha256:86a9bee6229527e79de28324da1c4076403440377bfc7e89c3e0067c8b952c90
-# navori:managed start id="autonomy-guard-base" hash="702d1239" version="0.13.4" source="@navori/core"
+# navori:native-hook v=1 file=sha256:7ebbc536baad8b8013e73fd24efa79fa19220db58184cb4676ce087de4dfd5c1 impl=sha256:99c57215283221baf766106914472f4ddbf490eba62146ec5c45b368190afef7
+# navori:managed start id="autonomy-guard-base" hash="de8285ba" version="0.13.4" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -338,7 +338,7 @@ GH='(^|[[:space:]])gh([[:space:]]+(-R|--repo)[[:space:]]+[^[:space:]]+|[[:space:
 # Code the segment rules may not read whole: a substitution, `sh -c` (words may stand before
 # `-c`, as in `bash -o pipefail -c`) or `eval`.
 START='(^|[;&|(]|[[:space:]]|/)'
-SHELL_C='(sh|bash|zsh|dash|ksh)([[:space:]]+[^[:space:];&|<>"'\'']+)*[[:space:]]+-[a-z]*c'
+SHELL_C='(sh|bash|zsh|dash|ksh)([[:space:]]+[^[:space:];&|<>"'\'']+)*[[:space:]]+-[A-Za-z]*c[A-Za-z]*'
 OPAQUE='\$\(|`|'"${START}${SHELL_C}|${START}eval([[:space:]]|\$)"
 # A substitution (three levels of parentheses) or a backtick span, and a quoted string.
 SPAN='\$\([^()]*(\([^()]*(\([^()]*\)[^()]*)*\)[^()]*)*\)|`[^`]*`'
@@ -355,7 +355,7 @@ QUOTE_CUT="(^|[^[:alnum:]_-])gh([[:space:]]+${WORD}+)*[[:space:]]+api([[:space:]
 GRAPHQL_MERGE='mergePullRequest|enablePullRequestAutoMerge'
 PROTECTED='(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)'
 WRITE_VERB='(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i'
-API_PATH='(^|/)pulls/([0-9]+|\$)/merge([?/[:space:]]|$)|/git/refs|/releases([/?[:space:]]|$)'
+API_PATH='(^|/)pulls/[^/]*/merge([?/[:space:]]|$)|/git/refs|/releases([/?[:space:]]|$)'
 GH_API="${GH}api([[:space:]]|\$)"
 GH_ANY='(^|[[:space:]])gh([[:space:]]|$)'
 # Redirect targets: the protected path itself, or one that cannot be told.
@@ -381,23 +381,26 @@ nv_integration() {
 # `G <text> <regex>`: whether a line of the text matches.
 G() { grep -Eq -- "$2" <<<"$1"; }
 
-# Whether the `gh api` call that starts the text may write: like `nv_api_writes`, plus attached
-# and clustered short flags and any word the shell expands before the next separator.
-nv_api_tail_writes() {
-  local take=0 has_method=0 data=0 same=1 t cluster letters method
+# Whether the `gh api` segment may write: a method that is not a literal GET or HEAD (attached
+# and clustered flags count), data flags without a method (gh turns them into a POST), or a word
+# after `gh` that the shell expands and so may be either.
+nv_api_writes() {
+  local take=0 has_method=0 data=0 gh=0 t cluster letters method
   while IFS= read -r t; do
     [ -n "$t" ] || continue
     if [ "$take" = 1 ]; then
       take=0
-      method=${t%"${t##*[!;&|]}"}
-      case "$method" in GET | HEAD) ;; *) return 0 ;; esac
+      case "$t" in GET | HEAD) ;; *) return 0 ;; esac
       continue
     fi
-    if [ "$same" = 1 ]; then
+    if [ "$gh" = 1 ]; then
       case "$t" in '$'* | '`'*) return 0 ;; esac
     fi
-    case "$t" in *';'* | *'&'* | *'|'*) same=0 ;; esac
     case "$t" in
+      gh)
+        gh=1
+        continue
+        ;;
       --method)
         take=1
         has_method=1
@@ -431,10 +434,9 @@ nv_api_tail_writes() {
       *) continue ;;
     esac
     has_method=1
-    method=${method%"${method##*[!;&|]}"}
     case "$method" in GET | HEAD) ;; *) return 0 ;; esac
   done <<EOF
-$(printf '%s\n' "$1" | tr '(){}' '    ' | tr -s ' \t' '\n\n')
+$(nv_tokens)
 EOF
   # A method flag with nothing after it.
   [ "$take" = 0 ] || return 0
@@ -474,7 +476,7 @@ $(nv_tokens)
 EOF
   [ "$count" = 1 ] || return 1
   case "$group" in
-    api) [ "$quoted_flag" = 0 ] && ! nv_api_tail_writes "$seg" ;;
+    api) [ "$quoted_flag" = 0 ] && ! nv_api_writes ;;
     search) return 0 ;;
     pr | issue | release | run | workflow | repo | label | cache | ruleset | secret | variable | project)
       case "$verb" in
@@ -647,42 +649,6 @@ $(nv_tokens)
 EOF
 }
 
-# Whether the current `gh api` segment writes: a method that is not a literal GET or HEAD, or
-# data flags without a method (gh turns them into a POST).
-nv_api_writes() {
-  local take=0 have_method=0 method="" data=0 t
-  while IFS= read -r t; do
-    [ -n "$t" ] || continue
-    if [ "$take" = 1 ]; then
-      take=0
-      method=$t
-      continue
-    fi
-    case "$t" in
-      -X | --method)
-        take=1
-        have_method=1
-        method=""
-        ;;
-      --method=*)
-        have_method=1
-        method=${t#--method=}
-        ;;
-      -X?*)
-        have_method=1
-        method=${t#-X}
-        ;;
-      -f | -F | --raw-field | --field | --input | --raw-field=* | --field=* | --input=*) data=1 ;;
-    esac
-  done <<EOF
-$(nv_tokens)
-EOF
-  if [ "$have_method" = 1 ]; then
-    case "$method" in GET | HEAD) return 1 ;; *) return 0 ;; esac
-  fi
-  [ "$data" = 1 ]
-}
-
 # One segment per line of the text given.
 nv_split() {
   local norm=${1//$'\\\n'/ }
@@ -805,26 +771,38 @@ $nv_segments
 EOF
 }
 
-# The text the segment rules may miss, read line by line: every substitution and script without
-# its quotes; the command with its quotes paired left to right across lines; and the command with
-# each substitution collapsed to `$`, so what surrounds it keeps its shape.
+# The text the segment rules may miss: every substitution closed on its line, and everything from
+# the first line whose end is not certain (a `$(` or backtick left open, a `sh -c` or an `eval`),
+# both without quotes; the command with its quotes paired left to right across lines; and, line
+# by line, each substitution collapsed to `$` and then with its separators blanked, so what
+# surrounds it keeps its shape. `>|` and `>&` read as `>`.
 nv_hidden_code() {
-  local a=$'\001' b=$'\002' n=$'\003'
-  {
+  local a=$'\001' b=$'\002' n=$'\003' code
+  code=$({
     grep -oE -- "$SPAN" <<<"$nv_joined" | sed 's/^\$(//' || true
-    grep -oE -- "$SCRIPT$TEXT" <<<"$nv_joined" || true
-  } | tr -d "'\"\\\\" | tr '`' ';'
-  tr '\n' '\003' <<<"$nv_joined" \
-    | sed -E -e "s/$TEXT/${a}&${b}/g" -e "s/${a}.([^${b}${n}[:space:]]*).${b}/\\1/g" -e "s/${a}[^${b}]*${b}/_Q_/g" \
-    | tr '\003' '\n'
-  sed -E -e 's/\$\([^()]*\)/$/g' -e 's/\$\([^()]*\)/$/g' -e 's/`[^`]*`/$/g' <<<"$nv_joined"
+    awk -v script="$SCRIPT" 'f { print; next } { t = $0; while (gsub(/\([^()]*\)/, "", t)) ; gsub(/`[^`]*`/, "", t)
+      if ($0 ~ script || index(t, "$(") || index(t, "`")) { f = 1; print } }' <<<"$nv_joined"
+  } | tr -d "'\"\\\\" | tr '`' ';')
+  {
+    printf '%s\n' "$code"
+    # `git -C $(pwd) push` with its quotes gone.
+    sed -E -e 's/\$\([^()]*\)/$/g' <<<"$code"
+    tr '\n' '\003' <<<"$nv_joined" \
+      | sed -E -e "s/$TEXT/${a}&${b}/g" -e "s/${a}.([^${b}${n}[:space:]]*).${b}/\\1/g" -e "s/${a}[^${b}]*${b}/_Q_/g" \
+      | tr '\003' '\n'
+    sed -E -e 's/\$\([^()]*\)/$/g' -e 's/\$\([^()]*\)/$/g' -e 's/`[^`]*`/$/g' <<<"$nv_joined"
+    printf '%s\n' "$nv_joined" "$code" \
+      | sed -E -e :a -e 's/(\$\([^()|;&]*)[|;&]/\1 /' -e ta
+  } | sed -E -e 's/>\|/> /g' -e 's/>&([^0-9-])/> \1/g'
 }
 
 nv_flat=$(printf '%s' "$cmd" | tr '\n' ' ')
 nv_gate=0
 if G "$nv_flat" "$OPAQUE"; then nv_gate=1; fi
 nv_cut=0
-if G "${cmd//$'\\\n'/ }" "$QUOTE_CUT"; then nv_cut=1; fi
+# Also with one level of quoting undone, as a `sh -c` or `eval` script carries it.
+nv_unescaped=$(sed -E -e "s/'\\\\''/'/g" -e 's/\\(["\\$`])/\1/g' <<<"${cmd//$'\\\n'/ }")
+if G "${cmd//$'\\\n'/ }" "$QUOTE_CUT" || G "$nv_unescaped" "$QUOTE_CUT"; then nv_cut=1; fi
 if G "$nv_flat" "$GRAPHQL_MERGE" && G "$nv_flat" "$GH_API"; then
   nv_ask graphql-merge "a GraphQL merge mutation needs confirmation"
 fi
@@ -833,8 +811,11 @@ nv_judge "$cmd"
 if [ "$nv_gate" = 1 ] && [ -z "$nv_first_rule" ]; then
   nv_joined=${cmd//$'\\\n'/ }
   nv_hidden=1
-  nv_judge "$(nv_hidden_code)"
-  if G "$nv_joined" "${SCRIPT}\"?(\\\$|\`)"; then
+  nv_code=$(nv_hidden_code)
+  nv_judge "$nv_code"
+  # A script that is an expansion, and a GraphQL merge behind a quote.
+  if G "$nv_joined" "${SCRIPT}\"?(\\\$|\`)" || G "$nv_code" "${SCRIPT}(\\\$|\`)" \
+    || { G "$nv_flat" "$GRAPHQL_MERGE" && G "$(nv_split "$nv_code")" "$GH_API"; }; then
     nv_ask opaque "$NV_OPAQUE"
   fi
   nv_hidden=0
@@ -842,8 +823,13 @@ fi
 
 # `>|` and `>&file` write too, but the segment split cuts them at the `|` or `&`.
 nv_forced=$(printf '%s' "$cmd" | sed -E -e 's/>\|/> /g' -e 's/>&([^0-9-])/> \1/g')
-if [ "$nv_forced" != "$cmd" ]; then
+if [ -z "$nv_first_rule" ] && [ "$nv_forced" != "$cmd" ]; then
   while IFS= read -r seg; do
+    nv_read=$((nv_read + 1))
+    if [ "$nv_read" -gt 20 ] && [ "$SECONDS" -ge 6 ]; then
+      nv_ask opaque "this command is too long to read in time"
+      break
+    fi
     if [ -n "$seg" ] && nv_writes_protected; then
       nv_ask protected-write "a shell write to flight rules, project config, Claude settings, hooks or the consent store needs confirmation"
     fi

@@ -62,7 +62,7 @@ const GH: &str = r"(^|[[:space:]])gh([[:space:]]+(-R|--repo)[[:space:]]+[^[:spac
 const START: &str = r"(^|[;&|(]|[[:space:]]|/)";
 /// A shell and its `-c`, with any words between them (`bash -o pipefail -c`).
 const SHELL_C: &str =
-    r#"(sh|bash|zsh|dash|ksh)([[:space:]]+[^[:space:];&|<>"']+)*[[:space:]]+-[a-z]*c"#;
+    r#"(sh|bash|zsh|dash|ksh)([[:space:]]+[^[:space:];&|<>"']+)*[[:space:]]+-[A-Za-z]*c[A-Za-z]*"#;
 /// A command substitution (three levels of parentheses) or a backtick span.
 const SPAN: &str = r"\$\([^()]*(\([^()]*(\([^()]*\)[^()]*)*\)[^()]*)*\)|`[^`]*`";
 /// A quoted string, as the shell would pair it.
@@ -84,7 +84,7 @@ const GH_READ_VERBS: [&str; 8] = [
     "view", "list", "diff", "checks", "status", "watch", "download", "search",
 ];
 const API_PATH: &str =
-    r"(^|/)pulls/([0-9]+|\$)/merge([?/[:space:]]|$)|/git/refs|/releases([/?[:space:]]|$)";
+    r"(^|/)pulls/[^/]*/merge([?/[:space:]]|$)|/git/refs|/releases([/?[:space:]]|$)";
 const LITERAL_METHOD: &str = r"^(GET|HEAD)$";
 
 /// What the rules need to know about the repository. Every answer is `None` when unknown.
@@ -150,12 +150,14 @@ struct Rules {
     /// `git -C <dir>`: a directory, never the program.
     git_dir: Regex,
     span: Regex,
-    script_text: Regex,
+    script_start: Regex,
     script_expansion: Regex,
     text: Regex,
     unquote: Regex,
     blanked: Regex,
     substitution: Regex,
+    group: Regex,
+    inner_separator: Regex,
     backticks: Regex,
     hidden_release: Regex,
     hidden_api_word: Regex,
@@ -169,6 +171,7 @@ struct Rules {
     literal_method: Regex,
     quote_cut: Regex,
     forced_redirect: Regex,
+    escaped: Regex,
     origin: Regex,
 }
 
@@ -214,12 +217,14 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         ))?,
         git_dir: r(r"(^|[[:space:]])git[[:space:]]+-C[[:space:]]+[^[:space:]]+")?,
         span: r(SPAN)?,
-        script_text: r(&format!("{script}{TEXT}"))?,
+        script_start: r(&script)?,
         script_expansion: r(&format!(r#"{script}"?(\$|`)"#))?,
         text: r(TEXT)?,
         unquote: r(r"\x01.([^\x02\x03[:space:]]*).\x02")?,
         blanked: r(r"\x01[^\x02]*\x02")?,
         substitution: r(r"\$\([^()]*\)")?,
+        group: r(r"\([^()]*\)")?,
+        inner_separator: r(r"(\$\([^()|;&]*)[|;&]")?,
         backticks: r("`[^`]*`")?,
         hidden_release: r(&format!(r"{GH}release[[:space:]]+(\$[[:space:]]|_Q_|`)"))?,
         hidden_api_word: r(&format!(
@@ -234,13 +239,13 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         target_protected: r(&format!(">[>[:space:]]*[^[:space:];&|<>]*{PROTECTED}"))?,
         // A redirect target that is not the literal path: it asks when the text names one.
         target_unknown: r(r"(>[>[:space:]]*([^[:space:]<>]*(\$|`|_Q_|\\|\*|\?|\[)|$|<))")?,
-        // In opaque code: an expansion, glob or placeholder target, or a relative one after `cd`.
         api_path: r(API_PATH)?,
         literal_method: r(LITERAL_METHOD)?,
         quote_cut: r(&format!(
             r#"(^|[^[:alnum:]_-])gh([[:space:]]+{WORD}+)*[[:space:]]+api([[:space:]]+{WORD}+)*[[:space:]]+{WORD}*{CUT}{WORD}*([[:space:]]+{WORD}+)*[[:space:]]+["']?[$`-]"#
         ))?,
         forced_redirect: r(r">&([^0-9\n-])")?,
+        escaped: r(r#"\\(["\\$`])"#)?,
         origin: r(r"^.*[:/]([^/:]+/[^/]+)$")?,
     })
 }
@@ -401,49 +406,20 @@ fn named_repos(segment: &str) -> Vec<String> {
     out
 }
 
-/// Whether a `gh api` segment writes: a method that is not a literal GET or HEAD, or data flags
-/// without a method (which `gh` turns into a POST).
+/// Whether a `gh api` segment may write: a method that is not a literal GET or HEAD (attached
+/// and clustered flags count), data flags without a method (`gh` turns them into a POST), or a
+/// word after `gh` that the shell expands and so may be either.
 fn api_writes(segment: &str, rules: &Rules) -> bool {
-    let all = tokens(segment);
-    let mut method: Option<&str> = None;
-    let mut data = false;
-    let mut iter = all.iter().copied();
+    let (mut has_method, mut data, mut after_gh) = (false, false, false);
+    let mut iter = tokens(segment).into_iter();
     while let Some(token) = iter.next() {
-        if token == "-X" || token == "--method" {
-            method = Some(iter.next().unwrap_or(""));
-        } else if let Some(value) = token.strip_prefix("--method=") {
-            method = Some(value);
-        } else if let Some(value) = token.strip_prefix("-X") {
-            method = Some(value);
-        } else if matches!(token, "-f" | "-F" | "--raw-field" | "--field" | "--input")
-            || ["--raw-field=", "--field=", "--input="]
-                .iter()
-                .any(|p| token.starts_with(p))
-        {
-            data = true;
-        }
-    }
-    match method {
-        Some(value) => !rules.literal_method.is_match(value),
-        None => data,
-    }
-}
-
-/// Whether the `gh api` call that starts `text` may write: like [`api_writes`], plus attached
-/// and clustered short flags and any word the shell expands before the next separator.
-fn api_tail_writes(text: &str, rules: &Rules) -> bool {
-    let text = text.replace(['(', ')', '{', '}'], " ");
-    let (mut has_method, mut data, mut same_command) = (false, false, true);
-    let mut iter = tokens(&text).into_iter();
-    while let Some(token) = iter.next() {
-        if same_command && token.starts_with(['$', '`']) {
+        if after_gh && token.starts_with(['$', '`']) {
             return true;
         }
-        if token.contains([';', '&', '|']) {
-            same_command = false;
-        }
         let mut method = None;
-        if token == "--method" {
+        if token == "gh" {
+            after_gh = true;
+        } else if token == "--method" {
             method = Some(iter.next().unwrap_or(""));
         } else if let Some(value) = token.strip_prefix("--method=") {
             method = Some(value);
@@ -469,7 +445,6 @@ fn api_tail_writes(text: &str, rules: &Rules) -> bool {
         }
         if let Some(value) = method {
             has_method = true;
-            let value = value.trim_end_matches([';', '&', '|']);
             if !rules.literal_method.is_match(value) {
                 return true;
             }
@@ -512,7 +487,7 @@ fn gh_reads(segment: &str, rules: &Rules) -> bool {
                         )
                     )
             });
-            !hidden_flag && !api_tail_writes(segment, rules)
+            !hidden_flag && !api_writes(segment, rules)
         }
         Some("search") => true,
         Some(group) if GH_GROUPS.contains(&group) => {
@@ -530,21 +505,41 @@ fn writes_protected(segment: &str, rules: &Rules) -> bool {
             && (rules.target_unknown.is_match(segment) || rules.write_verb.is_match(segment)))
 }
 
-/// The text the segment rules may miss, read line by line: every substitution and script
-/// without its quotes; the command with its quotes paired left to right across lines; and the
-/// command with each substitution collapsed to `$`, so what surrounds it keeps its shape.
+/// Whether a line leaves a `$(` or a backtick open, once every closed pair is gone.
+fn left_open(line: &str, rules: &Rules) -> bool {
+    let mut rest = line.to_owned();
+    while rules.group.is_match(&rest) {
+        rest = rules.group.replace_all(&rest, "").into_owned();
+    }
+    let rest = rules.backticks.replace_all(&rest, "");
+    rest.contains("$(") || rest.contains('`')
+}
+
+/// The text the segment rules may miss: every substitution closed on its line, and everything
+/// from the first line whose end is not certain (a `$(` or backtick left open, a `sh -c` or an
+/// `eval`), both without quotes; the command with its quotes paired left to right across lines;
+/// and, line by line, each substitution collapsed to `$` and then with its separators blanked,
+/// so what surrounds it keeps its shape. `>|` and `>&` read as `>`.
 fn hidden_code(joined: &str, rules: &Rules) -> String {
     let lines = || joined.split('\n');
     let spans = lines()
         .flat_map(|line| rules.span.find_iter(line))
         .map(|m| m.as_str().strip_prefix("$(").unwrap_or(m.as_str()));
-    let scripts = lines()
-        .flat_map(|line| rules.script_text.find_iter(line))
-        .map(|m| m.as_str());
-    let mut out: Vec<String> = spans
-        .chain(scripts)
+    let open: Vec<&str> = lines()
+        .skip_while(|line| !(rules.script_start.is_match(line) || left_open(line, rules)))
+        .collect();
+    let open = open.join("\n");
+    let code: Vec<String> = spans
+        .chain([open.as_str()])
         .map(|found| found.replace(['\'', '"', '\\'], "").replace('`', ";"))
         .collect();
+    let code = code.join("\n");
+    // `git -C $(pwd) push` with its quotes gone.
+    let collapsed: Vec<String> = code
+        .split('\n')
+        .map(|line| rules.substitution.replace_all(line, "$$").into_owned())
+        .collect();
+    let mut out = vec![code, collapsed.join("\n")];
     let one_line = joined.replace('\n', "\u{3}");
     let marked = rules.text.replace_all(&one_line, "\u{1}${0}\u{2}");
     let unquoted = rules.unquote.replace_all(&marked, "${1}");
@@ -559,7 +554,22 @@ fn hidden_code(joined: &str, rules: &Rules) -> String {
         let outer = rules.substitution.replace_all(&inner, "$$");
         rules.backticks.replace_all(&outer, "$$").into_owned()
     }));
-    out.join("\n")
+    let stripped = out.first().cloned().unwrap_or_default();
+    out.extend(lines().chain(stripped.split('\n')).map(|line| {
+        let mut flat = line.to_owned();
+        while rules.inner_separator.is_match(&flat) {
+            flat = rules
+                .inner_separator
+                .replace_all(&flat, "${1} ")
+                .into_owned();
+        }
+        flat
+    }));
+    let out = out.join("\n").replace(">|", "> ");
+    rules
+        .forced_redirect
+        .replace_all(&out, "> ${1}")
+        .into_owned()
 }
 
 /// What holds for the whole command while its segments are judged.
@@ -711,6 +721,17 @@ fn segment_decision(
     (None, asks)
 }
 
+/// Whether [`QUOTE_CUT`] shows in a line, as written or with one level of quoting undone, as a
+/// `sh -c` or `eval` script carries it.
+fn quote_cut(cmd: &str, rules: &Rules) -> bool {
+    let joined = cmd.replace("\\\n", " ");
+    let quoted = joined.replace("'\\''", "'");
+    let unescaped = rules.escaped.replace_all(&quoted, "${1}").into_owned();
+    [joined, unescaped]
+        .iter()
+        .any(|text| text.split('\n').any(|line| rules.quote_cut.is_match(line)))
+}
+
 /// The decision for one command. `agent` is whether the payload carries an `agent_id`.
 ///
 /// # Errors
@@ -744,11 +765,7 @@ pub fn classify(
     let command = Command {
         agent,
         gate,
-        // Line by line, as `grep` reads it.
-        cut: cmd
-            .replace("\\\n", " ")
-            .split('\n')
-            .any(|line| rules.quote_cut.is_match(line)),
+        cut: quote_cut(cmd, &rules),
     };
     let judge =
         |segment: &str| segment_decision(segment, command, &rules, host, &integration, &origin);
@@ -762,18 +779,20 @@ pub fn classify(
     // In the hidden code nothing denies: whatever the rules would stop there asks `opaque`.
     if gate && asks.is_empty() {
         let joined = cmd.replace("\\\n", " ");
-        let stops = guard_segments(&hidden_code(&joined, &rules), locale)
-            .map_err(Failure)?
-            .iter()
-            .any(|segment| {
-                let (deny, found) = judge(segment);
-                deny.is_some() || !found.is_empty()
-            });
-        if stops
-            || joined
-                .split('\n')
+        let code = hidden_code(&joined, &rules);
+        let hidden = guard_segments(&code, locale).map_err(Failure)?;
+        let stops = hidden.iter().any(|segment| {
+            let (deny, found) = judge(segment);
+            deny.is_some() || !found.is_empty()
+        });
+        // A script that is an expansion, and a GraphQL merge behind a quote.
+        let script_is_expansion = [&joined, &code].iter().any(|text| {
+            text.split('\n')
                 .any(|line| rules.script_expansion.is_match(line))
-        {
+        });
+        let graphql_merge = rules.graphql.is_match(&flat)
+            && hidden.iter().any(|segment| rules.gh_api.is_match(segment));
+        if stops || script_is_expansion || graphql_merge {
             asks.push(OPAQUE_ASK);
         }
     }

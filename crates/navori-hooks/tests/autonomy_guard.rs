@@ -583,18 +583,102 @@ fn known_limits_of_the_opaque_rule_stay_open() {
     }
 }
 
-/// The shell lane must answer before the host's 10 s timeout, which does not block.
-#[cfg(unix)]
+/// Hidden code whose end is not certain is read to the end (PR #2214 reviews).
 #[test]
-fn long_commands_end_in_time_in_the_shell_lane() -> Result<(), Box<dyn std::error::Error>> {
+fn hidden_code_is_read_to_where_it_may_end() {
+    for cmd in [
+        "out=\"$(gh pr merge 5 --squash --body \"line one\nline two\")\"",
+        "out=\"$(gh pr merge 5 --body \"$(cat <<'EOF'\nbody\nEOF\n)\")\"",
+        "x=$(\ngh pr merge 1\n)",
+        "x=`\ngh pr merge 1\n`",
+        "bash -ce 'gh pr merge 1'",
+        "bash -xc 'gh pr merge 1'",
+        "sh -ce 'git push origin main'",
+        "sh -ce \"$X\" # git push",
+        "bash -c 'cd '\"$DIR\"' & gh pr merge 1 --squash'",
+        "bash -c 'cd '$DIR' & gh pr merge 1'",
+        "bash -c \"cd \"$DIR\" & gh pr merge 1\"",
+        "bash -c 'cd '\"$DIR\"' & git push origin HEAD:dev'",
+        "eval 'cd '\"$DIR\"' & gh pr merge 1'",
+        "bash -lc 'echo '\"'\"'x'\"'\"'; gh pr merge 1 --squash'",
+        "bash -c '\necho a\ngh pr merge 1\n'",
+        "sed -i '' 's/a/b/' $(git ls-files | grep .claude/hooks)",
+    ] {
+        let got = run(cmd, false, &repo("feature"));
+        assert!(
+            matches!(got, Some(("ask", _))),
+            "expected an ask for {cmd:?}, got {got:?}"
+        );
+    }
+}
+
+#[test]
+fn a_gh_api_write_is_told_by_any_pull_id_and_attached_flags() {
+    for cmd in [
+        "PR=$(gh pr view --json number -q .number); gh api -X PUT repos/acme/app/pulls/$PR/merge",
+        "gh api -X PUT repos/acme/app/pulls/$PR/merge",
+        "gh api -X PUT repos/acme/app/pulls/${PR}/merge",
+        "gh api -X PUT \"repos/acme/app/pulls/$PR/merge\" -f merge_method=squash",
+        "for pr in $(gh pr list); do gh api --method PUT \"repos/{owner}/{repo}/pulls/$pr/merge\"; done",
+        "gh api -X PUT repos/{owner}/{repo}/pulls/{number}/merge",
+        "sh -c 'gh api -X PUT repos/acme/app/pulls/$1/merge' _ 12",
+        "xargs -I{} sh -c 'gh api -X PUT repos/acme/app/pulls/{}/merge'",
+        "gh api repos/acme/app/releases -fname=x",
+        "gh api -iXPOST repos/acme/app/releases",
+    ] {
+        let got = run(cmd, false, &repo("feature"));
+        assert!(
+            matches!(got, Some(("ask", "api-write" | "opaque"))),
+            "expected an ask for {cmd:?}, got {got:?}"
+        );
+    }
+    for cmd in [
+        "gh api repos/acme/app/pulls/$PR/merge",
+        "echo $(gh api repos/acme/app/releases/latest)",
+        "echo $(gh api repos/other/repo/releases/latest)",
+    ] {
+        expect(cmd, None);
+    }
+}
+
+/// Runs the rendered shell hook with `cmd` on stdin, from `dir`.
+#[cfg(unix)]
+fn run_shell(
+    dir: &std::path::Path,
+    cmd: &str,
+    agent: bool,
+) -> std::io::Result<std::process::Output> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
 
     let hook = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../.claude/hooks/autonomy-guard.sh"
     );
+    let mut payload = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": cmd}});
+    if agent {
+        payload["agent_id"] = "a1".into();
+    }
+    let mut child = Command::new("bash")
+        .arg(hook)
+        .current_dir(dir)
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(payload.to_string().as_bytes())?;
+    }
+    child.wait_with_output()
+}
+
+/// The shell lane must answer before the host's 10 s timeout, which does not block.
+#[cfg(unix)]
+#[test]
+fn long_commands_end_in_time_in_the_shell_lane() -> Result<(), Box<dyn std::error::Error>> {
+    use std::time::{Duration, Instant};
+
     let lines: String = (0..300)
         .map(|i| format!("echo \"step $(date) {i}\" && ls dir{i}\n"))
         .collect();
@@ -605,22 +689,25 @@ fn long_commands_end_in_time_in_the_shell_lane() -> Result<(), Box<dyn std::erro
     let pushes: String = (0..600)
         .map(|i| format!("git push origin feature-{i}\n"))
         .collect();
-    for (cmd, want) in [(lines, ""), (prose, ""), (pushes, "too long")] {
-        let payload = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": cmd}});
+    // The `>|` pass reads the segments again, so the ceiling holds there too.
+    let forced = format!(
+        "{}echo x >| out",
+        (0..1000)
+            .map(|i| format!("cat .claude/hooks/a{i}\n"))
+            .collect::<String>()
+    );
+    for (cmd, want) in [
+        (lines, ""),
+        (prose, ""),
+        (pushes, "too long"),
+        (forced, "too long"),
+    ] {
         let started = Instant::now();
-        let mut child = Command::new("bash")
-            .arg(hook)
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        child
-            .stdin
-            .take()
-            .ok_or("no stdin")?
-            .write_all(payload.to_string().as_bytes())?;
-        let out = child.wait_with_output()?;
+        let out = run_shell(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+            &cmd,
+            false,
+        )?;
         let spent = started.elapsed();
         let answer = String::from_utf8_lossy(&out.stdout);
         assert_eq!(out.status.code(), Some(0), "{answer}");
@@ -902,4 +989,148 @@ fn unusual_whitespace_around_push_takes_the_implicit_destination() {
             assert_eq!(got.ok(), Some(want), "{cmd:?} on {branch}");
         }
     }
+}
+
+#[cfg(unix)]
+const SHELL_STRIDE: usize = 5;
+
+#[cfg(unix)]
+fn asks_or_denies(out: &std::process::Output) -> bool {
+    out.status.code() == Some(2) || !out.stdout.is_empty()
+}
+
+/// A repository on the integration branch `dev` of `acme/app`, with [`CONFIG`].
+#[cfg(unix)]
+fn fixture_repo() -> std::io::Result<std::path::PathBuf> {
+    let temp = std::env::temp_dir().join(format!("navori-wrapped-{}", std::process::id()));
+    std::fs::create_dir_all(temp.join(".git/objects"))?;
+    std::fs::create_dir_all(temp.join(".git/refs/heads"))?;
+    std::fs::write(temp.join(".git/HEAD"), "ref: refs/heads/dev\n")?;
+    std::fs::write(
+        temp.join(".git/config"),
+        "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = git@github.com:acme/app.git\n",
+    )?;
+    std::fs::write(temp.join("navori.config.json"), CONFIG)?;
+    Ok(temp)
+}
+
+/// Every corpus command that asks or denies still does inside the wrappers an agent writes, in
+/// both lanes. The cases are generated here instead of being corpus rows. The shell lane judges one
+/// case in [`SHELL_STRIDE`], which rotates over the shapes: a spawn each would take minutes, and the
+/// corpus replay and the fuzz already hold both lanes together.
+#[cfg(unix)]
+#[test]
+fn every_stopped_corpus_command_stays_stopped_when_wrapped()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let manifest = env!("CARGO_MANIFEST_DIR");
+    let corpus = std::fs::read_to_string(format!(
+        "{manifest}/../../packages/cli/src/__tests__/fixtures/hook-verdict-corpus/autonomy-guard.sh.jsonl"
+    ))?;
+    let mut commands = BTreeSet::new();
+    for line in corpus.lines() {
+        let row: serde_json::Value = serde_json::from_str(line)?;
+        let input = row["input"].as_str().ok_or("row without input")?;
+        let payload: serde_json::Value = serde_json::from_str(input)?;
+        if let Some(cmd) = payload["tool_input"]["command"].as_str() {
+            commands.insert((cmd.to_owned(), !payload["agent_id"].is_null()));
+        }
+    }
+    // On an integration branch, so an implicit push asks too.
+    let host = repo("dev");
+    let single = |cmd: &str| cmd.replace('\'', "'\\''");
+    let double = |cmd: &str| {
+        cmd.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('$', "\\$")
+            .replace('`', "\\`")
+    };
+    let temp = fixture_repo()?;
+    // The base set: what the rules stop unwrapped.
+    let mut stopped = BTreeSet::new();
+    for (cmd, agent) in &commands {
+        if run(cmd, *agent, &host).is_some() {
+            stopped.insert((cmd, *agent));
+        }
+    }
+    let mut cases = Vec::new();
+    // Known limit: inside a wrapper the quotes of a redirect target are gone, so a target with
+    // blanks reads as two words. The command only reads the protected file.
+    let limit = "cat .claude/hooks/a > \"my dir/f\"";
+    for (cmd, agent) in &commands {
+        if cmd == limit || !stopped.contains(&(cmd, *agent)) {
+            continue;
+        }
+        // What a shape adds can change the command itself (a push reads it as a refspec): those
+        // two count only when the unwrapped form is stopped too.
+        let extended = [
+            (
+                format!("{cmd} --body \"a\nb\""),
+                format!("out=\"$({cmd} --body \"a\nb\")\""),
+            ),
+            (
+                format!("{cmd} <<'EOF'\nbody\nEOF\n"),
+                format!("x=\"$({cmd} <<'EOF'\nbody\nEOF\n)\""),
+            ),
+        ]
+        .into_iter()
+        .filter(|(plain, _)| run(plain, *agent, &host).is_some())
+        .map(|(_, wrapped)| wrapped);
+        for wrapped in extended.chain([
+            format!("out=\"$({cmd})\""),
+            format!("bash -c '{}'", single(cmd)),
+            format!("bash -ce \"{}\"", double(cmd)),
+            format!("bash -c 'cd '\"$D\"' && {}'", single(cmd)),
+            format!("eval \"{}\"", double(cmd)),
+            format!("if x; then y=$({cmd}); fi"),
+            format!("y=$(\n{cmd}\n)"),
+        ]) {
+            cases.push((wrapped, cmd, *agent));
+        }
+    }
+    assert!(cases.len() > 900, "{}", cases.len());
+
+    let next = AtomicUsize::new(0);
+    let passed = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((cmd, bare, agent)) = cases.get(index) else {
+                        break;
+                    };
+                    let mut lanes = Vec::new();
+                    if run(cmd, *agent, &host).is_none() {
+                        lanes.push("native");
+                    }
+                    let shell_stops = |cmd: &str| {
+                        run_shell(&temp, cmd, *agent).is_ok_and(|out| asks_or_denies(&out))
+                    };
+                    // The cheap gate passes a command with no guarded word, wrapped or not.
+                    if index.is_multiple_of(SHELL_STRIDE) && !shell_stops(cmd) && shell_stops(bare) {
+                        lanes.push("shell");
+                    }
+                    if !lanes.is_empty()
+                        && let Ok(mut passed) = passed.lock()
+                    {
+                        passed.push(format!("{lanes:?} agent={agent} {cmd:?}"));
+                    }
+                }
+            });
+        }
+    });
+    std::fs::remove_dir_all(&temp)?;
+    let mut passed = passed.into_inner().map_err(|e| e.to_string())?;
+    passed.sort();
+    assert!(
+        passed.is_empty(),
+        "{} of {} wrapped commands pass:\n{}",
+        passed.len(),
+        cases.len(),
+        passed.join("\n")
+    );
+    Ok(())
 }
