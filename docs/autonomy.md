@@ -72,7 +72,13 @@ reason says to repeat the same `gh pr` command alone. A `gh pr create` whose onl
 also goes back, to name the base. In the same call, a `git` or `gh` step outside a short list (`unlisted`
 in `pr_publisher_confirm/mod.rs`: reads, `git add`, `git commit`, `git fetch` and a push to `origin`) also
 asks: it may change the remote, repo or branch, and that change would outlive the call. Text that the hook had to drop to read the command (a heredoc
-body, a comment) never lets it pass. With delivery `commit` nothing goes back; it asks.
+body, a comment) never lets it pass, and neither does a `$(`, `${` or backtick inside double quotes. An
+argument with `<` or `>` that is not one whole output redirection asks, and so does a non-ASCII or
+control character outside quotes. With delivery `commit` nothing goes back; it asks.
+
+Known limits, sent back to the agent although they may change the destination: a program named through
+a variable, a zsh autocd, `c\d`, `hub`, `echo remote add x y | xargs git`, `git diff --output=.git/config`,
+and a `git` split by a backslash-newline when a comment keeps the lines from being joined.
 
 A first segment `cd <path>`, followed by `&&`, `;` or a newline, is accepted only when the path is
 absolute and literal (no `$`, backtick, backslash, `~` or `..`; blanks only inside one pair of quotes)
