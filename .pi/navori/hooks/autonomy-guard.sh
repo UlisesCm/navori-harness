@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:1124f5abc97fb7fd7b14503fa4193124e23dc0dd84b148242c16e0ee3c7880ad impl=sha256:99c57215283221baf766106914472f4ddbf490eba62146ec5c45b368190afef7
-# navori:managed start id="autonomy-guard-base" hash="cfaf0ef3" version="0.13.4" source="@navori/core"
+# navori:native-hook v=1 file=sha256:d4e10f7b6817392bab0f83e95af2b10a3fae35a6e9b8fee7ce87193e6aa57148 impl=sha256:401d15c5a8729d32b3f9a0051a352477722f655ae600754b0d9f3361b5d36c97
+# navori:managed start id="autonomy-guard-base" hash="ee17594d" version="0.13.4" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -352,6 +352,10 @@ NV_OPAQUE="this command runs code the guard cannot read"
 CUT="(\"[^\"[:space:]]*[;&|][^\"[:space:]]*\"|'[^'[:space:]]*[;&|][^'[:space:]]*'|\\\\[;&|])"
 WORD="([^;&|[:space:]\"'\\\\]|\"(\\\\.|[^\"\\\\])*\"|'[^']*'|\\\\.)"
 QUOTE_CUT="(^|[^[:alnum:]_-])gh([[:space:]]+${WORD}+)*[[:space:]]+api([[:space:]]+${WORD}+)*[[:space:]]+${WORD}*${CUT}${WORD}*([[:space:]]+${WORD}+)*[[:space:]]+[\"']?[\$\`-]"
+# The words of a publish or a merge.
+DOUBT='(^|[^[:alnum:]_-])(publish|merge|push|release|tag)([^[:alnum:]_-]|$)|mergePullRequest|enablePullRequestAutoMerge'
+# A redirect into a substitution or a protected path; `2>/dev/null` is neither.
+DOUBT_TARGET=">[>|&[:space:]]*[\"']?(\\\$|[^[:space:];|&<>]*(flight-rules\\.json|navori\\.config\\.json|\\.claude/|\\.navori/autonomy))"
 GRAPHQL_MERGE='mergePullRequest|enablePullRequestAutoMerge'
 PROTECTED='(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)'
 WRITE_VERB='(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i'
@@ -649,9 +653,28 @@ $(nv_tokens)
 EOF
 }
 
+# `;`, `&` and `|` inside a quoted word without blanks are data, not separators. Quotes pair
+# left to right on each line; a quoted text with blanks becomes `_Q_` whole, so it needs none.
+nv_mask() {
+  if G "$1" "[\"'][^\"'[:space:]]*[;&|]"; then
+    LC_ALL=C awk -v sq="'" '{ n = split($0, c, ""); q = ""
+      for (i = 1; i <= n; i++) {
+        if (c[i] == "\\" && q != sq) { if (c[i + 1] ~ /[[:space:]]/) b = 1; i++; continue }
+        if (q == "") { if (c[i] == "\"" || c[i] == sq) { q = c[i]; s = i; b = 0 } }
+        else if (c[i] == q) { if (!b) for (j = s; j < i; j++) if (c[j] ~ /[;&|]/) c[j] = "_"; q = "" }
+        else if (c[i] ~ /[[:space:]]/) b = 1
+      }
+      for (i = 1; i <= n; i++) printf "%s", c[i]
+      printf "\n" }' <<<"$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
 # One segment per line of the text given.
 nv_split() {
   local norm=${1//$'\\\n'/ }
+  norm=$(nv_mask "$norm")
   printf '%s\n' "$norm" | sed -E \
     -e 's/[0-9]*>&[0-9-]//g' \
     -e "s/'([^' [:space:]]*)'/\\1/g" \
@@ -771,29 +794,56 @@ $nv_segments
 EOF
 }
 
-# The text the segment rules may miss: every substitution closed on its line, and everything from
-# the first line whose end is not certain (a `$(` or backtick left open, a `sh -c` or an `eval`),
-# both without quotes; the command with its quotes paired left to right across lines; and, line
-# by line, each substitution collapsed to `$` and then with its separators blanked, so what
-# surrounds it keeps its shape. `>|` and `>&` read as `>`.
+# The text of every substitution closed on its line, its own quotes kept.
+nv_spans() {
+  grep -oE -- "$SPAN" <<<"$1" | sed 's/^\$(//' | tr '`' ';' || true
+}
+
+# The text the segment rules may miss. Hidden code is read twice: without any quote, so every
+# separator in it cuts, and with its own quotes, so a quoted `|` or `;` does not. The hidden
+# code is every substitution closed on its line, and everything from the first line whose end
+# is not certain (a `$(` or backtick left open, a `sh -c` or an `eval`); the second reading
+# takes one level of quoting off that rest, as the shell does to a script. Then the command with
+# its quotes paired left to right across lines; and the command with each substitution
+# collapsed to `$`, or to the protected path it names, so what surrounds it keeps its shape.
+# `>|` and `>&` read as `>`.
 nv_hidden_code() {
-  local a=$'\001' b=$'\002' n=$'\003' code
+  local a=$'\001' b=$'\002' n=$'\003' d=$'\004' open peeled code both joined
+  open=$(awk -v script="$SCRIPT" 'f { print; next } { t = $0; while (gsub(/\([^()]*\)/, "", t)) ; gsub(/`[^`]*`/, "", t)
+    if ($0 ~ script || index(t, "$(") || index(t, "`")) { f = 1; print } }' <<<"$nv_joined")
+  peeled=$(tr '\n' '\003' <<<"$open" \
+    | sed -E -e "s/'\\\\''/${d}/g" -e "s/$TEXT/${a}&${b}/g" -e "s/${a}[\"']//g" -e "s/[\"']${b}//g" \
+      -e 's/\\(["\\$`])/\1/g' -e "s/${d}/'/g" \
+    | tr '\003' '\n')
   code=$({
-    grep -oE -- "$SPAN" <<<"$nv_joined" | sed 's/^\$(//' || true
-    awk -v script="$SCRIPT" 'f { print; next } { t = $0; while (gsub(/\([^()]*\)/, "", t)) ; gsub(/`[^`]*`/, "", t)
-      if ($0 ~ script || index(t, "$(") || index(t, "`")) { f = 1; print } }' <<<"$nv_joined"
-  } | tr -d "'\"\\\\" | tr '`' ';')
+    nv_spans "$nv_joined"
+    printf '%s\n' "$open" | tr '`' ';'
+  } | tr -d "'\"\\\\")
+  both=$nv_joined$'\n'$peeled
+  # Line by line, and as one line for a substitution that spans several; then what each one
+  # holds, for one nested in another.
+  joined=$(printf '%s\n' "$both" && tr '\n' '\003' <<<"$both")
+  joined=$joined$'\n'$(nv_spans "$joined")
   {
-    printf '%s\n' "$code"
-    # `git -C $(pwd) push` with its quotes gone.
-    sed -E -e 's/\$\([^()]*\)/$/g' <<<"$code"
+    printf '%s\n' "$code" "$peeled"
+    nv_spans "$both"
+    # `git -C $(pwd) push` with its quotes gone, and `push "$(a 'b(c)')"` with them.
+    sed -E -e "s/$SPAN/\$/g" <<<"$joined"$'\n'"$code" | tr '\003' '\n'
+    # `rm "$(ls <protected>)"` writes the path it names.
+    sed -E -e "s/$SPAN/${a}&${b}/g" \
+      -e "s#${a}[^${b}]*([^'\"();|&<>[:space:]]*${PROTECTED}[^'\"();|&<>[:space:]]*)[^${b}]*${b}#\\1#g" \
+      -e "s/[${a}${b}]//g" <<<"$joined" | tr '\003' '\n'
     tr '\n' '\003' <<<"$nv_joined" \
       | sed -E -e "s/$TEXT/${a}&${b}/g" -e "s/${a}.([^${b}${n}[:space:]]*).${b}/\\1/g" -e "s/${a}[^${b}]*${b}/_Q_/g" \
       | tr '\003' '\n'
-    sed -E -e 's/\$\([^()]*\)/$/g' -e 's/\$\([^()]*\)/$/g' -e 's/`[^`]*`/$/g' <<<"$nv_joined"
-    printf '%s\n' "$nv_joined" "$code" \
-      | sed -E -e :a -e 's/(\$\([^()|;&]*)[|;&]/\1 /' -e ta
   } | sed -E -e 's/>\|/> /g' -e 's/>&([^0-9-])/> \1/g'
+}
+
+# Whether a substitution nests deeper than `SPAN` reads: three rounds of dropping the innermost
+# parentheses still leave one inside a `$(`.
+nv_too_deep() {
+  sed -E -e 's/\([^()]*\)/_/g' -e 's/\([^()]*\)/_/g' -e 's/\([^()]*\)/_/g' <<<"$1" \
+    | grep -Eq '\$\([^()]*[()]'
 }
 
 nv_flat=$(printf '%s' "$cmd" | tr '\n' ' ')
@@ -813,6 +863,10 @@ if [ "$nv_gate" = 1 ] && [ -z "$nv_first_rule" ]; then
   nv_hidden=1
   nv_code=$(nv_hidden_code)
   nv_judge "$nv_code"
+  # Code nested past what is read is doubt when an action shows.
+  if nv_too_deep "$nv_flat" && { G "$nv_flat" "$DOUBT" || { G "$nv_flat" "$PROTECTED" && G "$nv_flat" "$WRITE_VERB|$DOUBT_TARGET"; }; }; then
+    nv_ask opaque "$NV_OPAQUE"
+  fi
   # A script that is an expansion, and a GraphQL merge behind a quote.
   if G "$nv_joined" "${SCRIPT}\"?(\\\$|\`)" || G "$nv_code" "${SCRIPT}(\\\$|\`)" \
     || { G "$nv_flat" "$GRAPHQL_MERGE" && G "$(nv_split "$nv_code")" "$GH_API"; }; then

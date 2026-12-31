@@ -63,6 +63,10 @@ const START: &str = r"(^|[;&|(]|[[:space:]]|/)";
 /// A shell and its `-c`, with any words between them (`bash -o pipefail -c`).
 const SHELL_C: &str =
     r#"(sh|bash|zsh|dash|ksh)([[:space:]]+[^[:space:];&|<>"']+)*[[:space:]]+-[A-Za-z]*c[A-Za-z]*"#;
+/// The words of a publish or a merge.
+const DOUBT: &str = "(^|[^[:alnum:]_-])(publish|merge|push|release|tag)([^[:alnum:]_-]|$)|mergePullRequest|enablePullRequestAutoMerge";
+/// A redirect into a substitution or a protected path; `2>/dev/null` is neither.
+const DOUBT_TARGET: &str = r#">[>|&[:space:]]*["']?(\$|[^[:space:];|&<>]*(flight-rules\.json|navori\.config\.json|\.claude/|\.navori/autonomy))"#;
 /// A command substitution (three levels of parentheses) or a backtick span.
 const SPAN: &str = r"\$\([^()]*(\([^()]*(\([^()]*\)[^()]*)*\)[^()]*)*\)|`[^`]*`";
 /// A quoted string, as the shell would pair it.
@@ -155,9 +159,12 @@ struct Rules {
     text: Regex,
     unquote: Regex,
     blanked: Regex,
-    substitution: Regex,
     group: Regex,
-    inner_separator: Regex,
+    outer_quote: Regex,
+    named_path: Regex,
+    still_nested: Regex,
+    doubt: Regex,
+    verb_write: Regex,
     backticks: Regex,
     hidden_release: Regex,
     hidden_api_word: Regex,
@@ -222,9 +229,15 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         text: r(TEXT)?,
         unquote: r(r"\x01.([^\x02\x03[:space:]]*).\x02")?,
         blanked: r(r"\x01[^\x02]*\x02")?,
-        substitution: r(r"\$\([^()]*\)")?,
         group: r(r"\([^()]*\)")?,
-        inner_separator: r(r"(\$\([^()|;&]*)[|;&]")?,
+        outer_quote: r("\u{1}[\"']|[\"']\u{2}")?,
+        named_path: r(&format!(
+            r"\x01[^\x02]*({word}{PROTECTED}{word})[^\x02]*\x02",
+            word = r#"[^'"();|&<>[:space:]]*"#
+        ))?,
+        still_nested: r(r"\$\([^()]*[()]")?,
+        doubt: r(DOUBT)?,
+        verb_write: r(&format!("{WRITE_VERB}|{DOUBT_TARGET}"))?,
         backticks: r("`[^`]*`")?,
         hidden_release: r(&format!(r"{GH}release[[:space:]]+(\$[[:space:]]|_Q_|`)"))?,
         hidden_api_word: r(&format!(
@@ -515,61 +528,130 @@ fn left_open(line: &str, rules: &Rules) -> bool {
     rest.contains("$(") || rest.contains('`')
 }
 
-/// The text the segment rules may miss: every substitution closed on its line, and everything
-/// from the first line whose end is not certain (a `$(` or backtick left open, a `sh -c` or an
-/// `eval`), both without quotes; the command with its quotes paired left to right across lines;
-/// and, line by line, each substitution collapsed to `$` and then with its separators blanked,
-/// so what surrounds it keeps its shape. `>|` and `>&` read as `>`.
+/// `;`, `&` and `|` inside a quoted word without blanks, turned into data. Quotes pair left to
+/// right on each line; a quoted text with blanks becomes `_Q_` whole, so it needs none.
+fn mask_quoted_separators(text: &str) -> String {
+    let mask = |line: &str| {
+        let mut chars: Vec<char> = line.chars().collect();
+        let (mut quote, mut start, mut blank) = (None, 0, false);
+        let mut at = 0;
+        while at < chars.len() {
+            let c = chars[at];
+            if c == '\\' && quote != Some('\'') {
+                blank |= chars.get(at + 1).is_some_and(|next| next.is_whitespace());
+                at += 2;
+                continue;
+            }
+            match quote {
+                None if c == '"' || c == '\'' => (quote, start, blank) = (Some(c), at, false),
+                Some(open) if c == open => {
+                    if !blank {
+                        for inner in &mut chars[start..at] {
+                            if matches!(*inner, ';' | '&' | '|') {
+                                *inner = '_';
+                            }
+                        }
+                    }
+                    quote = None;
+                }
+                Some(_) => blank |= c.is_whitespace(),
+                None => {}
+            }
+            at += 1;
+        }
+        chars.into_iter().collect::<String>()
+    };
+    text.split('\n').map(mask).collect::<Vec<_>>().join("\n")
+}
+
+/// The segments the rules judge.
+fn segments_of(text: &str, locale: Locale) -> Result<Vec<String>, Failure> {
+    guard_segments(&mask_quoted_separators(&text.replace("\\\n", " ")), locale).map_err(Failure)
+}
+
+/// The text the segment rules may miss. Hidden code is read twice: without any quote, so every
+/// separator in it cuts, and with its own quotes, so a quoted `|` or `;` does not. The hidden
+/// code is every substitution closed on its line, and everything from the first line whose end
+/// is not certain (a `$(` or backtick left open, a `sh -c` or an `eval`); the second reading
+/// takes one level of quoting off that rest, as the shell does to a script. Then the command
+/// with its quotes paired left to right across lines; and the command with each substitution
+/// collapsed to `$`, or to the protected path it names, so what surrounds it keeps its shape.
+/// `>|` and `>&` read as `>`.
 fn hidden_code(joined: &str, rules: &Rules) -> String {
-    let lines = || joined.split('\n');
-    let spans = lines()
-        .flat_map(|line| rules.span.find_iter(line))
-        .map(|m| m.as_str().strip_prefix("$(").unwrap_or(m.as_str()));
-    let open: Vec<&str> = lines()
+    let spans = |text: &str| -> Vec<String> {
+        text.split('\n')
+            .flat_map(|line| rules.span.find_iter(line))
+            .map(|m| m.as_str().strip_prefix("$(").unwrap_or(m.as_str()))
+            .map(|found| found.replace('`', ";"))
+            .collect()
+    };
+    let open: Vec<&str> = joined
+        .split('\n')
         .skip_while(|line| !(rules.script_start.is_match(line) || left_open(line, rules)))
         .collect();
     let open = open.join("\n");
-    let code: Vec<String> = spans
-        .chain([open.as_str()])
-        .map(|found| found.replace(['\'', '"', '\\'], "").replace('`', ";"))
+    let one_line = |text: &str| text.replace('\n', "\u{3}");
+    let restore = |text: &str| text.replace('\u{3}', "\n");
+    let script = one_line(&open).replace("'\\''", "\u{4}");
+    let marked = rules.text.replace_all(&script, "\u{1}${0}\u{2}");
+    let stripped = rules.outer_quote.replace_all(&marked, "");
+    let peeled = restore(
+        &rules
+            .escaped
+            .replace_all(&stripped, "${1}")
+            .replace('\u{4}', "'"),
+    );
+    let code: Vec<String> = spans(joined)
+        .into_iter()
+        .chain([open.replace('`', ";")])
+        .map(|found| found.replace(['\'', '"', '\\'], ""))
         .collect();
     let code = code.join("\n");
-    // `git -C $(pwd) push` with its quotes gone.
-    let collapsed: Vec<String> = code
+    let both = format!("{joined}\n{peeled}");
+    // Line by line, and as one line for a substitution that spans several; then what each one
+    // holds, for one nested in another.
+    let whole = one_line(&both);
+    let nested: Vec<String> = spans(&both).into_iter().chain(spans(&whole)).collect();
+    let lines: Vec<&str> = both
         .split('\n')
-        .map(|line| rules.substitution.replace_all(line, "$$").into_owned())
+        .chain([whole.as_str()])
+        .chain(nested.iter().map(String::as_str))
         .collect();
-    let mut out = vec![code, collapsed.join("\n")];
-    let one_line = joined.replace('\n', "\u{3}");
-    let marked = rules.text.replace_all(&one_line, "\u{1}${0}\u{2}");
-    let unquoted = rules.unquote.replace_all(&marked, "${1}");
-    out.push(
-        rules
-            .blanked
-            .replace_all(&unquoted, "_Q_")
-            .replace('\u{3}', "\n"),
+    let mut out = vec![code.clone(), peeled.clone()];
+    out.extend(spans(&both));
+    // `git -C $(pwd) push` with its quotes gone, and `push "$(a 'b(c)')"` with them.
+    out.extend(
+        lines
+            .iter()
+            .copied()
+            .chain(code.split('\n'))
+            .map(|line| restore(&rules.span.replace_all(line, "$$"))),
     );
-    out.extend(lines().map(|line| {
-        let inner = rules.substitution.replace_all(line, "$$");
-        let outer = rules.substitution.replace_all(&inner, "$$");
-        rules.backticks.replace_all(&outer, "$$").into_owned()
+    // `rm "$(ls <protected>)"` writes the path it names.
+    out.extend(lines.iter().map(|line| {
+        let marked = rules.span.replace_all(line, "\u{1}${0}\u{2}");
+        let named = rules.named_path.replace_all(&marked, "${1}");
+        restore(&named.replace(['\u{1}', '\u{2}'], ""))
     }));
-    let stripped = out.first().cloned().unwrap_or_default();
-    out.extend(lines().chain(stripped.split('\n')).map(|line| {
-        let mut flat = line.to_owned();
-        while rules.inner_separator.is_match(&flat) {
-            flat = rules
-                .inner_separator
-                .replace_all(&flat, "${1} ")
-                .into_owned();
-        }
-        flat
-    }));
+    let paired = one_line(joined);
+    let marked = rules.text.replace_all(&paired, "\u{1}${0}\u{2}");
+    let unquoted = rules.unquote.replace_all(&marked, "${1}");
+    out.push(restore(&rules.blanked.replace_all(&unquoted, "_Q_")));
     let out = out.join("\n").replace(">|", "> ");
     rules
         .forced_redirect
         .replace_all(&out, "> ${1}")
         .into_owned()
+}
+
+/// Whether a substitution nests deeper than [`SPAN`] reads: three rounds of dropping the
+/// innermost parentheses still leave one inside a `$(`.
+fn too_deep(text: &str, rules: &Rules) -> bool {
+    let mut rest = text.to_owned();
+    for _ in 0..3 {
+        rest = rules.group.replace_all(&rest, "_").into_owned();
+    }
+    rules.still_nested.is_match(&rest)
 }
 
 /// What holds for the whole command while its segments are judged.
@@ -743,7 +825,7 @@ pub fn classify(
     host: &dyn Host,
 ) -> Result<Decision, Failure> {
     let rules = rules(locale).map_err(|e| Failure(format!("autonomy-guard pattern: {e}")))?;
-    let segments = guard_segments(cmd, locale).map_err(Failure)?;
+    let segments = segments_of(cmd, locale)?;
     let integration = host
         .config_text()
         .map(|text| integration_branches(&text))
@@ -780,7 +862,7 @@ pub fn classify(
     if gate && asks.is_empty() {
         let joined = cmd.replace("\\\n", " ");
         let code = hidden_code(&joined, &rules);
-        let hidden = guard_segments(&code, locale).map_err(Failure)?;
+        let hidden = segments_of(&code, locale)?;
         let stops = hidden.iter().any(|segment| {
             let (deny, found) = judge(segment);
             deny.is_some() || !found.is_empty()
@@ -792,7 +874,11 @@ pub fn classify(
         });
         let graphql_merge = rules.graphql.is_match(&flat)
             && hidden.iter().any(|segment| rules.gh_api.is_match(segment));
-        if stops || script_is_expansion || graphql_merge {
+        // Code nested past what is read is doubt when an action shows.
+        let doubt = too_deep(&flat, &rules)
+            && (rules.doubt.is_match(&flat)
+                || (rules.protected.is_match(&flat) && rules.verb_write.is_match(&flat)));
+        if stops || script_is_expansion || graphql_merge || doubt {
             asks.push(OPAQUE_ASK);
         }
     }
@@ -800,8 +886,7 @@ pub fn classify(
     let forced = cmd.replace(">|", "> ");
     let forced = rules.forced_redirect.replace_all(&forced, "> ${1}");
     if forced != cmd
-        && guard_segments(&forced, locale)
-            .map_err(Failure)?
+        && segments_of(&forced, locale)?
             .iter()
             .any(|segment| writes_protected(segment, &rules))
     {

@@ -524,6 +524,94 @@ fn a_substitution_inside_a_visible_action_still_asks() {
 }
 
 #[test]
+fn a_quoted_substitution_with_parentheses_keeps_what_surrounds_it() {
+    expect_all(
+        ("ask", "opaque"),
+        &[
+            r#"git push origin "$(jq -r 'first(.[].branch)' x.json)""#,
+            r#"git push origin "$(jq -r '.[] | select(.open) | .branch' x.json)""#,
+            r#"git push origin "HEAD:$(jq -r 'first(.[].branch)' x.json)""#,
+            r#"cp a "$(jq -r 'first(.[].dir)' x)/.claude/hooks/a.sh""#,
+            r#"echo a > "$(jq -r 'first(.[].dir)' x)/.claude/settings.json""#,
+        ],
+    );
+}
+
+#[test]
+fn a_substitution_that_names_a_protected_path_is_a_write_target() {
+    expect_all(
+        ("ask", "opaque"),
+        &[
+            r#"rm -f "$(ls .claude/hooks/x.bak)""#,
+            r#"sed -i '' 's/a/b/' "$(git ls-files .claude/hooks)""#,
+            r#"echo a > "$(realpath navori.config.json)""#,
+            r#"echo a | tee "$(realpath navori.config.json)""#,
+            r#"chmod +x "$(ls .claude/hooks/x.sh)""#,
+            r#"rm "$(ls -t .claude/hooks/*.bak | head -1)""#,
+            r#"mv "$(find .claude/hooks -name x.sh)" /tmp"#,
+            "sed -i '' 's/a/b/' $(\n  git ls-files | grep .claude/hooks\n)",
+            r#"bash -c 'rm "$(ls .claude/hooks/x.bak)"'"#,
+            r#"echo x > "$(echo .claude/settings.json)""#,
+            r#"out="$(sed -i '' 's/a/b/' $(git ls-files | grep .claude/hooks))""#,
+        ],
+    );
+}
+
+#[test]
+fn a_quoted_separator_does_not_cut_hidden_code() {
+    expect_all(
+        ("ask", "opaque"),
+        &[
+            r#"SHA="$(gh api repos/acme/app/pulls/1/merge --jq '.sha | .x' -X PUT)""#,
+            r#"out="$(gh api --jq '.sha | .x' -X PUT repos/acme/app/pulls/1/merge)""#,
+            r#"bash -c "gh api repos/acme/app/pulls/1/merge --jq '.a | .b' -X PUT""#,
+            r#"out="$(gh api --jq '.sha | .x' repos/acme/app/releases -f tag_name=v1)""#,
+            r#"out="$(gh api repos/other/app/issues --jq '.[] | .id' -f title=x)""#,
+            r#"bash -c 'git push -o "a; b" origin HEAD:dev'"#,
+            r#"bash -c "sed -i '' 's|a|b|' navori.config.json""#,
+            r#"bash -c 'cp "a; b" .claude/hooks/x.sh'"#,
+        ],
+    );
+}
+
+#[test]
+fn a_separator_inside_a_quoted_word_is_data() {
+    expect_all(
+        ("ask", "protected-write"),
+        &[
+            "sed -i '' 's|a|b|' navori.config.json",
+            r#"sed -i '' "s|__ROOT__|$(pwd)|g" .claude/hooks/x.sh"#,
+            r#"sed -i "s|a|$(pwd)|" .claude/settings.json"#,
+            r#"sed -i.bak "s/a;b/$(date)/" navori.config.json"#,
+        ],
+    );
+}
+
+#[test]
+fn nesting_deeper_than_the_guard_reads_asks_next_to_an_action() {
+    expect_all(
+        ("ask", "opaque"),
+        &[
+            r#"x="$(gh pr merge 1 $(a $(b $(c $(d $(e))))))""#,
+            r#"echo x > "$(a $(b $(c $(d .claude/hooks/x))))""#,
+        ],
+    );
+    for cmd in [
+        r#"x="$(echo git $(a $(b $(c $(d $(e))))))""#,
+        r#"cat .claude/hooks/x.sh 2>/dev/null; x="$(a $(b $(c $(d $(e)))))""#,
+        r#"git status "$(jq -r 'first(.[].b)' x.json)""#,
+        r#"grep 'a | b' "$(ls)""#,
+        r#"grep -E 'a|b' "$(git ls-files .claude/hooks)""#,
+        r#"cat "$(ls .claude/hooks/x.sh)" > /tmp/copy"#,
+        r#"git push origin feature -o "a|b""#,
+        r#"out="$(gh api repos/acme/app/pulls --jq '.[] | .number')""#,
+        r#"bash -c "cat .claude/hooks/x.sh; rm /tmp/y""#,
+    ] {
+        assert_eq!(run(cmd, false, &repo("feature")), None, "{cmd:?}");
+    }
+}
+
+#[test]
 fn a_visible_action_keeps_its_own_rule_next_to_an_unrelated_substitution() {
     expect_all(("ask", "pr-merge"), &["gh pr merge 1; echo $(date)"]);
     expect_all(
@@ -569,7 +657,6 @@ fn known_limits_of_the_opaque_rule_stay_open() {
         // A quoted parenthesis closes the substitution early.
         "echo \"$(echo ')'; gh pr merge 5 )\"",
         // A path the text does not spell next to the write.
-        "echo x > \"$(echo .claude/settings.json)\"",
         "sh -c 'cd .claude/hooks && echo x > autonomy-guard.sh'",
         "echo .claude/settings.json | xargs -I{} sh -c 'echo x > {}'",
         // Allowed (or unseen) when visible, so the same inside `sh -c`.
@@ -696,11 +783,17 @@ fn long_commands_end_in_time_in_the_shell_lane() -> Result<(), Box<dyn std::erro
             .map(|i| format!("cat .claude/hooks/a{i}\n"))
             .collect::<String>()
     );
+    // Thousands of quoted separators in hidden code, then an action.
+    let separators = format!(
+        "sh -c 'x=$(echo \"{}a\"); gh pr merge 1'",
+        "a|".repeat(12000)
+    );
     for (cmd, want) in [
         (lines, ""),
         (prose, ""),
         (pushes, "too long"),
         (forced, "too long"),
+        (separators.clone(), "opaque"),
     ] {
         let started = Instant::now();
         let out = run_shell(
@@ -717,6 +810,11 @@ fn long_commands_end_in_time_in_the_shell_lane() -> Result<(), Box<dyn std::erro
         );
         assert!(spent < Duration::from_secs(10), "{spent:?}");
     }
+    let started = Instant::now();
+    expect(&separators, Some(("ask", "opaque")));
+    let spent = started.elapsed();
+    println!("native, 12000 separators: {spent:?}");
+    assert!(spent < Duration::from_secs(10), "{spent:?}");
     Ok(())
 }
 
