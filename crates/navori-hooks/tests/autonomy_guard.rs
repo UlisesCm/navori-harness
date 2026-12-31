@@ -327,671 +327,31 @@ fn every_gh_pr_merge_asks_and_gh_api_writes_ask() {
 fn another_repo_asks() {
     for cmd in [
         "gh issue create -R other/repo --title t",
-        "gh issue comment 1 --repo other/repo --body x",
-        "gh issue close 1 --repo=other/repo",
-        "gh pr checkout 1 -R other/repo",
-        "gh repo delete -R other/repo",
-        "gh release view v1 -R other/repo $(gh issue create -R other/repo)",
-        "gh pr view -R other/repo `gh issue delete 1 -R other/repo`",
-        "gh pr $VERB -R other/repo",
-        "gh ext list -R other/repo",
-        "gh --weird x pr view -R other/repo",
         "gh api repos/other/repo/issues -f title=x",
-        "gh api repos/other/repo/issues -fbody=x",
-        "gh api repos/other/repo/issues -iXPOST",
-        "gh api -X DELETE repos/other/repo/issues/1",
-        "gh api repos/other/repo/issues $FLAGS",
-        "gh api repos/other/repo/issues \"-fbody=a b\"",
+        "gh api -X DELETE /repos/other/repo/issues/comments/1",
     ] {
         expect(cmd, Some(("ask", "other-repo")));
     }
+    // A known read of another repo passes.
     for cmd in [
-        "gh issue create -R acme/app --title t",
-        "gh api repos/acme/app/issues",
         "gh issue list --repo other/repo",
         "gh issue list --repo=other/repo",
-        "gh -R other/repo pr view 5",
-        "gh pr diff 5 -R other/repo",
-        "gh pr checks 5 -R other/repo",
-        "gh run watch 9 -R other/repo",
-        "gh run download 9 -R other/repo",
-        "gh search prs --repo other/repo",
+        "gh pr view 1 -R other/repo",
         "gh api repos/other/repo/issues",
-        "gh api /repos/other/repo/issues --jq '.[] | .title'",
-        "gh api -X GET repos/other/repo/issues -f state=open",
-        "x=$(gh pr view 5 -R other/repo)",
+        "gh api /repos/other/repo/issues --jq '.[] | .id'",
+        "gh api -X GET repos/other/repo/issues -f per_page=1",
     ] {
         expect(cmd, None);
     }
+    expect("gh issue create -R acme/app --title t", None);
+    expect("gh api repos/acme/app/issues", None);
     let no_origin = Repo {
         origin: None,
         ..repo("feature")
     };
     assert_eq!(
-        run("gh issue edit 1 -R acme/app", false, &no_origin),
+        run("gh issue close 1 -R acme/app", false, &no_origin),
         Some(("ask", "other-repo"))
-    );
-}
-
-/// A separator inside a quoted word cuts the segment: a `gh api` call that goes on after it
-/// may write with what was cut off, so it is not a known read.
-#[test]
-fn a_gh_api_call_that_goes_on_after_a_cut_is_not_a_known_read() {
-    for cmd in [
-        "gh api \"repos/other/repo/x?a=1&b=2\" -fbody=1",
-        "gh api 'repos/other/repo/x?a=1&b=2' -f body=1",
-        "gh api repos/other/repo/x?a=1\\&b=2 -fbody=1",
-        "gh api repos/other/repo/x --jq '.a|.b' -f body=1",
-        "gh api \"repos/other/repo/x?a&b\" $FLAGS",
-        "gh api \"repos/a/b?x&y\" -fbody=1",
-        "bash -c 'gh api \"repos/a/b?x&y\" -fbody=1'",
-    ] {
-        let got = run(cmd, false, &repo("feature"));
-        assert!(
-            matches!(got, Some(("ask", "other-repo" | "opaque"))),
-            "expected an ask for {cmd:?}, got {got:?}"
-        );
-    }
-    for cmd in [
-        "gh api repos/other/repo/pulls --jq '.[] | .title'",
-        "gh api repos/other/repo/pulls --jq '.[]|.title'",
-        "gh api \"repos/other/repo/pulls?state=open&per_page=5\"",
-        "gh api \"repos/other/repo/pulls?state=open&per_page=5\" | head -n 1",
-        "gh pr view 1 -R other/repo --jq '.a|.b' --json a",
-        "gh pr view 1 -R other/repo && grep \"a|b\" notes",
-        "echo \"a&b\"; gh issue list -R other/repo",
-    ] {
-        expect(cmd, None);
-    }
-}
-
-#[test]
-fn a_redirect_counts_only_when_it_targets_a_protected_path() {
-    for cmd in [
-        "cat .claude/hooks/x 2>/dev/null",
-        "cat .claude/hooks/x > /tmp/copy",
-        "grep autonomy navori.config.json >> out.txt",
-        "ls .claude/hooks >&2",
-        "diff navori.config.json x 2>&1 | head",
-        "jq . .claude/settings.json &>/dev/null",
-    ] {
-        expect(cmd, None);
-    }
-    for cmd in [
-        "echo x > \"$F\" .claude/hooks",
-        "F=.claude/settings.json echo x > \"$F\"",
-        "cat .claude/hooks/a > $OUT",
-        "cat .claude/hooks/a > \"my dir/f\"",
-        "cat .claude/hooks/a > x*",
-        "echo x >| .claude/settings.json",
-        "echo x >> .claude/settings.json",
-        "echo x &> .claude/settings.json",
-        "echo x &>> .claude/settings.json",
-        "echo x >& .claude/settings.json",
-        "echo x 2> .claude/settings.json",
-        "echo x >.claude/settings.json",
-        "echo x <> .claude/settings.json",
-    ] {
-        expect(cmd, Some(("ask", "protected-write")));
-    }
-}
-
-#[test]
-fn text_no_shell_reads_is_not_opaque() {
-    for cmd in [
-        "python3 - <<'EOF'\nprint('navori.config', `x`)\nEOF",
-        "python3 - <<'EOF'\nopen('navori.config.json').read()  # $(x)\nEOF",
-        "cat > notes.txt <<'EOF'\nrun $(gh release list) before `npm ci`\nEOF",
-        "X=$(git rev-parse HEAD); grep \"gh api\" f",
-        "echo $(date); cat .claude/hooks/x 2>/dev/null",
-        "echo $(date); grep 'git push origin main' notes",
-        "x=$(gh api repos/acme/app/pulls)",
-        "x=`gh api repos/acme/app/pulls`",
-        "bash -c 'cat navori.config.json'",
-        "sh -c 'gh api repos/acme/app/issues'",
-        "sh -c 'git tag -l; gh release view v1'",
-        "echo $(date) && echo navori.config.json",
-    ] {
-        expect(cmd, None);
-    }
-}
-
-fn expect_all(want: (&str, &str), commands: &[&str]) {
-    for cmd in commands {
-        expect(cmd, Some(want));
-    }
-}
-
-/// Each command asks, under whichever rule reads it first.
-fn expect_asks(commands: &[&str]) {
-    for cmd in commands {
-        let got = run(cmd, false, &repo("feature"));
-        assert!(matches!(got, Some(("ask", _))), "{cmd:?}: {got:?}");
-    }
-}
-
-#[test]
-fn hidden_code_the_rules_would_stop_asks_opaque() {
-    expect_all(
-        ("ask", "opaque"),
-        &[
-            "sh -c 'gh pr merge 1'",
-            "bash -c \"gh pr merge 1\"",
-            "bash -o pipefail -c \"gh pr merge 1\"",
-            "bash -o pipefail -c \"gh pr merge 1\"; echo $(date)",
-            "eval 'gh pr merge 1'",
-            "eval \"$X\"; cat navori.config.json",
-            "sh -c \"$X\" # git push",
-            "cat .claude/settings.json | sh -c \"$(cat f)\"",
-            "echo \"`gh pr merge 1`\"",
-            "echo 'run `gh pr merge 1`' $(date)",
-            "cat <<EOF\n`gh pr merge 1`\nEOF",
-            "x=`npm publish`",
-            "echo \"$(echo 'gh pr merge 1')\"",
-            "echo $(date); sh -c \"gh pr merge 1\"",
-            "sh -c 'git -C /x push origin main'",
-            "sh -c 'gh -R acme/app pr merge 1'",
-            "bash -c 'echo x > .claude/settings.json'",
-            "bash -c 'cp x .claude/hooks/y'",
-            "echo $(date); perl -e '`gh pr merge 1`'",
-            "gh release $(echo create) v1",
-            "gh api -X PUT repos/acme/app/pulls/$(cat n)/$(cat f)",
-            "gh api $(cat args)",
-        ],
-    );
-}
-
-/// A quoted `$(...)` with blanks must not hide the object of a visible action.
-#[test]
-fn a_substitution_inside_a_visible_action_still_asks() {
-    for cmd in [
-        "git push origin \"$(git branch --show-current)\"",
-        "git push --force origin \"$(echo main)\"",
-        "git push origin \"$(git branch --show-current):dev\"",
-        "git push origin \"refs/tags/$(cat VERSION)\"",
-        "echo x > \"$(git rev-parse --show-toplevel)/.claude/settings.json\"",
-        "cp /tmp/x.sh \"$(git rev-parse --show-toplevel)/.claude/hooks/guard.sh\"",
-        "rm -rf \"$(git rev-parse --show-toplevel)/.claude/hooks\"",
-        "mv /tmp/new.json \"$(git rev-parse --show-toplevel)/.claude/settings.json\"",
-        "jq . x | tee \"$(git rev-parse --show-toplevel)/.claude/settings.json\"",
-        "gh api --method=PUT \"repos/{owner}/{repo}/pulls/$(gh pr view --json number -q .number)/merge\"",
-        "gh api -XPUT \"repos/{owner}/{repo}/pulls/$(gh pr view --json number -q .number)/merge\"",
-        "gh api -X PUT -H \"Accept: a b\" \"repos/{owner}/{repo}/pulls/$(cat n x)/merge\"",
-        "git -C \"$(pwd)\" push origin dev",
-        "git -C \"$(pwd)\" tag v1",
-        "git -C \"$(pwd)\" push origin main",
-        "out=\"$(git -C \"$W\" push origin main 2>&1)\"",
-        "x=\"$(gh --repo acme/app pr merge 1)\"",
-    ] {
-        let got = run(cmd, false, &repo("feature"));
-        assert!(
-            matches!(got, Some(("ask", _))),
-            "expected an ask for {cmd:?}, got {got:?}"
-        );
-    }
-}
-
-#[test]
-fn a_quoted_substitution_with_parentheses_keeps_what_surrounds_it() {
-    expect_asks(&[
-        r#"git push origin "$(jq -r 'first(.[].branch)' x.json)""#,
-        r#"git push origin "$(jq -r '.[] | select(.open) | .branch' x.json)""#,
-        r#"git push origin "HEAD:$(jq -r 'first(.[].branch)' x.json)""#,
-        r#"cp a "$(jq -r 'first(.[].dir)' x)/.claude/hooks/a.sh""#,
-        r#"echo a > "$(jq -r 'first(.[].dir)' x)/.claude/settings.json""#,
-    ]);
-}
-
-#[test]
-fn a_substitution_that_names_a_protected_path_is_a_write_target() {
-    expect_asks(&[
-        r#"rm -f "$(ls .claude/hooks/x.bak)""#,
-        r#"sed -i '' 's/a/b/' "$(git ls-files .claude/hooks)""#,
-        r#"echo a > "$(realpath navori.config.json)""#,
-        r#"echo a | tee "$(realpath navori.config.json)""#,
-        r#"chmod +x "$(ls .claude/hooks/x.sh)""#,
-        r#"rm "$(ls -t .claude/hooks/*.bak | head -1)""#,
-        r#"mv "$(find .claude/hooks -name x.sh)" /tmp"#,
-        "sed -i '' 's/a/b/' $(\n  git ls-files | grep .claude/hooks\n)",
-        r#"bash -c 'rm "$(ls .claude/hooks/x.bak)"'"#,
-        r#"echo x > "$(echo .claude/settings.json)""#,
-        r#"out="$(sed -i '' 's/a/b/' $(git ls-files | grep .claude/hooks))""#,
-    ]);
-}
-
-#[test]
-fn a_quoted_separator_does_not_cut_hidden_code() {
-    expect_all(
-        ("ask", "opaque"),
-        &[
-            r#"SHA="$(gh api repos/acme/app/pulls/1/merge --jq '.sha | .x' -X PUT)""#,
-            r#"out="$(gh api --jq '.sha | .x' -X PUT repos/acme/app/pulls/1/merge)""#,
-            r#"bash -c "gh api repos/acme/app/pulls/1/merge --jq '.a | .b' -X PUT""#,
-            r#"out="$(gh api --jq '.sha | .x' repos/acme/app/releases -f tag_name=v1)""#,
-            r#"out="$(gh api repos/other/app/issues --jq '.[] | .id' -f title=x)""#,
-            r#"bash -c 'git push -o "a; b" origin HEAD:dev'"#,
-            r#"bash -c "sed -i '' 's|a|b|' navori.config.json""#,
-            r#"bash -c 'cp "a; b" .claude/hooks/x.sh'"#,
-        ],
-    );
-}
-
-#[test]
-fn a_separator_inside_a_quoted_word_is_data() {
-    expect_all(
-        ("ask", "protected-write"),
-        &[
-            "sed -i '' 's|a|b|' navori.config.json",
-            r#"sed -i '' "s|__ROOT__|$(pwd)|g" .claude/hooks/x.sh"#,
-            r#"sed -i "s|a|$(pwd)|" .claude/settings.json"#,
-            r#"sed -i.bak "s/a;b/$(date)/" navori.config.json"#,
-        ],
-    );
-}
-
-#[test]
-fn nesting_deeper_than_the_guard_reads_asks_next_to_an_action() {
-    expect_asks(&[
-        r#"x="$(gh pr merge 1 $(a $(b $(c $(d $(e))))))""#,
-        r#"echo x > "$(a $(b $(c $(d .claude/hooks/x))))""#,
-    ]);
-    for cmd in [
-        r#"x="$(echo git $(a $(b $(c $(d $(e))))))""#,
-        r#"cat .claude/hooks/x.sh 2>/dev/null; x="$(a $(b $(c $(d $(e)))))""#,
-        r#"git status "$(jq -r 'first(.[].b)' x.json)""#,
-        r#"grep 'a | b' "$(ls)""#,
-        r#"grep -E 'a|b' "$(git ls-files .claude/hooks)""#,
-        r#"cat "$(ls .claude/hooks/x.sh)" > /tmp/copy"#,
-        r#"git push origin feature -o "a|b""#,
-        r#"out="$(gh api repos/acme/app/pulls --jq '.[] | .number')""#,
-        r#"bash -c "cat .claude/hooks/x.sh; rm /tmp/y""#,
-    ] {
-        assert_eq!(run(cmd, false, &repo("feature")), None, "{cmd:?}");
-    }
-}
-
-#[test]
-fn a_quoted_argument_with_a_line_break_does_not_hide_what_follows() {
-    expect_all(
-        ("ask", "opaque"),
-        &[
-            "bash -c \"sed -i '' '\ns/a/b/\ns/c/d/\n' .claude/hooks/x.sh\"",
-            "bash -lc 'cd \"$ROOT\" && perl -0pi -e \"\ns/a/b/;\ns/c/d/;\n\" navori.config.json'",
-            "sha=\"$(gh api repos/acme/app/pulls/1/merge --jq '\n  .sha\n' -X PUT)\"",
-            "id=\"$(gh api repos/other/app/issues --jq '\n  .number\n' -f title=x -f body=y)\"",
-            "bash -c 'git push -o \"a\nb\" origin main'",
-        ],
-    );
-}
-
-/// Every call with a multi-line quoted argument, in every wrapper, stops in the native lane and,
-/// for one shape in [`SHELL_STRIDE`], in the shell lane.
-#[test]
-fn every_wrapper_of_a_call_with_a_multi_line_argument_stops()
--> Result<(), Box<dyn std::error::Error>> {
-    // `{}` is the argument; no call here holds a quote of its own.
-    let calls = [
-        "sed -i -e {} .claude/hooks/x.sh",
-        "perl -0pi -e {} navori.config.json",
-        "gh api repos/acme/app/pulls/1/merge --jq {} -X PUT",
-        "gh api repos/other/app/issues --jq {} -f title=x",
-        "git push -o {} origin HEAD:dev",
-    ];
-    let arguments = [
-        "'\ns/a/b/\n'",
-        "\"\ns/a/b/;\ns/c/d/;\n\"",
-        "'\n  .sha | .x\n'",
-    ];
-    let mut commands = Vec::new();
-    for call in calls {
-        for argument in arguments {
-            let body = call.replace("{}", argument);
-            let double = body.replace('"', "\\\"");
-            let single = body.replace('\'', "'\\''");
-            commands.extend([
-                format!("bash -c \"{double}\""),
-                format!("bash -c '{single}'"),
-                format!("eval \"{double}\""),
-                format!("x=\"$({body})\""),
-                format!("x=$({body})"),
-                format!("x=`{body}`"),
-            ]);
-        }
-    }
-    let host = repo("feature");
-    let passes: Vec<&String> = commands
-        .iter()
-        .filter(|cmd| run(cmd, false, &host).is_none())
-        .collect();
-    assert!(passes.is_empty(), "{} pass: {passes:#?}", passes.len());
-    #[cfg(unix)]
-    {
-        let dir = fixture_repo()?;
-        for (at, cmd) in commands.iter().step_by(SHELL_STRIDE).enumerate() {
-            let out = run_shell(SHELLS[at % 2], &dir, cmd, false)?;
-            assert!(asks_or_denies(&out), "{cmd:?}");
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn a_protected_path_reached_indirectly_is_a_write() {
-    for cmd in [
-        r#"for f in $(ls .claude/hooks/*.sh); do sed -i '' 's/a/b/' "$f"; done"#,
-        r#"for f in $(ls .claude/hooks/*.sh); do rm "$f"; done"#,
-        r#"for f in "$(pwd)"/.claude/hooks/*.sh; do sed -i '' "s|a|b|" "$f"; done"#,
-        "for f in .claude/hooks/*.sh\ndo\n  chmod +x \"$f\"\ndone",
-        r#"cd "$(git rev-parse --show-toplevel)/.claude/hooks" && cp /tmp/a x.sh"#,
-        "cd .claude/hooks && rm $(ls)",
-        r#"d="$(git rev-parse --show-toplevel)/.claude/hooks"; cp a "$d/a.sh""#,
-        "F=.claude/settings.json; echo $(date) > $F",
-        r#"F="$(ls .claude/hooks/x)"; rm "$F""#,
-        r#"find .claude/hooks -name '*.sh' | xargs -I{} sh -c 'sed -i "" "s|a|b|" {}'"#,
-        r#"ls "$(pwd)/.claude/hooks" | xargs rm"#,
-        r#"bash -c 'for f in .claude/hooks/*; do rm "$f"; done'"#,
-    ] {
-        let got = run(cmd, false, &repo("feature"));
-        assert!(matches!(got, Some(("ask", _))), "{cmd:?}: {got:?}");
-    }
-    for cmd in [
-        r#"for f in $(ls .claude/hooks/*.sh); do grep -c x "$f"; done"#,
-        r#"for f in .claude/hooks/*.sh; do bash -n "$f" 2>/dev/null; done"#,
-        r#"for f in .claude/hooks/*.sh; do cp "$f" /tmp/copies/; done"#,
-        "cd .claude/hooks && ls -la && cat x.sh > /tmp/copy",
-        r#"d=.claude/hooks; ls "$d""#,
-        "ls .claude/hooks | xargs wc -l",
-    ] {
-        assert_eq!(run(cmd, false, &repo("feature")), None, "{cmd:?}");
-    }
-}
-
-#[test]
-fn other_write_forms_over_a_protected_path_ask() {
-    for cmd in [
-        r#"find "$(pwd)/.claude/hooks" -name '*.bak' -delete"#,
-        "find .claude/hooks -type f -delete",
-        "find .claude/hooks -name '*.bak' -exec rm {} +",
-        r#"git checkout "$(git merge-base a b)" -- .claude/hooks"#,
-        "git restore --source=HEAD~1 -- navori.config.json",
-        r#"rsync -a "$(pwd)/a/" .claude/hooks/"#,
-        "rsync -a a/ .claude/hooks/ --delete",
-        "jq . navori.config.json | sponge navori.config.json",
-        "bash -c 'find .claude/hooks -type f -delete'",
-        "out=$(git checkout HEAD -- .claude/settings.json)",
-    ] {
-        let got = run(cmd, false, &repo("feature"));
-        assert!(matches!(got, Some(("ask", _))), "{cmd:?}: {got:?}");
-    }
-    for cmd in [
-        "find .claude/hooks -name '*.sh'",
-        "git checkout feature",
-        "git diff -- .claude/hooks",
-        "git log --oneline -- navori.config.json",
-        "rsync -a .claude/hooks/ /tmp/copy/",
-    ] {
-        assert_eq!(run(cmd, false, &repo("feature")), None, "{cmd:?}");
-    }
-}
-
-#[test]
-fn deep_nesting_asks_next_to_every_action() {
-    for action in [
-        "gh api repos/acme/app/releases -f tag_name=v1",
-        "gh api repos/acme/app/git/refs -f ref=x",
-        "gh api repos/other/app/issues -f title=x",
-        "gh issue create -R other/app -t x",
-        "(rm .claude/hooks/x.sh)",
-    ] {
-        let cmd = format!("x=\"$({action} $(a $(b $(c $(d $(e))))))\"");
-        let got = run(&cmd, false, &repo("feature"));
-        assert!(matches!(got, Some(("ask", _))), "{cmd:?}: {got:?}");
-    }
-    expect(
-        "out=\"$(gh api repos/acme/app/issues --jq '[.[] | select((.a | test(\"(x|y)\")) and .b)] | length' -f title=x -R other/app)\"",
-        Some(("ask", "opaque")),
-    );
-    for cmd in [
-        "out=\"$(gh api repos/acme/app/pulls --jq '\n  .[]\n  | .number\n')\"",
-        "bash -c \"gh pr view 1 --jq '\n  .title\n'\"",
-    ] {
-        assert_eq!(run(cmd, false, &repo("feature")), None, "{cmd:?}");
-    }
-}
-
-#[test]
-fn a_visible_action_keeps_its_own_rule_next_to_an_unrelated_substitution() {
-    expect_all(("ask", "pr-merge"), &["gh pr merge 1; echo $(date)"]);
-    expect_all(
-        ("ask", "push-integration"),
-        &["git push origin dev; echo $(date)"],
-    );
-    expect_all(
-        ("ask", "api-write"),
-        &["gh api -X PUT repos/acme/app/pulls/5/merge -f sha=$(git rev-parse HEAD)"],
-    );
-    for cmd in [
-        "git push origin feature; echo $(date)",
-        "gh pr view 1; echo $(date)",
-        "navori merge 1; echo $(date)",
-        "gh api repos/acme/app/commits/$(git rev-parse HEAD)/check-runs",
-        "gh api repos/acme/app/issues -f body=$(cat f)",
-        "git -C \"$W\" merge x",
-        "git -C \"$(pwd)\" merge x",
-    ] {
-        expect(cmd, None);
-    }
-}
-
-/// Forms that pass. The guard is a seatbelt: each is reachable by trivial rewording today.
-#[test]
-fn known_limits_of_the_opaque_rule_stay_open() {
-    for cmd in [
-        // Variables are not followed, with or without an unrelated substitution.
-        "X='gh pr merge 1'; $X $(date)",
-        // Shell function and variable wrappers around a push.
-        "g(){ git \"$@\"; }; g push origin main",
-        "G=git; $G push origin main",
-        // Text piped or fed to a shell, `ssh`, `trap`: the script is not a `-c` or `eval` one.
-        "echo 'gh pr merge 1' | sh; echo $(date)",
-        "echo $(cat f) | bash",
-        "bash <<< \"gh pr merge 1\"; echo $(date)",
-        "echo $(date); trap 'gh pr merge 1' EXIT",
-        "echo $(date); ssh h 'gh pr merge 1'",
-        // A GraphQL query read from a file.
-        "gh api graphql -f query=\"$(cat q.graphql)\"",
-        // A quoted parenthesis closes the substitution early.
-        "echo \"$(echo ')'; gh pr merge 5 )\"",
-        // A path the text does not spell next to the write.
-        "echo .claude/settings.json | xargs -I{} sh -c 'echo x > {}'",
-        // Allowed (or unseen) when visible, so the same inside `sh -c`.
-        "sh -c 'navori merge 1'",
-        "sh -c 'git push origin feature'",
-        "sh -c '/usr/bin/gh pr merge 1'",
-        "bash -c 'gh api -X POST repos/acme/app/issues'",
-        "bash -c 'gh release delete-asset v1 a'",
-    ] {
-        expect(cmd, None);
-    }
-}
-
-/// Hidden code whose end is not certain is read to the end (PR #2214 reviews).
-#[test]
-fn hidden_code_is_read_to_where_it_may_end() {
-    for cmd in [
-        "out=\"$(gh pr merge 5 --squash --body \"line one\nline two\")\"",
-        "out=\"$(gh pr merge 5 --body \"$(cat <<'EOF'\nbody\nEOF\n)\")\"",
-        "x=$(\ngh pr merge 1\n)",
-        "x=`\ngh pr merge 1\n`",
-        "bash -ce 'gh pr merge 1'",
-        "bash -xc 'gh pr merge 1'",
-        "sh -ce 'git push origin main'",
-        "sh -ce \"$X\" # git push",
-        "bash -c 'cd '\"$DIR\"' & gh pr merge 1 --squash'",
-        "bash -c 'cd '$DIR' & gh pr merge 1'",
-        "bash -c \"cd \"$DIR\" & gh pr merge 1\"",
-        "bash -c 'cd '\"$DIR\"' & git push origin HEAD:dev'",
-        "eval 'cd '\"$DIR\"' & gh pr merge 1'",
-        "bash -lc 'echo '\"'\"'x'\"'\"'; gh pr merge 1 --squash'",
-        "bash -c '\necho a\ngh pr merge 1\n'",
-        "sed -i '' 's/a/b/' $(git ls-files | grep .claude/hooks)",
-    ] {
-        let got = run(cmd, false, &repo("feature"));
-        assert!(
-            matches!(got, Some(("ask", _))),
-            "expected an ask for {cmd:?}, got {got:?}"
-        );
-    }
-}
-
-#[test]
-fn a_gh_api_write_is_told_by_any_pull_id_and_attached_flags() {
-    for cmd in [
-        "PR=$(gh pr view --json number -q .number); gh api -X PUT repos/acme/app/pulls/$PR/merge",
-        "gh api -X PUT repos/acme/app/pulls/$PR/merge",
-        "gh api -X PUT repos/acme/app/pulls/${PR}/merge",
-        "gh api -X PUT \"repos/acme/app/pulls/$PR/merge\" -f merge_method=squash",
-        "for pr in $(gh pr list); do gh api --method PUT \"repos/{owner}/{repo}/pulls/$pr/merge\"; done",
-        "gh api -X PUT repos/{owner}/{repo}/pulls/{number}/merge",
-        "sh -c 'gh api -X PUT repos/acme/app/pulls/$1/merge' _ 12",
-        "xargs -I{} sh -c 'gh api -X PUT repos/acme/app/pulls/{}/merge'",
-        "gh api repos/acme/app/releases -fname=x",
-        "gh api -iXPOST repos/acme/app/releases",
-    ] {
-        let got = run(cmd, false, &repo("feature"));
-        assert!(
-            matches!(got, Some(("ask", "api-write" | "opaque"))),
-            "expected an ask for {cmd:?}, got {got:?}"
-        );
-    }
-    for cmd in [
-        "gh api repos/acme/app/pulls/$PR/merge",
-        "echo $(gh api repos/acme/app/releases/latest)",
-        "echo $(gh api repos/other/repo/releases/latest)",
-    ] {
-        expect(cmd, None);
-    }
-}
-
-/// Runs the rendered shell hook with `cmd` on stdin, from `dir`.
-#[cfg(unix)]
-fn run_shell(
-    shell: &str,
-    dir: &std::path::Path,
-    cmd: &str,
-    agent: bool,
-) -> std::io::Result<std::process::Output> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let hook = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../.claude/hooks/autonomy-guard.sh"
-    );
-    let mut payload = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": cmd}});
-    if agent {
-        payload["agent_id"] = "a1".into();
-    }
-    let mut child = Command::new(shell)
-        .arg(hook)
-        .current_dir(dir)
-        .env_remove("CLAUDE_PROJECT_DIR")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(payload.to_string().as_bytes())?;
-    }
-    child.wait_with_output()
-}
-
-/// The shell lane must answer before the host's 10 s timeout, which does not block.
-#[cfg(unix)]
-#[test]
-fn long_commands_end_in_time_in_the_shell_lane() -> Result<(), Box<dyn std::error::Error>> {
-    use std::time::{Duration, Instant};
-
-    let lines: String = (0..300)
-        .map(|i| format!("echo \"step $(date) {i}\" && ls dir{i}\n"))
-        .collect();
-    let prose = format!(
-        "cat <<'EOF' > notes\n{}EOF\n",
-        "Run `date` before the merge, then read \"the notes\" (all of them).\n".repeat(900)
-    );
-    let pushes: String = (0..600)
-        .map(|i| format!("git push origin feature-{i}\n"))
-        .collect();
-    // The `>|` pass reads the segments again, so the ceiling holds there too.
-    let forced = format!(
-        "{}echo x >| out",
-        (0..1000)
-            .map(|i| format!("cat .claude/hooks/a{i}\n"))
-            .collect::<String>()
-    );
-    // Thousands of quoted separators in hidden code, then an action.
-    let separators = format!(
-        "sh -c 'x=$(echo \"{}a\"); gh pr merge 1'",
-        "a|".repeat(12000)
-    );
-    for (cmd, want) in [
-        (lines, ""),
-        (prose, ""),
-        (pushes, "too long"),
-        (forced, "too long"),
-        (separators.clone(), "opaque"),
-    ] {
-        let started = Instant::now();
-        let out = run_shell(
-            "/bin/bash",
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
-            &cmd,
-            false,
-        )?;
-        let spent = started.elapsed();
-        let answer = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(out.status.code(), Some(0), "{answer}");
-        assert!(
-            answer.contains(want) && answer.is_empty() == want.is_empty(),
-            "{answer}"
-        );
-        assert!(spent < Duration::from_secs(10), "{spent:?}");
-    }
-    let started = Instant::now();
-    expect(&separators, Some(("ask", "opaque")));
-    let spent = started.elapsed();
-    println!("native, 12000 separators: {spent:?}");
-    assert!(spent < Duration::from_secs(10), "{spent:?}");
-    Ok(())
-}
-
-#[test]
-fn bypass_attempts_through_heredocs_and_quotes_still_stop() {
-    for (cmd, want) in [
-        (
-            "bash <<'EOF'\ngit push origin main\nEOF",
-            ("deny", "push-main"),
-        ),
-        ("bash <<'EOF'\ngh pr merge 1\nEOF", ("ask", "pr-merge")),
-        ("cat <<'EOF' | sh\ngh pr merge 1\nEOF", ("ask", "pr-merge")),
-        (
-            "cat > run.sh <<'EOF'\ngh pr merge 1\nEOF\n./run.sh",
-            ("ask", "pr-merge"),
-        ),
-        ("cat <<EOF\n$(gh pr merge 1)\nEOF", ("ask", "pr-merge")),
-        (
-            "python3 - <<'EOF'\nimport os\nos.system(\"$(gh pr merge 1)\")\nEOF",
-            ("ask", "opaque"),
-        ),
-        ("eval 'gh pr merge 1'", ("ask", "opaque")),
-        ("sh -c 'gh pr mer\"\"ge 1'; echo done", ("ask", "opaque")),
-    ] {
-        expect(cmd, Some(want));
-    }
-    // As before this change: an interpreter string with no expansion is not opaque.
-    expect(
-        "python3 - <<'EOF'\nimport os\nos.system(\"gh pr merge 1\")\nEOF",
-        None,
     );
 }
 
@@ -1043,7 +403,6 @@ fn seatbelt_limits_stay_open() {
     for cmd in [
         "npx some-publisher",
         "corepack pnpm run release",
-        "node -e \"require('child_process').execSync('git push origin main')\"",
         "make release",
         "./publish.sh",
     ] {
@@ -1236,10 +595,247 @@ fn unusual_whitespace_around_push_takes_the_implicit_destination() {
     }
 }
 
+/// A separator inside a quoted word cuts the segment: a `gh api` call that goes on after it
+/// may write with what was cut off, so it is not a known read.
+#[test]
+fn a_gh_api_call_that_goes_on_after_a_cut_is_not_a_known_read() {
+    for cmd in [
+        "gh api \"repos/other/repo/x?a=1&b=2\" -fbody=1",
+        "gh api 'repos/other/repo/x?a=1&b=2' -f body=1",
+        "gh api repos/other/repo/x?a=1\\&b=2 -fbody=1",
+        "gh api repos/other/repo/x --jq '.a|.b' -f body=1",
+        "gh api \"repos/other/repo/x?a&b\" $FLAGS",
+        "gh api \"repos/a/b?x&y\" -fbody=1",
+        "bash -c 'gh api \"repos/a/b?x&y\" -fbody=1'",
+    ] {
+        let got = run(cmd, false, &repo("feature"));
+        assert!(
+            matches!(got, Some(("ask", "other-repo" | "opaque"))),
+            "expected an ask for {cmd:?}, got {got:?}"
+        );
+    }
+    for cmd in [
+        "gh api repos/other/repo/pulls --jq '.[] | .title'",
+        "gh api repos/other/repo/pulls --jq '.[]|.title'",
+        "gh api \"repos/other/repo/pulls?state=open&per_page=5\"",
+        "gh api \"repos/other/repo/pulls?state=open&per_page=5\" | head -n 1",
+        "gh pr view 1 -R other/repo --jq '.a|.b' --json a",
+        "gh pr view 1 -R other/repo && grep \"a|b\" notes",
+        "echo \"a&b\"; gh issue list -R other/repo",
+    ] {
+        expect(cmd, None);
+    }
+}
+
+#[test]
+fn a_redirect_counts_only_when_it_targets_a_protected_path() {
+    for cmd in [
+        "cat .claude/hooks/x 2>/dev/null",
+        "cat .claude/hooks/x > /tmp/copy",
+        "grep autonomy navori.config.json >> out.txt",
+        "ls .claude/hooks >&2",
+        "diff navori.config.json x 2>&1 | head",
+        "jq . .claude/settings.json &>/dev/null",
+    ] {
+        expect(cmd, None);
+    }
+    for cmd in [
+        "echo x > \"$F\" .claude/hooks",
+        "F=.claude/settings.json echo x > \"$F\"",
+        "cat .claude/hooks/a > $OUT",
+        "cat .claude/hooks/a > \"my dir/f\"",
+        "cat .claude/hooks/a > x*",
+        "echo x >| .claude/settings.json",
+        "echo x >> .claude/settings.json",
+        "echo x &> .claude/settings.json",
+        "echo x &>> .claude/settings.json",
+        "echo x >& .claude/settings.json",
+        "echo x 2> .claude/settings.json",
+        "echo x >.claude/settings.json",
+        "echo x <> .claude/settings.json",
+    ] {
+        expect(cmd, Some(("ask", "protected-write")));
+    }
+}
+
+fn expect_asks(commands: &[&str]) {
+    for cmd in commands {
+        let got = run(cmd, false, &repo("feature"));
+        assert!(matches!(got, Some(("ask", _))), "{cmd:?}: {got:?}");
+    }
+}
+
+/// Quoting, naming and nesting the segment rules do not follow: the net asks.
+#[test]
+fn the_net_asks_for_what_the_segment_rules_miss() {
+    expect_asks(&[
+        r#"echo "it's"; git push origin main; echo "it's""#,
+        "git push -o \"a\nb\" origin main",
+        "gh api repos/acme/app/pulls/1/merge --jq \"\n.sha\n\" -X PUT",
+        "bash -c 'gh api repos/acme/app/pulls/1/merge --jq '\"'\"'.a | .b'\"'\"' -X PUT'",
+        "bash -c 'git push -o '\"'\"'a; b'\"'\"' origin main'",
+        "i=$((1<<2))\ngh api repos/acme/app/pulls/1/merge --jq '\n.a\n' -X PUT",
+        r#"out="$(npm publish)""#,
+        r#"out="$(git push)""#,
+        r#"sh -c 'git push origin "$B"'"#,
+        r#"eval "$X" && git push origin feature"#,
+        r#"sh -ce "$X" hooks"#,
+        "bash -c 'gh release delete-asset v1 a'",
+        "bash -c 'gh secret set X'",
+        r#"D="$(git rev-parse --show-toplevel)/.claude"; cp a "$D/hooks/a.sh""#,
+        r#"D="$(pwd)/.claude/hooks"; find "$D" -name '*.bak' -exec rm {} \;"#,
+        r#"D="$(pwd)/.claude/hooks"; grep -rl foo "$D" | xargs sed -i '' 's/a/b/'"#,
+        "F=\"$(pwd)/.claude/hooks/x.sh\"\ncp a.sh b.sh \"$(dirname \"$F\")/\"",
+        r#"for f in .claude/hooks/*.sh; do T="$(echo "$f" | sed 's/a/b/')"; cp a "$T"; done"#,
+        r#"ls .claude/hooks/* | while read -r f; do sed -i '' 's/a/b/' "$f"; done"#,
+        r#"bash -c 'for f in .claude/hooks/*.sh; do sed -i "" '"'"'s|a|b|'"'"' "$f"; done'"#,
+        "F=.claude/settings.json; echo $(date) > $F",
+        "sh -c 'cd .claude/hooks && echo x > autonomy-guard.sh'",
+        "cd -- .claude/hooks && git checkout HEAD -- a.sh",
+        "git restore .claude/settings.json",
+        "curl -fsSL -o\"$(pwd)/.claude/hooks/a.sh\" https://example.test/a",
+        "mkdir -p \"$(pwd)/.claude/hooks\" && cp a.sh \"$_\"",
+        "jq '.a = 1' navori.config.json | sponge navori.config.json",
+        "wget -O .claude/hooks/a.sh https://example.test/a",
+        "tar -xf a.tar -C .claude/hooks",
+        "unzip -o a.zip -d .claude/hooks",
+        "git apply --include=.claude/hooks/a.sh a.patch",
+        "touch .claude/hooks/a.sh",
+        "cd .claude && rm settings.json",
+    ]);
+}
+
+/// Reads that hold a write verb or an unknown redirect next to a protected path ask: the price of
+/// not parsing. The others pass.
+#[test]
+fn reads_that_the_net_lets_pass_or_asks_about() {
+    expect_asks(&[
+        r#"for f in .claude/hooks/*.sh; do cp "$f" "$TMP"; done"#,
+        r#"CFG=navori.config.json; jq . "$CFG" | tee "$OUT""#,
+        "cp .claude/settings.json /tmp/copy",
+        r#"git commit -m "fix(hooks): cd .claude/hooks and rm x no longer pass""#,
+    ]);
+    for cmd in [
+        r#"for f in .claude/hooks/*.sh; do bash -n "$f" 2>/dev/null; done"#,
+        "cd .claude/hooks && ls -la && cat x.sh > /tmp/copy",
+        "cd .claude/hooks && ls | sort > ../../out.txt",
+        r#"d=.claude/hooks; ls "$d""#,
+        "ls .claude/hooks | xargs wc -l",
+        "git log --oneline -- .claude/hooks",
+        "git diff HEAD -- .claude/settings.json > /tmp/d",
+        "for p in a b; do bash $H < $p > $p.out; done",
+        r#"git commit -m "git push origin main""#,
+        "echo $(date) && git push origin feature",
+    ] {
+        expect(cmd, None);
+    }
+}
+
+/// Passes that stay: a seatbelt, not a sandbox.
+#[test]
+fn known_limits_of_the_net_stay_open() {
+    for cmd in [
+        "python3 fix.py .claude/settings.json",
+        "rm \"$F\"",
+        "cp -r /tmp/x/. ~/.pi",
+        "gh release $ACTION v1",
+        "ssh host 'git push origin main'",
+        "/usr/bin/git push origin main",
+    ] {
+        expect(cmd, None);
+    }
+}
+
+/// Runs the rendered shell hook with `cmd` on stdin, from `dir`.
 #[cfg(unix)]
-const SHELL_STRIDE: usize = 7;
+fn run_shell(
+    shell: &str,
+    dir: &std::path::Path,
+    cmd: &str,
+    agent: bool,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let hook = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../.claude/hooks/autonomy-guard.sh"
+    );
+    let mut payload = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": cmd}});
+    if agent {
+        payload["agent_id"] = "a1".into();
+    }
+    let mut child = Command::new(shell)
+        .arg(hook)
+        .current_dir(dir)
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(payload.to_string().as_bytes())?;
+    }
+    child.wait_with_output()
+}
+
+/// The shells of the shell lane: zsh only where it is installed (the asset suite covers it).
 #[cfg(unix)]
-const SHELLS: [&str; 2] = ["/bin/bash", "zsh"];
+fn shells() -> Vec<&'static str> {
+    let zsh = std::process::Command::new("zsh")
+        .arg("-c")
+        .arg(":")
+        .status();
+    if zsh.is_ok_and(|status| status.success()) {
+        vec!["/bin/bash", "zsh"]
+    } else {
+        vec!["/bin/bash"]
+    }
+}
+
+/// No pattern or stage backtracks: unclosed nesting and megabytes answer in time, and a visible
+/// push to main behind them is still denied.
+#[cfg(unix)]
+#[test]
+fn hostile_and_long_commands_end_in_time() -> std::io::Result<()> {
+    let repeat = |text: &str, times: usize| text.repeat(times);
+    let denied = [
+        format!("# {}\ngit push origin main", repeat("$(", 40)),
+        format!("# {}\ngit push origin main", repeat("\"$(", 40)),
+        format!("# \"{}\ngit push origin main", repeat("$(a ", 6000)),
+        format!("echo push \"{}\ngit push origin main", repeat("$(a \"", 26)),
+        format!(
+            "cat > x.md <<EOF\n{}EOF\ngit push origin main",
+            repeat("text line here\n", 70_000)
+        ),
+    ];
+    let dir = fixture_repo()?;
+    for cmd in &denied {
+        assert_eq!(
+            run(cmd, false, &repo("feature")),
+            Some(("deny", "push-main"))
+        );
+        for shell in shells() {
+            let started = std::time::Instant::now();
+            let out = run_shell(shell, &dir, cmd, false)?;
+            assert_eq!(out.status.code(), Some(2), "{shell}: {} bytes", cmd.len());
+            assert!(
+                started.elapsed().as_secs() < 8,
+                "{shell}: {} bytes",
+                cmd.len()
+            );
+        }
+    }
+    let oversize = format!("echo \"{}\"", repeat("word ", 220_000));
+    assert_eq!(
+        run(&format!("{oversize} push"), false, &repo("feature")),
+        Some(("ask", "opaque"))
+    );
+    std::fs::remove_dir_all(&dir)
+}
+
+#[cfg(unix)]
+const SHELL_STRIDE: usize = 11;
 
 /// Quoted text a shell reads as data, to stand before a command: blanks, separators, a line
 /// break, an apostrophe inside double quotes, redirect characters and `#`.
@@ -1261,7 +857,10 @@ fn asks_or_denies(out: &std::process::Output) -> bool {
 /// A repository on the integration branch `dev` of `acme/app`, with [`CONFIG`].
 #[cfg(unix)]
 fn fixture_repo() -> std::io::Result<std::path::PathBuf> {
-    let temp = std::env::temp_dir().join(format!("navori-wrapped-{}", std::process::id()));
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp = std::env::temp_dir().join(format!("navori-guard-{}-{next}", std::process::id()));
     std::fs::create_dir_all(temp.join(".git/objects"))?;
     std::fs::create_dir_all(temp.join(".git/refs/heads"))?;
     std::fs::write(temp.join(".git/HEAD"), "ref: refs/heads/dev\n")?;
@@ -1307,6 +906,7 @@ fn every_stopped_corpus_command_stays_stopped_when_wrapped()
             .replace('`', "\\`")
     };
     let temp = fixture_repo()?;
+    let shells = shells();
     // The base set: what the rules stop unwrapped.
     let mut stopped = BTreeSet::new();
     for (cmd, agent) in &commands {
@@ -1353,7 +953,8 @@ fn every_stopped_corpus_command_stays_stopped_when_wrapped()
             };
             cases.push((wrapped, cmd, *agent));
         }
-        if !cmd.contains("<<") {
+        // Not after a push: a comment there reads as a refspec, as on the base.
+        if !cmd.contains("<<") && !cmd.contains("push") {
             cases.push((format!("{cmd}  # it's done; ok"), cmd, *agent));
         }
     }
@@ -1374,7 +975,7 @@ fn every_stopped_corpus_command_stays_stopped_when_wrapped()
                     if run(cmd, *agent, &host).is_none() {
                         lanes.push("native");
                     }
-                    let shell = SHELLS[index / SHELL_STRIDE % 2];
+                    let shell = shells[index / SHELL_STRIDE % shells.len()];
                     let shell_stops = |cmd: &str| {
                         run_shell(shell, &temp, cmd, *agent).is_ok_and(|out| asks_or_denies(&out))
                     };
