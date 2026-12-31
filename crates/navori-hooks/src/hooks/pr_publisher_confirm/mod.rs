@@ -285,6 +285,8 @@ struct Reading {
     draft: bool,
     /// A comment or a heredoc body was left out of the reading.
     dropped: bool,
+    /// A double-quoted span holds `$(`, `${` or a backtick.
+    substitution: bool,
 }
 
 /// The facts a segment is judged against.
@@ -326,7 +328,12 @@ fn args_ok(segment: &str, facts: &Facts<'_>, read: &mut Reading, head: &mut bool
     let brace = segment
         .match_indices('{')
         .any(|(at, _)| !segment[..at].ends_with('$'));
-    if brace || segment.contains(['"', '\'', '`', '\\']) {
+    // A non-ASCII or control character outside quotes: what counts as a blank or a comment there is
+    // not certain.
+    let odd = segment
+        .chars()
+        .any(|c| c != '\t' && !(' '..='~').contains(&c));
+    if odd || brace || segment.contains(['"', '\'', '`', '\\']) {
         return false;
     }
     let mut tokens = segment.split([' ', '\t']).filter(|t| !t.is_empty()).skip(2);
@@ -335,25 +342,29 @@ fn args_ok(segment: &str, facts: &Facts<'_>, read: &mut Reading, head: &mut bool
     let (mut based, mut positionals, mut want) = (false, 0, Want::Nothing);
     let mut skip = false;
     for token in tokens {
+        let angled = token.contains(['<', '>']);
         if std::mem::take(&mut skip) {
+            if angled {
+                return false;
+            }
             continue;
         }
-        // A redirection is not an argument: the shell removes it BEFORE a flag takes its value.
-        let redirect = token.strip_prefix(['1', '2']).unwrap_or(token);
-        if redirect == ">" || redirect == ">>" {
-            skip = true;
+        // A redirection is not an argument: the shell removes it BEFORE a flag takes its value. A
+        // token with `<` or `>` that is not exactly one whole output redirection is doubt: bash
+        // splits it, and a trailing `>` takes the next word as its file.
+        if angled {
+            let operator = token.strip_prefix(['1', '2']).unwrap_or(token);
+            match operator
+                .strip_prefix(">>")
+                .or_else(|| operator.strip_prefix('>'))
+            {
+                Some(file) if !file.contains(['<', '>', '&']) => skip = file.is_empty(),
+                _ => return false,
+            }
             continue;
         }
-        if redirect
-            .strip_prefix(">>")
-            .or_else(|| redirect.strip_prefix('>'))
-            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['&', '<', '>']))
-        {
-            continue;
-        }
-        // A value that looks like a flag, or holds another redirection, is doubt.
-        if !matches!(want, Want::Nothing) && (token.starts_with('-') || token.contains(['<', '>']))
-        {
+        // A value that looks like a flag is doubt.
+        if !matches!(want, Want::Nothing) && token.starts_with('-') {
             return false;
         }
         match std::mem::replace(&mut want, Want::Nothing) {
@@ -479,6 +490,14 @@ fn read_command(body: &str, facts: &Facts<'_>) -> (Reading, String, String) {
         raw = raw.replace("\\\n", "");
     }
     let flat = text.replace('\n', "\u{1}");
+    // A substitution inside double quotes opens its own quoting, so the pairing below cannot be
+    // trusted, and it may publish by itself: such a command never passes.
+    read.substitution = blank.captures_iter(&flat).any(|found| {
+        found.get(1).is_some_and(|span| {
+            let span = span.as_str();
+            span.starts_with('"') && ["$(", "${", "`"].iter().any(|open| span.contains(open))
+        })
+    });
     let flat = value.replace_all(&flat, "${1}${2} ${3}${4}");
     let flat = blank.replace_all(&flat, "${2}${3}_Q_");
     read.dropped = dropped || comment.is_match(&flat);
@@ -500,7 +519,7 @@ fn read_command(body: &str, facts: &Facts<'_>) -> (Reading, String, String) {
     }
     // An escaped quote makes the quote pairing above unreliable: it may have swallowed a flag.
     read.doubt |= text.contains("\\\"") || text.contains("\\'");
-    read.readable = readable && read.segments == 1 && !head;
+    read.readable = readable && !read.substitution && read.segments == 1 && !head;
     (read, text, raw)
 }
 
@@ -540,13 +559,18 @@ fn marker(raw: &str, target: &str) -> bool {
 /// after the call, so running it alone first would hide it. A list, so anything new asks. `git push`
 /// only to `origin`, `git fetch` only with plain names. `-c credential.helper=<value>` before them
 /// changes only how git signs in, so it is removed first, while the quotes still tell a key from its
-/// value. Same as the script's `navori_pr_unlisted`.
+/// value. The prefix counts only at a segment start and with no separator in the value, so it cannot
+/// span another step. Same as the script's `navori_pr_unlisted`.
+///
+/// Known limits, returned rather than asked: a program named through a variable, a zsh autocd,
+/// `c\d`, `hub`, `echo remote add x y | xargs git`, `git diff --output=.git/config`, and `git` split
+/// by a backslash-newline in a command whose comment keeps the lines from being joined.
 fn unlisted(raw: &str) -> bool {
     // Redirections may follow, but no further argument: the shell removes them.
     const END: &str = r"(?:[ \t]*[0-9]*(?:>>|>|<<|<)(?:&[0-9-]|[ \t]*[^ \t;&|<>()]+))*[ \t]*(?:&&|&(?:[^>]|$)|[;|)#`]|$)";
     static CREDENTIAL: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
         Regex::new(
-            r#"(^|[^A-Za-z0-9_.-])git(?:[ \t]+-c[ \t]+(?i:credential\.helper)=(?:'[^']*'|"[^"$`\\]*"|[A-Za-z0-9_./!=-])*)+[ \t]+(push|fetch)($|[^A-Za-z0-9_-])"#,
+            r#"(^|[;&|(])[ \t]*git(?:[ \t]+-c[ \t]+(?i:credential\.helper)=(?:'[^';&|]*'|"[^"$`\\;&|]*"|[A-Za-z0-9_./!=-])*)+[ \t]+(push|fetch)($|[^A-Za-z0-9_-])"#,
         )
     });
     const NAME: &str = r"[A-Za-z0-9_][A-Za-z0-9_./-]*";
@@ -571,7 +595,7 @@ fn unlisted(raw: &str) -> bool {
         return true;
     };
     raw.split('\n').any(|line| {
-        let line = credential.replace_all(line, "${1}git ${2}${3}");
+        let line = credential.replace_all(line, "${1} git ${2}${3}");
         let line = line.replace(['"', '\'', '\\'], "");
         call.captures_iter(&line).any(|found| {
             let (Some(all), Some(program)) = (found.get(0), found.get(1)) else {
@@ -634,8 +658,8 @@ fn decide(cmd: &str, creates: bool, rendered: &Rendered, host: &dyn Host) -> Dec
     };
     let deliver = matches!(rendered.delivery.as_str(), "pr" | "merge" | UNSET_DELIVERY);
     let stray = || Decision::Ask(destination_reason(target));
-    // A literal 0x01 byte would read as a line break in the script.
-    if cmd.contains('\u{1}') {
+    // A literal 0x01 or 0x02 byte would read as a line break in the script.
+    if cmd.contains(['\u{1}', '\u{2}']) {
         return stray();
     }
     let (dir, body) = match lead_cd(cmd) {
@@ -658,7 +682,11 @@ fn decide(cmd: &str, creates: bool, rendered: &Rendered, host: &dyn Host) -> Dec
     let coverable = creates && dir.is_none() && !names_head(cmd);
     if read.segments == 0 && !read.hidden {
         // The text only mentions the command: as before, a full green passes.
-        return if coverable && (read.trusted || !marker(&text, target)) && host.full_green(None) {
+        return if coverable
+            && !read.substitution
+            && (read.trusted || !marker(&text, target))
+            && host.full_green(None)
+        {
             Decision::Pass
         } else {
             Decision::Ask(TEXT_REASON.to_owned())
@@ -695,7 +723,7 @@ fn decide(cmd: &str, creates: bool, rendered: &Rendered, host: &dyn Host) -> Dec
         return Decision::Return(return_reason(target, read.no_base));
     }
     // Delivery `commit` or no target: never returns.
-    let covered = coverable && !read.dropped;
+    let covered = coverable && !read.dropped && !read.substitution;
     if covered && host.full_green(None) {
         return Decision::Pass;
     }

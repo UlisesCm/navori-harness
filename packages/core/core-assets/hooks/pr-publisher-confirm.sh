@@ -276,8 +276,9 @@ navori_pr_target={{shq:prTarget}}
 # short-flag cluster). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the
 # command is not readable. Same list as the native `companion_ok`.
 navori_pr_companion_ok() {
-  # zsh keeps an empty word after trailing blanks; bash does not.
-  nv_c=${1%"${1##*[![:space:]]}"}
+  # zsh keeps an empty word after trailing blanks; bash does not. Only space and tab (C locale): a
+  # carriage return is a word to bash.
+  nv_c=${1%"${1##*[![:blank:]]}"}
   [ -n "$nv_c" ] || return 0
   nv_w=()
   if [ -n "${ZSH_VERSION:-}" ]; then
@@ -344,6 +345,12 @@ navori_pr_args() {
   nv_re='(^|[^$])[{]'
   case "$1" in *[\"\'\`\\]*) return 1 ;; esac
   [[ "$1" =~ $nv_re ]] && return 1
+  # A non-ASCII or control byte outside quotes: what counts as a blank or a comment there is not
+  # certain (C locale, set by the caller).
+  nv_odd='[^[:print:][:blank:]]'
+  [[ "$1" =~ $nv_odd ]] && return 1
+  nv_redir='^[12]?>>?[^<>&]*$'
+  nv_bare='^[12]?>>?$'
   while IFS= read -r nv_tok; do
     [ -n "$nv_tok" ] || continue
     nv_i=$((nv_i + 1))
@@ -353,16 +360,22 @@ navori_pr_args() {
     fi
     if [ "$nv_skip" = 1 ]; then
       nv_skip=0
+      case "$nv_tok" in *'<'* | *'>'*) return 1 ;; esac
       continue
     fi
-    # A redirection is not an argument: the shell removes it BEFORE a flag takes its value.
+    # A redirection is not an argument: the shell removes it BEFORE a flag takes its value. A token
+    # with `<` or `>` that is not exactly one whole output redirection is doubt: bash splits it, and
+    # a trailing `>` takes the next word as its file.
     case "$nv_tok" in
-      '>' | '>>' | [12]'>' | [12]'>>') nv_skip=1; continue ;;
-      '>'[!'&<>']* | [12]'>'[!'&<>']* | '>>'[!'&<>']* | [12]'>>'[!'&<>']*) continue ;;
+      *'<'* | *'>'*)
+        [[ "$nv_tok" =~ $nv_redir ]] || return 1
+        if [[ "$nv_tok" =~ $nv_bare ]]; then nv_skip=1; fi
+        continue
+        ;;
     esac
-    # A value that looks like a flag, or holds another redirection, is doubt.
+    # A value that looks like a flag is doubt.
     if [ -n "$nv_want" ]; then
-      case "$nv_tok" in -* | *'<'* | *'>'*) return 1 ;; esac
+      case "$nv_tok" in -*) return 1 ;; esac
     fi
     case "$nv_want" in
       any) nv_want=''; continue ;;
@@ -434,6 +447,13 @@ navori_pr_read() {
       esac
       ;;
   esac
+  # A substitution inside double quotes opens its own quoting, so the pairing below cannot be
+  # trusted, and it may publish by itself: such a command never passes. The double-quoted spans are listed one per line, paired
+  # as the blanking pairs them.
+  nv_subst=0
+  printf '%s' "$nv_text" | tr '\n' '\001' |
+    sed -E "s/(\"[^\"]*\")|('[^']*')|(^|[[:space:];&|($navori_pr_soh])#[^$navori_pr_soh]*/$navori_pr_stx\\1$navori_pr_stx/g" |
+    tr '\002' '\n' | grep -E '^".*(\$\(|\$\{|`).*"$' >/dev/null && nv_subst=1
   nv_s=$(printf '%s' "$nv_text" | tr '\n' '\001' | sed -E \
     -e "s/(^|[[:space:]])(--base|-B|--head|-H)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2 \\4\\5/g" \
     -e "s/(\"[^\"]*\"|'[^']*')|(^|[[:space:];&|($navori_pr_soh])(#)[^$navori_pr_soh]*/\\2\\3_Q_/g" \
@@ -470,6 +490,7 @@ $nv_s
 EOF
   # An escaped quote makes the quote pairing above unreliable: it may have swallowed a flag.
   case "$nv_text" in *\\\"* | *\\\'*) nv_doubt=1 ;; esac
+  [ "$nv_subst" = 0 ] || nv_read=0
   [ "$nv_n" = 1 ] && [ "$nv_head" = 0 ] || nv_read=0
 }
 # Whether `$1` (dropped bodies and comments included, quotes removed) may name another destination:
@@ -492,12 +513,16 @@ navori_pr_marker() {
 # after the call, so running it alone first would hide it. A list, so anything new asks. `git push`
 # only to `origin`, `git fetch` only with plain names. `-c credential.helper=<value>` before them
 # changes only how git signs in, so it is removed first, while the quotes still tell a key from its
-# value. Same as the native `unlisted`.
+# value. The prefix counts only at a segment start and with no separator in the value, so it cannot
+# span another step. Same as the native `unlisted`.
+# Known limits, returned rather than asked: a program named through a variable, a zsh autocd,
+# `c\d`, `hub`, `echo remote add x y | xargs git`, `git diff --output=.git/config`, and `git` split
+# by a backslash-newline in a command whose comment keeps the lines from being joined.
 navori_pr_unlisted() {
   nv_key='[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll][.][Hh][Ee][Ll][Pp][Ee][Rr]'
-  nv_value='('\''[^'\'']*'\''|"[^"$`\\]*"|[A-Za-z0-9_./!=-])*'
-  nv_cred="(^|[^A-Za-z0-9_.-])git([[:blank:]]+-c[[:blank:]]+$nv_key=$nv_value)+[[:blank:]]+(push|fetch)"'($|[^A-Za-z0-9_-])'
-  ! printf '%s\n' "$1" | sed -E "s%$nv_cred%\\1git \\4\\5%g" | tr -d "\"'\\\\" | LC_ALL=C awk '
+  nv_value='('\''[^'\'';&|]*'\''|"[^"$`\\;&|]*"|[A-Za-z0-9_./!=-])*'
+  nv_cred="(^|[;&|(])[[:blank:]]*git([[:blank:]]+-c[[:blank:]]+$nv_key=$nv_value)+[[:blank:]]+(push|fetch)"'($|[^A-Za-z0-9_-])'
+  ! printf '%s\n' "$1" | sed -E "s%$nv_cred%\\1 git \\4\\5%g" | tr -d "\"'\\\\" | LC_ALL=C awk '
     BEGIN {
       # Redirections may follow, but no further argument: the shell removes them.
       end = "([ \t]*[0-9]*(>>|>|<<|<)(&[0-9-]|[ \t]*[^ \t;&|<>()]+))*[ \t]*(&&|&([^>]|$)|[;|)#`]|$)"
@@ -522,6 +547,8 @@ navori_pr_unlisted() {
 # and nothing left out of the reading passes silently. Exits on a pass or a return; otherwise sets
 # `navori_pr_reason`. Same as the native `decide`.
 navori_pr_decide() {
+  # Blanks, comments and ranges are ASCII, as in the native lane, whatever locale the host has.
+  local -x LC_ALL=C
   navori_pr_split_cd
   case "$navori_pr_target" in '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
   nv_deliver=0
@@ -532,8 +559,8 @@ navori_pr_decide() {
   nv_gate='[navori] no green gate covers this PR. A draft needs `navori gate fast` (delivery pr or merge); any other PR needs `navori gate full`, on a clean tree. Run it and repeat, or confirm to open it without that green.'
   nv_commit='[navori] delivery `commit` stops before the PR. Confirm to run it.'
   navori_pr_reason=$nv_dest
-  # A literal 0x01 byte would read as a line break below.
-  case "$cmd" in *"$navori_pr_soh"*) return 0 ;; esac
+  # A literal 0x01 or 0x02 byte would read as a line break below.
+  case "$cmd" in *"$navori_pr_soh"* | *"$navori_pr_stx"*) return 0 ;; esac
   [ "$navori_pr_cd" != stray ] || return 0
   navori_pr_read
   # Whether the full green of the hook's directory may still cover the call.
@@ -541,7 +568,7 @@ navori_pr_decide() {
   [ "$navori_pr_creates" = 1 ] && [ "$navori_pr_cd" = none ] && [ "$navori_pr_names_head" = 0 ] && nv_coverable=1
   if [ "$nv_n" = 0 ] && [ "$nv_hidden" = 0 ]; then
     # The text only mentions the command: as before, a full green passes.
-    if [ "$nv_coverable" = 1 ] && { [ "$nv_whole" = 1 ] || ! navori_pr_marker "$nv_text"; } && navori_pr_full_green; then exit 0; fi
+    if [ "$nv_coverable" = 1 ] && [ "$nv_subst" = 0 ] && { [ "$nv_whole" = 1 ] || ! navori_pr_marker "$nv_text"; } && navori_pr_full_green; then exit 0; fi
     navori_pr_reason='[navori] this command mentions `gh pr` in its text and the hook cannot rule out that it publishes. Confirm to run it.'
     return 0
   fi
@@ -571,7 +598,7 @@ navori_pr_decide() {
     exit 2
   fi
   # Delivery `commit` or no target: never returns.
-  if [ "$nv_coverable" = 1 ] && [ "$nv_dropped" = 0 ]; then
+  if [ "$nv_coverable" = 1 ] && [ "$nv_dropped" = 0 ] && [ "$nv_subst" = 0 ]; then
     if navori_pr_full_green; then exit 0; fi
     navori_pr_reason=$nv_gate
   elif [ "$nv_deliver" = 0 ]; then
@@ -590,6 +617,7 @@ if [ -z "$navori_pr_agent" ]; then
   [ -z "${ZSH_VERSION:-}" ] || setopt KSH_ARRAYS BASH_REMATCH
   navori_pr_nl=$'\n'
   navori_pr_soh=$'\x01'
+  navori_pr_stx=$'\x02'
   navori_pr_decide
 fi
 

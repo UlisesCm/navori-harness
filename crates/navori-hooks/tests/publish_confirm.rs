@@ -828,7 +828,9 @@ fn verdict_rendered(
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
-        .replace('\u{1}', "\\u0001");
+        .replace('\u{1}', "\\u0001")
+        .replace('\u{2}', "\\u0002")
+        .replace('\r', "\\r");
     let payload = format!(
         r#"{{"permission_mode":"default",{agent}"tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
     );
@@ -864,7 +866,6 @@ fn a_draft_into_the_pr_target_passes_on_the_fast_green() -> TestResult {
             "gh pr create --draft -Bdev",
             "git push -u origin HEAD && gh pr create --draft --base dev --title x",
             "git push -u origin HEAD 2>&1 | tail -3 && gh pr create --draft --base dev",
-            "gh pr create --draft --base dev --title \"t\" --body \"$(cat <<'EOF'\nbody -d --repo o/r\nEOF\n)\"",
         ] {
             assert_eq!(
                 verdict(delivery, command, false, &FAST)?,
@@ -1487,6 +1488,10 @@ fn returned() -> Vec<(String, String)> {
         (format!("S=1; {D}"), D.to_owned()),
         (format!("{D}; {D}"), D.to_owned()),
         (
+            "gh pr create --draft --base dev --title x --body \"$(cat b.md)\"".to_owned(),
+            D.to_owned(),
+        ),
+        (
             format!("{cd}cat > b.md <<'EOF'\nit's gh pr create x\nEOF\n{D}"),
             format!("{cd}{D}"),
         ),
@@ -1684,6 +1689,67 @@ fn a_credential_helper_push_is_returned_and_other_forms_ask() -> TestResult {
         ]
         .map(|push| format!("{push} && {D}")),
     )
+}
+
+// Round 3 of PR #2217: nested quotes in a substitution, glued redirections and the lane cases.
+#[test]
+fn substitutions_and_glued_redirections_ask() -> TestResult {
+    let cd = "cd '/wt/o k'; ";
+    let nested = "--title \"$(echo '\"')\" --repo=x/y --title \"$(echo '\"')\"";
+    every_gate(
+        "ask",
+        &[
+            format!("{cd}gh pr edit 5 {nested}"),
+            format!("gh pr edit 5 {nested}"),
+            format!("gh pr edit 5 \\\n  {nested}"),
+            format!("gh pr create --draft --base dev {nested}"),
+            "gh pr edit 5 --title \"$(gh pr ready 6 -R o/r)\"".to_owned(),
+            "gh pr create --draft --base dev --title \"t\" --body \"$(cat <<'EOF'\nbody -d --repo o/r\nEOF\n)\"".to_owned(),
+            "echo \"$(echo '\"')\"; gh pr create -R o/r --base main; echo \"$(echo '\"')\"".to_owned(),
+            format!("{cd}gh pr create --base dev --title=t --body=b> --draft"),
+            "gh pr create --base dev --title=t --body=b> --draft".to_owned(),
+            "gh pr create --base dev --title t --body b >f> --draft".to_owned(),
+            "gh pr edit 5 --title=a> -F 6".to_owned(),
+            "gh pr create --draft --base dev --title x <f".to_owned(),
+            "gh pr create --draft --base dev --title x > >f".to_owned(),
+            "gh pr edit 5 --title a\u{3000}#b".to_owned(),
+            "gh pr edit 5 --title t\r".to_owned(),
+            "gh pr edit 5 --title x\u{2}y".to_owned(),
+            // The credential prefix cannot span another step.
+            "echo \"git -c credential.helper='\"; gh repo set-default o/r; echo \"' push\"; gh pr ready 5"
+                .to_owned(),
+            "echo \"; git -c credential.helper='\"; gh repo set-default o/r; echo \"' push\"; gh pr ready 5"
+                .to_owned(),
+            format!("git -c credential.helper='a;b' push -u origin HEAD && {D}"),
+            format!("GIT_TRACE=1 git -c credential.helper= push -u origin HEAD && {D}"),
+        ],
+    )?;
+    // No marker of another destination: unrun, back to the agent.
+    every_gate(
+        "return",
+        &[
+            "2>&1 \r && gh pr edit 5 --title t".to_owned(),
+            "gh pr edit 5 --title \"${a[@]}\"".to_owned(),
+            "gh pr edit 5 --title \"`id`\"".to_owned(),
+            "gh pr create --draft --base dev --title x --body \"$(cat b.md)\"".to_owned(),
+        ],
+    )?;
+    // Without a return route, the full green does not cover it either.
+    let substituted = "gh pr create --draft --base dev --title \"$(id)\"";
+    assert_eq!(verdict("commit", substituted, false, &GREEN)?, "ask");
+    for command in [
+        "gh pr edit 5 --title \"plain text\"",
+        "gh pr edit 5 --title '$(not expanded) `x` ${y}'",
+        "gh pr edit 5 --body-file f",
+        "gh pr edit 5 --body-file f 2>&1",
+        "gh pr edit 5 --body-file f > out.log",
+        "gh pr edit 5 --body-file f >>out.log 2>/dev/null",
+        "gh pr ready 5 > \"o ut\"",
+        "gh pr create --draft --base dev --title \"cost $5\" --body-file f 2>&1 > file",
+    ] {
+        assert_eq!(at(command, &GREEN)?, "allow", "{command:?}");
+    }
+    Ok(())
 }
 
 /// The missing-base message is shown to the agent: it must not pick the branch for it.
