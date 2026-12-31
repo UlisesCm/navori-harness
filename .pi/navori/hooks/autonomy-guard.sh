@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:455232ec077a88f2ac975c2dcb916763ee9b774b167ce8d55d9d171c9012b00b impl=sha256:8ee056c0847aef10ccd9f109f79984ae2017ebc75b3443c0b1b2aea3460b016c
-# navori:managed start id="autonomy-guard-base" hash="264a920d" version="0.13.4" source="@navori/core"
+# navori:native-hook v=1 file=sha256:6ca757491b273fbb16f0066a7858ed16aa8d777d25e5484a6863c7faab616d41 impl=sha256:1fcb6a54ff80b953240dd464baa73d3aa565dfbc08c5eea3819ebaa0f36646e9
+# navori:managed start id="autonomy-guard-base" hash="15d9ac2b" version="0.13.4" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -371,25 +371,6 @@ GH_ANY='(^|[[:space:]])gh([[:space:]]|$)'
 TARGET_PROTECTED=">[>[:space:]]*[^[:space:];&|<>]*${PROTECTED}"
 TARGET_UNKNOWN='(>[>[:space:]]*([^[:space:]<>]*(\$|`|_Q_|\\|\*|\?|\[)|$|<))'
 
-# A protected path reached indirectly: named by a loop list, a `cd`, an assigned value or the
-# input of `xargs`, then written through a name the text does not spell. Read over the whole
-# command with its quoted separators masked and its quotes gone, lines joined with `;`.
-B='(^|[;&|(]|[[:space:]])'
-FOR_LIST="${B}for[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]+in[[:space:]][^;]*${PROTECTED}"
-ASSIGNED="${B}[A-Za-z_][A-Za-z0-9_]*=(\\\$\([^)]*\)|[^;&|[:space:]])*(\\\$\([^;)]*)?${PROTECTED}"
-ENTERED="${B}(cd|pushd)[[:space:]]+(\\\$\([^)]*\)|[^;&|[:space:]])*${PROTECTED}"
-# Verbs that write any of their arguments, and those that write their last one.
-ANY_ARG='(rm|mv|truncate|chmod|chown|sponge|(sed|perl)[[:space:]]+([^;&|]*[[:space:]])?-[^[:space:]]*i[^[:space:]]*)'
-LAST_ARG='(cp|ln|install|tee|rsync)'
-LAST_END='[[:space:]]*($|[;&|)]|[0-9]?>)'
-# Through an expansion or `{}`.
-BY_EXPANSION="${B}${ANY_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^;&|[:space:]]*(\\\$|\{\})|${B}${LAST_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^;&|[:space:]]*(\\\$|\{\})[^;&|[:space:]]*${LAST_END}|>[>|]?[[:space:]]*(\\\$|\{\})"
-# Through a relative path, which a `cd` turns into the protected one.
-BY_RELATIVE="${B}${ANY_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^-/~;&|<>[:space:]][^;&|<>[:space:]]*|${B}${LAST_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^-/~;&|<>[:space:]][^;&|<>[:space:]]*${LAST_END}|>[>|]?[[:space:]]*[^/~&;|>[:space:]]"
-# A writer fed by `xargs`, its targets on the input.
-BY_XARGS="xargs[[:space:]]([^;&|]*[[:space:]])?((rm|mv|cp|ln|truncate|chmod|chown|tee|sponge)([[:space:]]|\$)|(sed|perl)[[:space:]]+([^;&|]*[[:space:]])?-[^[:space:]]*i)"
-INDIRECT="(${FOR_LIST}|${ASSIGNED}).*(${BY_EXPANSION}|${BY_XARGS})|${ENTERED}.*(${BY_EXPANSION}|${BY_RELATIVE}|${BY_XARGS})|${PROTECTED}[^;]*[|_][[:space:]]*${BY_XARGS}"
-
 # Repository facts; any failure is "unknown" (an empty answer).
 nv_current() { git symbolic-ref --quiet --short HEAD 2>/dev/null || true; }
 nv_upstream() { git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true; }
@@ -677,84 +658,248 @@ $(nv_tokens)
 EOF
 }
 
-# `;`, `&` and `|` inside a quoted word without blanks are data, not separators. Quotes pair
-# left to right on each line; a quoted text with blanks becomes `_Q_` whole, so it needs none.
-nv_mask() {
-  if G "$1" "[\"'][^\"'[:space:]]*[;&|]"; then
-    LC_ALL=C awk -v sq="'" '{ n = split($0, c, ""); q = ""
-      for (i = 1; i <= n; i++) {
-        if (c[i] == "\\" && q != sq) { if (c[i + 1] ~ /[[:space:]]/) b = 1; i++; continue }
-        if (q == "") { if (c[i] == "\"" || c[i] == sq) { q = c[i]; s = i; b = 0 } }
-        else if (c[i] == q) { if (!b) for (j = s; j < i; j++) if (c[j] ~ /[;&|]/) c[j] = "_"; q = "" }
-        else if (c[i] ~ /[[:space:]]/) b = 1
-      }
-      for (i = 1; i <= n; i++) printf "%s", c[i]
-      printf "\n" }' <<<"$1"
-  else
-    printf '%s\n' "$1"
-  fi
+# THE QUOTE READER. Quotes pair once, left to right, a `$(...)` inside double quotes opening
+# code of its own; backslash-newline is joined first. No quote or `#` pairs past a `\005`
+# line, which parts two readings of the hidden code. Modes:
+#   line   each line alone, its comments kept
+#   whole  quotes may span lines, comments are dropped, heredoc bodies are read line by line
+#   peel   as whole, but each outermost quoted string is replaced by its text, as the shell
+#          hands a script to `sh -c`; heredoc bodies stay as written
+# In `line` and `whole` a quoted string is data: one that names a protected place stays as one
+# word, another with blanks becomes `_Q_`, and in the rest its separators turn into `_`.
+NV_READER='
+function comment(j) { return c[j] == "#" && (j == 1 || c[j-1] ~ /[[:space:];&|(]/) }
+function eol(j, e) { while (j <= e && c[j] != "\n") j++; return j }
+function delim(j, e,   w) {
+  j += 2
+  if (c[j] == "-") j++
+  while (c[j] == " " || c[j] == "\t") j++
+  while (j <= e && c[j] !~ /[[:space:];&|<>()]/) { if (c[j] != sq && c[j] != "\"" && c[j] != "\\") w = w c[j]; j++ }
+  return w
 }
-
-# The text with each closed quoted string on one line: a line break inside quotes is data, so
-# what follows it belongs to the same command. A comment pairs no quote, and neither does what
-# stands past a `\005` line, which parts two readings of the hidden code. With a second
-# argument of 1, `;`, `&` and `|` inside quotes turn into data too.
-nv_fold() {
-  LC_ALL=C awk -v sq="'" -v all="${2:-0}" '
-    { n = split($0, t, ""); for (i = 1; i <= n; i++) c[++m] = t[i]; c[++m] = "\n" }
-    END { q = ""
-      for (i = 1; i <= m; i++) {
-        if (c[i] == "\005") { q = ""; continue }
-        if (q == "" && c[i] == "#" && (i == 1 || c[i - 1] ~ /[[:space:];&|(]/)) {
-          while (i < m && c[i] != "\n") i++
-          continue
-        }
-        if (c[i] == "\\" && q != sq) { i++; continue }
-        if (q == "") { if (c[i] == "\"" || c[i] == sq) { q = c[i]; s = i } }
-        else if (c[i] == q) {
-          for (j = s; j < i; j++) {
-            if (c[j] == "\n") c[j] = " "
-            else if (all == 1 && c[j] ~ /[;&|]/) c[j] = "_"
-          }
-          q = ""
-        }
-      }
-      for (i = 1; i < m; i++) printf "%s", c[i] }' <<<"$1"
+function heredoc(j) { return c[j] == "<" && c[j+1] == "<" && c[j+2] != "<" && c[j-1] != "<" }
+function body_end(j, e, word,   k, line) {
+  while (j < e) {
+    line = ""
+    for (k = j + 1; k <= e && c[k] != "\n"; k++) if (line != "" || c[k] != "\t") line = line c[k]
+    j = k
+    if (line == word) break
+  }
+  return j
 }
+function paren(j, e,   d, k, pending) {
+  for (; j <= e && c[j] != "\005"; j++) {
+    if (c[j] == "\\") j++
+    else if (c[j] == sq || c[j] == "\"") { k = quote(j, e); if (k) j = k }
+    else if (comment(j)) j = eol(j, e) - 1
+    else if (heredoc(j)) pending = delim(j, e)
+    else if (c[j] == "\n" && pending != "") { j = body_end(j, e, pending) - 1; pending = "" }
+    else if (c[j] == "(") d++
+    else if (c[j] == ")" && --d == 0) return j
+  }
+  return 0
+}
+function quote(i, e,   j, k, q) {
+  q = c[i]
+  for (j = i + 1; j <= e && c[j] != "\005"; j++) {
+    if (c[j] == q) return j
+    if (q == sq && c[i-1] != "$") continue
+    if (c[j] == "\\") j++
+    else if (q != sq && c[j] == "$" && c[j+1] == "(") { k = paren(j + 1, e); if (k) j = k }
+    else if (q == "\"" && c[j] == "`") { k = quote(j, e); if (k) j = k }
+  }
+  return 0
+}
+# A quote that pairs with none inside a double-quoted string is text: turn it into one.
+function lone(t,   j, m, end, w) {
+  if (t !~ /[\047"]/) return t
+  end = split(t, w, "")
+  for (j = 1; j <= end; j++) c[n + 1 + j] = w[j]
+  for (j = n + 2; j <= n + 1 + end; j++) {
+    if (c[j] == "\\") j++
+    else if (c[j] == sq || c[j] == "\"") { m = quote(j, n + 1 + end); if (m) j = m; else c[j] = "_" }
+  }
+  t = ""
+  for (j = n + 2; j <= n + 1 + end; j++) { t = t c[j]; delete c[j] }
+  return t
+}
+function word(i, k,   j, t, blank, part, parts, m, step, code) {
+  # Joined by halves: appending one character at a time is quadratic on a long string.
+  for (j = i + 1; j < k; j++) {
+    # The outer quote takes no backslash off what a substitution holds.
+    if (mode == "peel" && c[i] == "\"" && j > code) {
+      if (c[j] == "$" && c[j+1] == "(") code = paren(j + 1, k)
+      else if (c[j] == "\\" && c[j+1] ~ /["\\$`]/) j++
+    }
+    part = part c[j]
+    if (length(part) > 255) { parts[++m] = part; part = "" }
+    if (c[j] ~ /[[:space:]]/) blank = 1
+  }
+  parts[++m] = part
+  for (step = 1; step < m; step *= 2)
+    for (j = 1; j + step <= m; j += 2 * step) parts[j] = parts[j] parts[j + step]
+  t = parts[1]
+  if (mode == "peel") {
+    # On one line, a `#` in it is data; across lines it may open a comment of the script.
+    if (t !~ /\n/) gsub(/#/, "_", t)
+    if (c[i] == "\"") t = lone(t)
+  } else {
+    if (t ~ /\.claude|\.navori|navori\.config\.json|flight-rules\.json/) gsub(/[[:space:];&|<>#"\047]/, "_", t)
+    else if (blank) t = "_Q_"
+    else gsub(/[;&|<>#"\047]/, "_", t)
+  }
+  printf "%s", t
+}
+# Backslash-newline joins the lines, as a blank.
+{
+  if (NR > 1) { if (c[n] == "\\") c[n] = " "; else c[++n] = "\n" }
+  len = split($0, t, "")
+  for (i = 1; i <= len; i++) c[++n] = t[i]
+}
+END {
+  for (i = 1; i <= n; i++) {
+    if (i > last) last = eol(i, n)
+    e = mode == "line" || inbody ? last - 1 : n
+    if (c[i] == "\\") { printf "%s%s", (mode == "peel" && !inbody ? "" : c[i]), c[i+1]; i++ }
+    else if ((c[i] == sq || c[i] == "\"") && !(inbody && mode == "peel")) {
+      k = quote(i, e)
+      if (k) { word(i, k); i = k } else if (mode == "peel") printf "%s", c[i]
+    } else if (mode != "line" && !inbody && comment(i)) i = eol(i, n) - 1
+    else {
+      printf "%s", c[i]
+      if (heredoc(i) && !inbody) pending = delim(i, eol(i, n))
+      if (c[i] == "\n") {
+        if (inbody) { if (line == end) inbody = 0 } else if (pending != "") { inbody = 1; end = pending; pending = "" }
+        line = ""
+      } else if (inbody && c[i] != "\t" && length(line) <= length(end)) line = line c[i]
+    }
+  }
+}'
+nv_quotes() { LC_ALL=C awk -v sq="'" -v mode="$1" "$NV_READER" <<<"$2"; }
 
-# One segment per line of the text given; then, when a quoted string spans lines, the segments
-# of the text with it folded, so both readings are judged.
+# One segment per line of the text given: each line read alone, then, when it differs, the text
+# read whole, so both readings are judged.
 nv_split() {
-  local folded
-  nv_segments_of "$1"
+  local lines whole
+  lines=$(nv_quotes line "$1")
+  nv_cut_lines "$lines"
   case "$1" in
-    *$'\n'*)
-      case "$1" in
-        *[\"\']*)
-          folded=$(nv_fold "$1")
-          if [ "$folded" != "$1" ]; then nv_segments_of "$folded"; fi
-          ;;
-      esac
+    *$'\n'* | *\#*)
+      whole=$(nv_quotes whole "$1")
+      if [ "$whole" != "$lines" ]; then nv_cut_lines "$whole"; fi
       ;;
   esac
 }
 
-nv_segments_of() {
-  local norm=${1//$'\\\n'/ }
-  norm=$(nv_mask "$norm")
-  printf '%s\n' "$norm" | sed -E \
-    -e 's/[0-9]*>&[0-9-]//g' \
-    -e "s/'([^' [:space:]]*)'/\\1/g" \
-    -e 's/"([^" [:space:]]*)"/\1/g' \
-    -e "s/'[^']*'/_Q_/g" \
-    -e 's/"[^"]*"/_Q_/g' \
-    -e "s/['\"]//g" | tr ';|&(){}' '\n\n\n    '
+nv_cut_lines() {
+  printf '%s\n' "$1" | sed -E -e 's/[0-9]*>&[0-9-]//g' | tr ';|&(){}' '\n\n\n    '
+}
+
+# THE WRITERS. A protected path reached through a name: a loop list, an assigned value, a `cd`,
+# `read` or `xargs` input. Names are expanded as the text binds them, and each writer's targets
+# are judged; a target is a write when it names a protected path or, after a `cd` into one, is
+# not an absolute or temporary path.
+NV_WRITERS='
+function bad(t) { return t ~ protected || (inside && t != "" && t !~ /^([\/~&-]|\$\{?TMP)/) }
+function expand(t,   out, name) {
+  while (match(t, /\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/)) {
+    name = substr(t, RSTART, RLENGTH); gsub(/[${}]/, "", name)
+    out = out substr(t, 1, RSTART - 1) (name in val ? val[name] : substr(t, RSTART, RLENGTH))
+    t = substr(t, RSTART + RLENGTH)
+  }
+  return out t
+}
+function segment(seg,   w, n, i, j, v, t, last, to, hit) {
+  t = seg
+  while (match(t, />[>|]?[ \t]*[^ \t<>]+/)) {
+    v = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH); sub(/^>[>|]?[ \t]*/, "", v)
+    if (bad(expand(v))) found = 1
+  }
+  gsub(/[0-9]*[<>]+[|]?[ \t]*[^ \t<>]*/, " ", seg)
+  n = split(seg, w, /[ \t]+/)
+  for (i = 1; i <= n; i++) w[i] = expand(w[i])
+  for (i = 1; i <= n; i++) {
+    v = w[i]; sub(/^.*\//, "", v)
+    if (w[i] ~ /^of=/ && seg ~ /(^|[ \t])dd[ \t]/) { if (bad(substr(w[i], 4))) found = 1 }
+    else if (w[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { j = index(w[i], "="); val[substr(w[i], 1, j - 1)] = substr(w[i], j + 1) }
+    else if (v == "for" && w[i+2] == "in") {
+      for (j = i + 3; j <= n; j++) if (!(w[i+1] in val) || w[j] ~ protected) val[w[i+1]] = w[j]
+      return
+    } else if (v == "read") { for (j = i + 1; j <= n; j++) if (w[j] !~ /^-/) val[w[j]] = source }
+    else if (v == "cd" || v == "pushd") {
+      for (j = i + 1; j <= n && w[j] ~ /^-/; j++) ;
+      if (w[j] ~ protected) inside = 1; else if (w[j] ~ /^[\/~$]/) inside = 0
+      return
+    } else if (v == "xargs") {
+      for (j = i + 1; j <= n; j++)
+        if (w[j] ~ /^(rm|mv|cp|ln|truncate|chmod|chown|tee|sponge|checkout|restore)$/ || (w[j] ~ /^-[^ ]*i/ && seg ~ /(sed|perl)/))
+          if (fed) found = 1
+    } else if (v ~ /^(rm|mv|truncate|chmod|chown|sponge|tee)$/ || (v ~ /^(sed|perl)$/ && seg ~ / -[^ ]*i/) || v ~ /^(checkout|restore)$/ && seg ~ /(^|[ \t])git[ \t]/) {
+      for (j = i + 1; j <= n; j++) if (w[j] !~ /^-/ && bad(w[j])) found = 1
+      return
+    } else if (v ~ /^(cp|ln|install|rsync)$/) {
+      last = ""; to = ""
+      for (j = i + 1; j <= n; j++) { if (w[j] == "-t") to = w[j+1]; if (w[j] != "" && w[j] !~ /^-/) last = w[j] }
+      if (bad(to != "" ? to : last)) found = 1
+      return
+    } else if ((v == "-o" || v == "--output") && seg ~ /(^|[ \t])curl[ \t]/) { if (bad(w[i+1])) found = 1 }
+    else if (v == "-delete") { for (j = 1; j < i; j++) if (w[j] !~ /^-/ && w[j] != "find" && (w[j] ~ protected || inside)) found = 1 }
+  }
+}
+function walk(text,   m, p, s, q, statement, part) {
+  split("", val); inside = 0
+  gsub(/>\|/, "> ", text); gsub(/[0-9]*>&[0-9-]/, "", text); gsub(/\|\|/, ";", text)
+  gsub(/[()]|\{[ \t]|[ \t]\}/, " ", text)
+  m = split(text, statement, /[;&\n]+/)
+  for (s = 1; s <= m; s++) {
+    p = split(statement[s], part, /\|/); fed = inside
+    for (q = 1; q <= p; q++) { segment(part[q]); if (part[q] ~ protected || inside) fed = 1 }
+  }
+}
+# Walked with each substitution as the value it stands for; what each one holds is walked too.
+{ text = text $0 "\n" }
+END {
+  if (match(text, protected)) source = substr(text, RSTART, RLENGTH)
+  # `walk` moves `RSTART` and every global: the match is kept apart.
+  while (match(text, /\$\([^()]*\)/)) {
+    head = substr(text, 1, RSTART - 1); tail = substr(text, RSTART + RLENGTH)
+    held = substr(text, RSTART + 2, RLENGTH - 3)
+    walk(held)
+    gsub(/[^A-Za-z0-9._\/~-]+/, "_", held)
+    text = head "$_" held "_" tail
+  }
+  walk(text)
+  exit !found
+}'
+# Whether the command writes a protected path through a name. With a script or a substitution in
+# it, it is also read with one level of quoting off, and two.
+nv_writes_through() {
+  local once="" twice="" text
+  if [ "$nv_gate" = 1 ]; then
+    once=$(nv_quotes peel "$1")
+    twice=$(nv_quotes peel "$once")
+    if [ "$twice" = "$once" ]; then twice=""; fi
+  fi
+  for text in "$1" "$once" "$twice"; do
+    [ -n "$text" ] || continue
+    if nv_quotes whole "$text" | LC_ALL=C awk -v protected="$PROTECTED" "$NV_WRITERS"; then return 0; fi
+  done
+  return 1
 }
 
 # Only segments some rule can match are judged, and a repeated one only once: this filter must
 # stay a superset of every rule below.
 NV_CANDIDATE="(npm|pnpm|bun|yarn)[[:space:]].*publish|${GH_ANY}|${GIT}(tag|push)([[:space:]]|\$)|\\\$.*[[:space:]](merge|director)([[:space:]]|\$)|HOME=.*merge|${PROTECTED}"
 [ "$nv_agent" = 0 ] || NV_CANDIDATE="$NV_CANDIDATE|navori(-rust)?[[:space:]]+(merge|director|worktree)"
+
+# THE CEILING: past 6 s, or past a size no stage reads in that time, it asks. It is checked
+# before each stage, since a stage cannot be stopped midway.
+NV_LIMIT=1200000
+nv_late() {
+  [ "$SECONDS" -ge 6 ] || [ "${1:-0}" -gt "$NV_LIMIT" ] || return 1
+  nv_hidden=0
+  nv_ask opaque "this command is too long to read in time"
+}
 
 # The segment rules over the text given. The 6 s ceiling starts after 20 segments, so a short
 # command keeps its verdict on a loaded machine.
@@ -764,11 +909,7 @@ nv_judge() {
   nv_segments=$(nv_split "$1" | grep -E -- "$NV_CANDIDATE" | awk '!seen[$0]++' || true)
 while IFS= read -r seg; do
   nv_read=$((nv_read + 1))
-  if [ "$nv_read" -gt 20 ] && [ "$SECONDS" -ge 6 ]; then
-    nv_hidden=0
-    nv_ask opaque "this command is too long to read in time"
-    break
-  fi
+  if [ "$nv_read" -gt 20 ] && nv_late; then break; fi
   seg=${seg#"${seg%%[![:space:]]*}"}
   seg=${seg%"${seg##*[![:space:]]}"}
   [ -n "$seg" ] || continue
@@ -861,15 +1002,6 @@ $nv_segments
 EOF
 }
 
-# One level of quoting taken off, as the shell does to a script.
-nv_peel() {
-  local a=$'\001' b=$'\002' d=$'\004'
-  tr '\n' '\003' <<<"$1" \
-    | sed -E -e "s/'\\\\''/${d}/g" -e "s/$TEXT/${a}&${b}/g" -e "s/${a}[\"']//g" -e "s/[\"']${b}//g" \
-      -e 's/\\(["\\$`])/\1/g' -e "s/${d}/'/g" \
-    | tr '\003' '\n'
-}
-
 # The text of every substitution closed on its line, its own quotes kept.
 nv_spans() {
   grep -oE -- "$SPAN" <<<"$1" | sed 's/^\$(//' | tr '`' ';' || true
@@ -882,12 +1014,12 @@ nv_spans() {
 # takes one level of quoting off that rest, as the shell does to a script. Then the command with
 # its quotes paired left to right across lines; and the command with each substitution
 # collapsed to `$`, or to the protected path it names, so what surrounds it keeps its shape.
-# `>|` and `>&` read as `>`.
+# A `\005` line parts the readings, so no quote pairs from one into the next. `>|` and `>&` read as `>`.
 nv_hidden_code() {
-  local a=$'\001' b=$'\002' n=$'\003' e=$'\005' open peeled code both joined spanned
+  local a=$'\001' b=$'\002' n=$'\003' e=$'\005' open peeled code both joined spanned again held _
   open=$(awk -v script="$SCRIPT" 'f { print; next } { t = $0; while (gsub(/\([^()]*\)/, "", t)) ; gsub(/`[^`]*`/, "", t)
     if ($0 ~ script || index(t, "$(") || index(t, "`")) { f = 1; print } }' <<<"$nv_joined")
-  peeled=$(nv_peel "$open")
+  peeled=$(nv_quotes peel "$open")
   code=$({
     nv_spans "$nv_joined"
     printf '%s\n' "$open" | tr '`' ';'
@@ -898,32 +1030,31 @@ nv_hidden_code() {
   joined=$(printf '%s\n' "$both" && tr '\n' '\003' <<<"$both")
   joined=$joined$'\n'$(nv_spans "$joined")
   {
-    # Folded apart from the other readings: an odd quote in one must not pair into the next.
-    nv_fold "$peeled"
-    printf '%s\n' "$e" "$code" "$peeled"
+    printf '%s\n' "$code" "$e" "$peeled" "$e"
     nv_spans "$both"
-    printf '%s\n' "$e"
-    # What a substitution that spans lines holds, its quoted strings folded; then one more level
-    # of quoting off, for a script inside a script.
+    # What a substitution that spans lines, or holds a quoted one, holds.
+    spanned=""
     case "$nv_joined" in
-      *$'\n'*)
-        spanned=$(nv_spans "$(tr '\n' '\003' <<<"$both")" | grep -F -- "$n" \
+      *$'\n'* | *'"$('*)
+        spanned=$(nv_spans "$(tr '\n' '\003' <<<"$both")" | grep -F -e "$n" -e '"$(' \
           | awk -v e="$e" '{ print; print e }' | tr '\003' '\n') || true
-        nv_fold "$spanned"
-        printf '%s\n' "$e"
-        nv_fold "$(nv_peel "$peeled"$'\n'"$e"$'\n'"$spanned")"
-        printf '%s\n' "$e"
         ;;
     esac
+    printf '%s\n' "$e" "$spanned" "$e"
+    # A script inside a script: more levels of quoting off while they change it, three at most.
+    held=$peeled$'\n'$e$'\n'$spanned
+    for _ in 1 2 3; do
+      again=$(nv_quotes peel "$held")
+      [ "$again" != "$held" ] || break
+      printf '%s\n' "$again" "$e"
+      held=$again
+    done
     # `git -C $(pwd) push` with its quotes gone, and `push "$(a 'b(c)')"` with them.
     sed -E -e "s/$SPAN/\$/g" <<<"$joined"$'\n'"$code" | tr '\003' '\n'
     # `rm "$(ls <protected>)"` writes the path it names.
     sed -E -e "s/$SPAN/${a}&${b}/g" \
       -e "s#${a}[^${b}]*([^'\"();|&<>[:space:]]*${PROTECTED}[^'\"();|&<>[:space:]]*)[^${b}]*${b}#\\1#g" \
       -e "s/[${a}${b}]//g" <<<"$joined" | tr '\003' '\n'
-    tr '\n' '\003' <<<"$nv_joined" \
-      | sed -E -e "s/$TEXT/${a}&${b}/g" -e "s/${a}.([^${b}${n}[:space:]]*).${b}/\\1/g" -e "s/${a}[^${b}]*${b}/_Q_/g" \
-      | tr '\003' '\n'
   } | sed -E -e 's/>\|/> /g' -e 's/>&([^0-9-])/> \1/g'
 }
 
@@ -934,38 +1065,40 @@ nv_too_deep() {
     | grep -Eq '\$\([^()]*[()]'
 }
 
-nv_flat=$(printf '%s' "$cmd" | tr '\n' ' ')
+# Not a `${cmd//...}` expansion: bash 3.2 takes seconds over a long one.
+nv_joined=$(awk 'NR > 1 { if (sub(/\\$/, " ", held)) printf "%s", held; else print held }
+  { held = $0 } END { printf "%s", held }' <<<"$cmd")
+nv_flat=$(printf '%s' "$nv_joined" | tr '\n' ' ')
 nv_gate=0
 if G "$nv_flat" "$OPAQUE"; then nv_gate=1; fi
 nv_cut=0
 # Also with one level of quoting undone, as a `sh -c` or `eval` script carries it.
-nv_unescaped=$(sed -E -e "s/'\\\\''/'/g" -e 's/\\(["\\$`])/\1/g' <<<"${cmd//$'\\\n'/ }")
-if G "${cmd//$'\\\n'/ }" "$QUOTE_CUT" || G "$nv_unescaped" "$QUOTE_CUT"; then nv_cut=1; fi
+nv_unescaped=$(sed -E -e "s/'\\\\''/'/g" -e 's/\\(["\\$`])/\1/g' <<<"$nv_joined")
+if G "$nv_joined" "$QUOTE_CUT" || G "$nv_unescaped" "$QUOTE_CUT"; then nv_cut=1; fi
 if G "$nv_flat" "$GRAPHQL_MERGE" && G "$nv_flat" "$GH_API"; then
   nv_ask graphql-merge "a GraphQL merge mutation needs confirmation"
 fi
 nv_judge "$cmd"
 
-if [ "$nv_gate" = 1 ] && [ -z "$nv_first_rule" ]; then
-  nv_joined=${cmd//$'\\\n'/ }
+if [ "$nv_gate" = 1 ] && [ -z "$nv_first_rule" ] && ! nv_late "${#cmd}"; then
   nv_hidden=1
   nv_code=$(nv_hidden_code)
-  nv_judge "$nv_code"
+  nv_late "${#nv_code}" || nv_judge "$nv_code"
   # Code nested past what is read is doubt when an action shows.
   if nv_too_deep "$nv_flat" && { G "$nv_flat" "$DOUBT|$DOUBT_GH" || { G "$nv_flat" "$PROTECTED" && G "$(tr '()' '  ' <<<"$nv_flat")" "$WRITE_VERB|$DOUBT_TARGET"; }; }; then
     nv_ask opaque "$NV_OPAQUE"
   fi
   # A script that is an expansion, and a GraphQL merge behind a quote.
   if G "$nv_joined" "${SCRIPT}\"?(\\\$|\`)" || G "$nv_code" "${SCRIPT}(\\\$|\`)" \
-    || { G "$nv_flat" "$GRAPHQL_MERGE" && G "$(nv_split "$nv_code")" "$GH_API"; }; then
+    || { G "$nv_flat" "$GRAPHQL_MERGE" && ! nv_late "${#nv_code}" && G "$(nv_split "$nv_code")" "$GH_API"; }; then
     nv_ask opaque "$NV_OPAQUE"
   fi
   nv_hidden=0
 fi
 
-# A protected path reached through a loop, a `cd`, a variable or `xargs`.
-if [ -z "$nv_first_rule" ] && G "$nv_flat" "$PROTECTED" \
-  && G "$(nv_fold "${cmd//$'\\\n'/ }" 1 | tr -d "'\"\\\\" | tr '\n' ';')" "$INDIRECT"; then
+# A protected path reached through a name. The gate is wide: a path may be put together.
+if [ -z "$nv_first_rule" ] && G "$nv_flat" '\.claude|\.navori|navori\.config|flight-rules' && ! nv_late "${#cmd}" \
+  && nv_writes_through "$cmd"; then
   nv_ask protected-write "a shell write to flight rules, project config, Claude settings, hooks or the consent store needs confirmation"
 fi
 
@@ -974,10 +1107,7 @@ nv_forced=$(printf '%s' "$cmd" | sed -E -e 's/>\|/> /g' -e 's/>&([^0-9-])/> \1/g
 if [ -z "$nv_first_rule" ] && [ "$nv_forced" != "$cmd" ]; then
   while IFS= read -r seg; do
     nv_read=$((nv_read + 1))
-    if [ "$nv_read" -gt 20 ] && [ "$SECONDS" -ge 6 ]; then
-      nv_ask opaque "this command is too long to read in time"
-      break
-    fi
+    if [ "$nv_read" -gt 20 ] && nv_late; then break; fi
     if [ -n "$seg" ] && nv_writes_protected; then
       nv_ask protected-write "a shell write to flight rules, project config, Claude settings, hooks or the consent store needs confirmation"
     fi
@@ -985,6 +1115,9 @@ if [ -z "$nv_first_rule" ] && [ "$nv_forced" != "$cmd" ]; then
 $(nv_split "$nv_forced" | grep -E -- "$PROTECTED" | awk '!seen[$0]++' || true)
 EOF
 fi
+
+# A long command that the last readings took past the ceiling.
+[ -n "$nv_first_rule" ] || [ "${#cmd}" -le 8000 ] || ! nv_late || true
 
 if [ -n "$nv_first_rule" ]; then
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[navori] autonomy-guard (rule %s): %s. Confirm before it runs."}}\n' "$nv_first_rule" "$nv_first_text"

@@ -462,6 +462,14 @@ fn expect_all(want: (&str, &str), commands: &[&str]) {
     }
 }
 
+/// Each command asks, under whichever rule reads it first.
+fn expect_asks(commands: &[&str]) {
+    for cmd in commands {
+        let got = run(cmd, false, &repo("feature"));
+        assert!(matches!(got, Some(("ask", _))), "{cmd:?}: {got:?}");
+    }
+}
+
 #[test]
 fn hidden_code_the_rules_would_stop_asks_opaque() {
     expect_all(
@@ -525,36 +533,30 @@ fn a_substitution_inside_a_visible_action_still_asks() {
 
 #[test]
 fn a_quoted_substitution_with_parentheses_keeps_what_surrounds_it() {
-    expect_all(
-        ("ask", "opaque"),
-        &[
-            r#"git push origin "$(jq -r 'first(.[].branch)' x.json)""#,
-            r#"git push origin "$(jq -r '.[] | select(.open) | .branch' x.json)""#,
-            r#"git push origin "HEAD:$(jq -r 'first(.[].branch)' x.json)""#,
-            r#"cp a "$(jq -r 'first(.[].dir)' x)/.claude/hooks/a.sh""#,
-            r#"echo a > "$(jq -r 'first(.[].dir)' x)/.claude/settings.json""#,
-        ],
-    );
+    expect_asks(&[
+        r#"git push origin "$(jq -r 'first(.[].branch)' x.json)""#,
+        r#"git push origin "$(jq -r '.[] | select(.open) | .branch' x.json)""#,
+        r#"git push origin "HEAD:$(jq -r 'first(.[].branch)' x.json)""#,
+        r#"cp a "$(jq -r 'first(.[].dir)' x)/.claude/hooks/a.sh""#,
+        r#"echo a > "$(jq -r 'first(.[].dir)' x)/.claude/settings.json""#,
+    ]);
 }
 
 #[test]
 fn a_substitution_that_names_a_protected_path_is_a_write_target() {
-    expect_all(
-        ("ask", "opaque"),
-        &[
-            r#"rm -f "$(ls .claude/hooks/x.bak)""#,
-            r#"sed -i '' 's/a/b/' "$(git ls-files .claude/hooks)""#,
-            r#"echo a > "$(realpath navori.config.json)""#,
-            r#"echo a | tee "$(realpath navori.config.json)""#,
-            r#"chmod +x "$(ls .claude/hooks/x.sh)""#,
-            r#"rm "$(ls -t .claude/hooks/*.bak | head -1)""#,
-            r#"mv "$(find .claude/hooks -name x.sh)" /tmp"#,
-            "sed -i '' 's/a/b/' $(\n  git ls-files | grep .claude/hooks\n)",
-            r#"bash -c 'rm "$(ls .claude/hooks/x.bak)"'"#,
-            r#"echo x > "$(echo .claude/settings.json)""#,
-            r#"out="$(sed -i '' 's/a/b/' $(git ls-files | grep .claude/hooks))""#,
-        ],
-    );
+    expect_asks(&[
+        r#"rm -f "$(ls .claude/hooks/x.bak)""#,
+        r#"sed -i '' 's/a/b/' "$(git ls-files .claude/hooks)""#,
+        r#"echo a > "$(realpath navori.config.json)""#,
+        r#"echo a | tee "$(realpath navori.config.json)""#,
+        r#"chmod +x "$(ls .claude/hooks/x.sh)""#,
+        r#"rm "$(ls -t .claude/hooks/*.bak | head -1)""#,
+        r#"mv "$(find .claude/hooks -name x.sh)" /tmp"#,
+        "sed -i '' 's/a/b/' $(\n  git ls-files | grep .claude/hooks\n)",
+        r#"bash -c 'rm "$(ls .claude/hooks/x.bak)"'"#,
+        r#"echo x > "$(echo .claude/settings.json)""#,
+        r#"out="$(sed -i '' 's/a/b/' $(git ls-files | grep .claude/hooks))""#,
+    ]);
 }
 
 #[test]
@@ -589,13 +591,10 @@ fn a_separator_inside_a_quoted_word_is_data() {
 
 #[test]
 fn nesting_deeper_than_the_guard_reads_asks_next_to_an_action() {
-    expect_all(
-        ("ask", "opaque"),
-        &[
-            r#"x="$(gh pr merge 1 $(a $(b $(c $(d $(e))))))""#,
-            r#"echo x > "$(a $(b $(c $(d .claude/hooks/x))))""#,
-        ],
-    );
+    expect_asks(&[
+        r#"x="$(gh pr merge 1 $(a $(b $(c $(d $(e))))))""#,
+        r#"echo x > "$(a $(b $(c $(d .claude/hooks/x))))""#,
+    ]);
     for cmd in [
         r#"x="$(echo git $(a $(b $(c $(d $(e))))))""#,
         r#"cat .claude/hooks/x.sh 2>/dev/null; x="$(a $(b $(c $(d $(e)))))""#,
@@ -668,8 +667,9 @@ fn every_wrapper_of_a_call_with_a_multi_line_argument_stops()
     #[cfg(unix)]
     {
         let dir = fixture_repo()?;
-        for cmd in commands.iter().step_by(SHELL_STRIDE) {
-            assert!(asks_or_denies(&run_shell(&dir, cmd, false)?), "{cmd:?}");
+        for (at, cmd) in commands.iter().step_by(SHELL_STRIDE).enumerate() {
+            let out = run_shell(SHELLS[at % 2], &dir, cmd, false)?;
+            assert!(asks_or_denies(&out), "{cmd:?}");
         }
     }
     Ok(())
@@ -876,6 +876,7 @@ fn a_gh_api_write_is_told_by_any_pull_id_and_attached_flags() {
 /// Runs the rendered shell hook with `cmd` on stdin, from `dir`.
 #[cfg(unix)]
 fn run_shell(
+    shell: &str,
     dir: &std::path::Path,
     cmd: &str,
     agent: bool,
@@ -891,7 +892,7 @@ fn run_shell(
     if agent {
         payload["agent_id"] = "a1".into();
     }
-    let mut child = Command::new("bash")
+    let mut child = Command::new(shell)
         .arg(hook)
         .current_dir(dir)
         .env_remove("CLAUDE_PROJECT_DIR")
@@ -942,6 +943,7 @@ fn long_commands_end_in_time_in_the_shell_lane() -> Result<(), Box<dyn std::erro
     ] {
         let started = Instant::now();
         let out = run_shell(
+            "/bin/bash",
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
             &cmd,
             false,
@@ -1235,7 +1237,21 @@ fn unusual_whitespace_around_push_takes_the_implicit_destination() {
 }
 
 #[cfg(unix)]
-const SHELL_STRIDE: usize = 5;
+const SHELL_STRIDE: usize = 7;
+#[cfg(unix)]
+const SHELLS: [&str; 2] = ["/bin/bash", "zsh"];
+
+/// Quoted text a shell reads as data, to stand before a command: blanks, separators, a line
+/// break, an apostrophe inside double quotes, redirect characters and `#`.
+#[cfg(unix)]
+const QUOTED: [&str; 6] = [
+    "'a b'",
+    "'a;b && c|d'",
+    "'a\nb'",
+    "\"it's\"",
+    "'a > b <c'",
+    "'# no comment'",
+];
 
 #[cfg(unix)]
 fn asks_or_denies(out: &std::process::Output) -> bool {
@@ -1306,31 +1322,39 @@ fn every_stopped_corpus_command_stays_stopped_when_wrapped()
         if cmd == limit || !stopped.contains(&(cmd, *agent)) {
             continue;
         }
-        // What a shape adds can change the command itself (a push reads it as a refspec): those
-        // two count only when the unwrapped form is stopped too.
-        let extended = [
-            (
-                format!("{cmd} --body \"a\nb\""),
-                format!("out=\"$({cmd} --body \"a\nb\")\""),
-            ),
-            (
-                format!("{cmd} <<'EOF'\nbody\nEOF\n"),
-                format!("x=\"$({cmd} <<'EOF'\nbody\nEOF\n)\""),
-            ),
-        ]
-        .into_iter()
-        .filter(|(plain, _)| run(plain, *agent, &host).is_some())
-        .map(|(_, wrapped)| wrapped);
-        for wrapped in extended.chain([
-            format!("out=\"$({cmd})\""),
+        // A trailing comment would swallow the closing parenthesis.
+        let end = if cmd.contains('#') { "\n" } else { "" };
+        for wrapped in [
+            format!("out=\"$({cmd}{end})\""),
             format!("bash -c '{}'", single(cmd)),
             format!("bash -ce \"{}\"", double(cmd)),
             format!("bash -c 'cd '\"$D\"' && {}'", single(cmd)),
             format!("eval \"{}\"", double(cmd)),
-            format!("if x; then y=$({cmd}); fi"),
+            format!("if x; then y=$({cmd}{end}); fi"),
             format!("y=$(\n{cmd}\n)"),
-        ]) {
+        ] {
             cases.push((wrapped, cmd, *agent));
+        }
+        // Quoted data beside the command, in a wrapper, with or without a continued line: all
+        // three rotate over the commands, two quoted kinds each. Then a trailing comment.
+        let turn = cases.len() / 7;
+        for kind in [turn % 6, (turn + 3) % 6] {
+            let quoted = QUOTED[kind];
+            let line = if (turn + kind).is_multiple_of(2) {
+                cmd.replacen(' ', " \\\n  ", 1)
+            } else {
+                cmd.clone()
+            };
+            let body = format!("echo {quoted}; {line}");
+            let wrapped = match (turn + kind) % 3 {
+                0 => body,
+                1 => format!("x=\"$({body}{end})\""),
+                _ => format!("bash -c '{}'", single(&body)),
+            };
+            cases.push((wrapped, cmd, *agent));
+        }
+        if !cmd.contains("<<") {
+            cases.push((format!("{cmd}  # it's done; ok"), cmd, *agent));
         }
     }
     assert!(cases.len() > 900, "{}", cases.len());
@@ -1338,7 +1362,8 @@ fn every_stopped_corpus_command_stays_stopped_when_wrapped()
     let next = AtomicUsize::new(0);
     let passed = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        for _ in 0..4 {
+        let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+        for _ in 0..workers.min(8) {
             scope.spawn(|| {
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
@@ -1349,8 +1374,9 @@ fn every_stopped_corpus_command_stays_stopped_when_wrapped()
                     if run(cmd, *agent, &host).is_none() {
                         lanes.push("native");
                     }
+                    let shell = SHELLS[index / SHELL_STRIDE % 2];
                     let shell_stops = |cmd: &str| {
-                        run_shell(&temp, cmd, *agent).is_ok_and(|out| asks_or_denies(&out))
+                        run_shell(shell, &temp, cmd, *agent).is_ok_and(|out| asks_or_denies(&out))
                     };
                     // The cheap gate passes a command with no guarded word, wrapped or not.
                     if index.is_multiple_of(SHELL_STRIDE) && !shell_stops(cmd) && shell_stops(bare)
