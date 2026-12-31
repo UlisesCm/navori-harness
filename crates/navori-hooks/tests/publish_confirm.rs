@@ -79,6 +79,10 @@ impl DraftHost for ToolHost {
 }
 
 impl pr_publisher_confirm::Host for ToolHost {
+    fn current_branch(&self, _dir: Option<&str>) -> Option<String> {
+        None
+    }
+
     fn on_path(&self, name: &str) -> bool {
         Command::new("/bin/sh")
             .args(["-c", "command -v \"$1\" >/dev/null", "probe", name])
@@ -234,6 +238,10 @@ impl DraftHost for GateHost {
 }
 
 impl pr_publisher_confirm::Host for GateHost {
+    fn current_branch(&self, _dir: Option<&str>) -> Option<String> {
+        None
+    }
+
     fn on_path(&self, name: &str) -> bool {
         ToolHost.on_path(name)
     }
@@ -297,8 +305,12 @@ fn claude_asks_or_passes_by_the_full_gate_green() -> TestResult {
             let text = String::from_utf8(out.stdout)?;
             assert_eq!(out.verdict, Verdict::Permit, "{mode}");
             assert!(text.contains(r#""permissionDecision":"ask""#), "{text}");
-            assert!(text.contains("navori gate full"), "{text}");
-            assert!(!text.contains("publisher"), "{text}");
+            let names = if agent {
+                "subagent"
+            } else {
+                "navori gate full"
+            };
+            assert!(text.contains(names), "{text}");
         }
     }
     // A mode that cannot show the prompt never lets a missing green through.
@@ -307,7 +319,12 @@ fn claude_asks_or_passes_by_the_full_gate_green() -> TestResult {
             let out = run(green, mode, agent)?;
             assert_eq!(out.verdict, Verdict::Block, "{mode:?}");
             assert!(out.stdout.is_empty());
-            assert!(String::from_utf8(out.stderr)?.contains("navori gate full"));
+            let names = if agent {
+                "subagent"
+            } else {
+                "navori gate full"
+            };
+            assert!(String::from_utf8(out.stderr)?.contains(names));
         }
     }
     // A green still passes in those modes (the main session never needed a prompt).
@@ -353,10 +370,7 @@ fn claude_asks_on_an_explicit_head_even_with_a_green() -> TestResult {
             "{command}: {text}"
         );
     }
-    for command in [
-        "gh pr create --title x",
-        "gh pr create --headers-ok --title x",
-    ] {
+    for command in ["gh pr create --title x", "gh pr create --title headers"] {
         let out = run(command)?;
         assert!(out.stdout.is_empty(), "{command}");
     }
@@ -589,8 +603,10 @@ fn the_sed_lane_fails_safe_like_the_native_hooks() -> TestResult {
     let pr = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
     let comment_rendered =
         comment_draft_confirm::Rendered::from_script(&expanded("comment-draft-confirm.sh")?)?;
-    let pr_rendered =
-        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    // Same rendered facts in both lanes: the reasons name the PR target.
+    let pr_rendered = pr_publisher_confirm::Rendered::from_script(&fs::read_to_string(
+        repo().join(".claude/hooks/pr-publisher-confirm.sh"),
+    )?)?;
     let mut mismatches = Vec::new();
     for (hook_dir, engine) in [
         (".claude/hooks", Engine::Claude),
@@ -745,12 +761,16 @@ impl DraftHost for Greens {
 }
 
 impl pr_publisher_confirm::Host for Greens {
+    fn current_branch(&self, _dir: Option<&str>) -> Option<String> {
+        Some("feat/x".to_owned())
+    }
+
     fn on_path(&self, name: &str) -> bool {
         ToolHost.on_path(name)
     }
 
-    fn worktree_dir(&self, _path: &str) -> Option<String> {
-        None
+    fn worktree_dir(&self, path: &str) -> Option<String> {
+        matches!(path, "/wt/ok" | "/wt/o k").then(|| "/canon/wt".to_owned())
     }
 
     fn full_green(&self, _dir: Option<&str>) -> bool {
@@ -807,12 +827,17 @@ fn verdict_rendered(
     let command = command
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
-        .replace('\n', "\\n");
+        .replace('\n', "\\n")
+        .replace('\u{1}', "\\u0001")
+        .replace('\u{2}', "\\u0002")
+        .replace('\r', "\\r");
     let payload = format!(
         r#"{{"permission_mode":"default",{agent}"tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
     );
     let out = pr_publisher_confirm::evaluate(payload.as_bytes(), &context, greens)?;
+    // A return has an empty stdout too: it must not read as a pass.
     Ok(match out.verdict {
+        Verdict::Block if String::from_utf8_lossy(&out.stderr).contains("Nothing ran") => "return",
         Verdict::Block => "block",
         _ if String::from_utf8_lossy(&out.stdout).contains(r#""permissionDecision":"ask""#) => {
             "ask"
@@ -841,7 +866,6 @@ fn a_draft_into_the_pr_target_passes_on_the_fast_green() -> TestResult {
             "gh pr create --draft -Bdev",
             "git push -u origin HEAD && gh pr create --draft --base dev --title x",
             "git push -u origin HEAD 2>&1 | tail -3 && gh pr create --draft --base dev",
-            "gh pr create --draft --base dev --title \"t\" --body \"$(cat <<'EOF'\nbody -d --repo o/r\nEOF\n)\"",
         ] {
             assert_eq!(
                 verdict(delivery, command, false, &FAST)?,
@@ -895,7 +919,7 @@ fn every_other_gh_pr_create_still_asks() -> TestResult {
         "gh pr create -df",
         "env X=1 gh pr create --draft && gh pr create --draft",
     ] {
-        assert_eq!(verdict("pr", command, false, &FAST)?, "ask", "{command}");
+        assert_ne!(verdict("pr", command, false, &FAST)?, "allow", "{command}");
     }
     let ok = "gh pr create --draft --base dev --title x";
     assert_eq!(verdict("pr", ok, false, &FAST)?, "allow");
@@ -926,7 +950,7 @@ fn every_other_gh_pr_create_still_asks() -> TestResult {
     );
     assert_eq!(
         verdict("pr", "gh pr create --title x", false, &FAST)?,
-        "ask"
+        "return"
     );
     Ok(())
 }
@@ -945,6 +969,10 @@ impl DraftHost for WorktreeHost {
 }
 
 impl pr_publisher_confirm::Host for WorktreeHost {
+    fn current_branch(&self, _dir: Option<&str>) -> Option<String> {
+        None
+    }
+
     fn on_path(&self, name: &str) -> bool {
         ToolHost.on_path(name)
     }
@@ -979,7 +1007,11 @@ fn a_leading_cd_to_a_worktree_of_this_repo_passes_and_probes_there() -> TestResu
         "cd /wt/ok&& gh pr create --draft --base dev",
         "cd /wt/ok && gh pr ready",
         "cd /wt/ok && git push -u origin HEAD && gh pr create --draft --base dev",
-        "cd /wt/ok && gh pr create --title x",
+        "cd /wt/ok && gh pr create --base dev --title x",
+        "cd \"/wt/ok\" && gh pr create --draft --base dev",
+        "cd '/wt/ok' && gh pr create --draft --base dev",
+        "cd /wt/ok; gh pr create --draft --base dev",
+        "cd /wt/ok\ngh pr create --draft --base dev",
     ] {
         assert_eq!(run(command, false)?, "allow", "{command}");
         assert_eq!(run(command, true)?, "ask", "subagent: {command}");
@@ -989,13 +1021,10 @@ fn a_leading_cd_to_a_worktree_of_this_repo_passes_and_probes_there() -> TestResu
         "cd wt/ok && gh pr create --draft --base dev",
         "cd ./wt/ok && gh pr create --draft --base dev",
         "cd /wt/ok/../ok && gh pr create --draft --base dev",
-        "cd \"/wt/ok\" && gh pr create --draft --base dev",
-        "cd '/wt/ok' && gh pr create --draft --base dev",
         "cd $HOME && gh pr create --draft --base dev",
         "cd ~/wt && gh pr create --draft --base dev",
         "cd /wt/ok\\ x && gh pr create --draft --base dev",
         "cd - && gh pr create --draft --base dev",
-        "cd /wt/ok; gh pr create --draft --base dev",
         "cd /wt/ok || gh pr create --draft --base dev",
         "git status && cd /wt/ok && gh pr create --draft --base dev",
         "cd /wt/ok && cd /wt/ok && gh pr create --draft --base dev",
@@ -1016,7 +1045,7 @@ fn a_leading_cd_to_a_worktree_of_this_repo_passes_and_probes_there() -> TestResu
         assert_eq!(verdict("pr", command, false, &full)?, "ask", "{command}");
     }
     assert_eq!(
-        verdict("pr", "gh pr create --title x", false, &full)?,
+        verdict("pr", "gh pr create --base dev --title x", false, &full)?,
         "allow"
     );
     Ok(())
@@ -1056,7 +1085,7 @@ fn only_allowed_companion_segments_keep_the_no_dialog_branches() -> TestResult {
         "git -C ../o add . && gh pr ready",
         "echo x && gh pr ready",
     ] {
-        assert_eq!(verdict("pr", command, false, &FAST)?, "ask", "{command}");
+        assert_ne!(verdict("pr", command, false, &FAST)?, "allow", "{command}");
     }
     Ok(())
 }
@@ -1094,7 +1123,7 @@ fn a_read_only_pr_view_is_a_companion_but_web_and_repo_forms_ask() -> TestResult
         "gh pr create --draft --base dev --title x && gh pr view --web",
         "gh pr ready && gh pr merge 1",
     ] {
-        assert_eq!(verdict("pr", command, false, &FAST)?, "ask", "{command}");
+        assert_ne!(verdict("pr", command, false, &FAST)?, "allow", "{command}");
     }
     Ok(())
 }
@@ -1103,23 +1132,8 @@ fn a_read_only_pr_view_is_a_companion_but_web_and_repo_forms_ask() -> TestResult
 // base asks too. The facts are read from the rendered script.
 #[test]
 fn the_pr_target_comes_from_the_rendered_script() -> TestResult {
-    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
     let run = |rendered: pr_publisher_confirm::Rendered, command: &str| {
-        let context = pr_publisher_confirm::Context {
-            engine: Engine::Claude,
-            profile: Profile::default(),
-            capture: CaptureContext {
-                shell: ShellDialect::Bash5,
-                script: &script,
-                input_line: 0,
-            },
-            rendered,
-        };
-        let payload = format!(
-            r#"{{"permission_mode":"default","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
-        );
-        pr_publisher_confirm::evaluate(payload.as_bytes(), &context, &FAST)
-            .map(|out| out.stdout.is_empty())
+        verdict_rendered(rendered, command, false, &FAST).map(|got| got == "allow")
     };
     let release = rendered_for("pr", "release/1.x")?;
     assert!(run(
@@ -1189,9 +1203,9 @@ fn ready_and_edit_pass_only_when_they_retarget_nothing() -> TestResult {
         "gh pr edit 12 --title x && gh pr create --draft --base dev",
         "gh pr ready && gh pr edit --base main",
     ] {
-        assert_eq!(
+        assert_ne!(
             verdict("pr", command, false, &no_greens())?,
-            "ask",
+            "allow",
             "{command}"
         );
     }
@@ -1239,7 +1253,7 @@ fn an_absent_delivery_renders_exactly_like_a_declared_pr() -> TestResult {
     let commands = [
         ("gh pr create --draft --base dev --title x", "allow"),
         ("gh pr create --base dev --title x", "ask"),
-        ("gh pr create --draft", "ask"),
+        ("gh pr create --draft", "return"),
         ("gh pr ready 12", "allow"),
         ("gh pr edit 12 --body-file /tmp/b", "allow"),
         ("gh pr edit 12 --base main", "ask"),
@@ -1286,4 +1300,535 @@ fn a_numeric_delivery_makes_a_draft_create_ask() -> TestResult {
     let create = "gh pr create --draft --base dev --title x";
     assert_eq!(verdict_rendered(rendered, create, false, &FAST)?, "ask");
     Ok(())
+}
+
+// --- pr-publisher-formas: pass, ask, return ---------------------------------
+
+const T: &str = "--title x --body-file b.md";
+const D: &str = "gh pr create --draft --base dev --title x --body-file b.md";
+const GREEN: Greens = Greens {
+    full: true,
+    fast: true,
+};
+
+/// Verdict at delivery `merge`, target `dev`, from the main session.
+fn at(command: &str, greens: &Greens) -> Result<&'static str, Box<dyn Error>> {
+    verdict("merge", command, false, greens)
+}
+
+/// Every command answers `want` with the three gate states.
+fn every_gate(want: &str, commands: &[String]) -> TestResult {
+    for command in commands {
+        for greens in [&GREEN, &FAST, &no_greens()] {
+            assert_eq!(
+                at(command, greens)?,
+                want,
+                "full={} fast={}: {command:?}",
+                greens.full,
+                greens.fast
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_destination_in_a_chain_asks_the_person() -> TestResult {
+    every_gate(
+        "ask",
+        &[
+            "cd ../other && gh pr ready".to_owned(),
+            "GH_REPO=org/other gh pr edit 12 --title x".to_owned(),
+            format!("export GH_REPO=o/r && {D}"),
+            "gh pr ready 5 -R other/repo && echo ok".to_owned(),
+            format!("git fetch origin && gh pr create --base main --head dev {T}"),
+            format!("gh pr create -R other/repo --base main {T} && echo ok"),
+            format!("pushd /x && {D}"),
+            format!("cd /x; {D}"),
+            format!("echo ok && gh pr create --draft --base dev \"-R\" o/r {T}"),
+            "echo ok; gh pr create $OPTS --base dev".to_owned(),
+            format!("echo ok; gh pr create --base $B {T}"),
+            format!("source ./e.sh && {D}"),
+            format!(". ./e.sh; {D}"),
+            format!("echo ok; gh pr create --draft --base dev --head me:x {T}"),
+            format!("echo ok; gh pr create --draft --base dev --head other {T}"),
+            "echo ok; gh pr edit 5 --base main".to_owned(),
+            "echo ok; gh pr edit 5 --add-label l".to_owned(),
+            "echo ok; gh pr ready https://github.com/o/r/pull/5".to_owned(),
+            format!("for b in a b; do gh pr create --base dev --head $b --fill; done; {D}"),
+            format!("(cd ../x && {D})"),
+            format!("eval \"$X\"; {D}"),
+            "gh pr create --title x -R o/r && echo ok".to_owned(),
+            format!("S=1; gh pr create -B main {T}"),
+            format!("S=1; gh pr create --base develop {T}"),
+            "gh pr create --draft --base develop --title x".to_owned(),
+            "S=1; gh pr create --base=main --title x".to_owned(),
+            "cd /tmp/x && git commit -m \"x; gh pr create notes\"".to_owned(),
+        ],
+    )
+}
+
+#[test]
+fn quoted_flags_and_unknown_forms_ask() -> TestResult {
+    every_gate(
+        "ask",
+        &[
+            format!("gh pr create --draft --base dev \"-R\" other/repo {T}"),
+            format!("gh pr create --draft --base dev '--repo=other/repo' {T}"),
+            format!("gh pr create --draft --base dev --re\"po\" other/repo {T}"),
+            format!("gh pr create --draft --base dev \"--base=main\" {T}"),
+            format!("gh pr create --draft --base dev \"--base\" main {T}"),
+            format!("gh pr create --draft --base dev \"--head=me:x\" {T}"),
+            format!("gh pr create --draft --base dev -\"R\" o/r {T}"),
+            format!("gh pr create --draft {T} # --base dev"),
+            "gh pr ready 5 \"-R\" other/repo".to_owned(),
+            format!("gh pr create -R o/r --base dev {T}"),
+            format!("gh pr create --draft --base dev -Ro/r {T}"),
+            "gh pr create --draft --base dev -dH other".to_owned(),
+            format!("gh pr create --base main {T}"),
+            format!("gh pr create --draft --base \"main\" {T}"),
+            "gh pr ready 5 --undo".to_owned(),
+            "gh pr edit 5 --add-reviewer z".to_owned(),
+        ],
+    )
+}
+
+#[test]
+fn readable_commands_into_the_target_pass() -> TestResult {
+    for command in [
+        format!("{D} --label l --reviewer r"),
+        "gh pr create --draft --base dev --title \"fix: -R flag, --base main and cd\" --body-file \"/a b/x.md\"".to_owned(),
+        format!("{D} 2>&1 | tail -3"),
+        format!("{D} > out.txt"),
+        format!("{D} 2>/dev/null"),
+        "gh pr edit 5 --title \"a: b\" --body-file b.md".to_owned(),
+        "gh pr create --draft --base 'dev' --title 'use `x` \"y\"' --body-file b.md".to_owned(),
+        format!("git push -u origin HEAD && {D}"),
+        "gh pr create --draft --base dev \\\n  --title x --body-file b.md".to_owned(),
+        format!("cd \"/wt/o k\" && {D}"),
+        format!("cd \"/wt/o k\"; {D}"),
+        format!("cd \"/wt/o k\"\n{D}"),
+        "cd \"/wt/o k\" && gh pr ready 5".to_owned(),
+        format!("cd '/wt/o k' && {D}"),
+    ] {
+        for greens in [&GREEN, &FAST] {
+            assert_eq!(at(&command, greens)?, "allow", "{command:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn special_cd_paths_ask() -> TestResult {
+    every_gate(
+        "ask",
+        &["é", "o (x)", "o & y", "o'q", "o~1", "o:1", "o#1"]
+            .map(|name| format!("cd \"/wt/{name}\" && {D}")),
+    )
+}
+
+/// Text that only mentions `gh pr` behaves as before: a create passes on the full green only.
+#[test]
+fn text_only_mentions_behave_as_before() -> TestResult {
+    for command in [
+        "git commit -m \"fix: x; gh pr create notes\"",
+        "cat > notes.md <<'EOF'\ngh pr create --draft\nEOF",
+        "cat > notes.md <<'EOF'\ngh pr create -R o/r --base main\nit's\nEOF",
+        "git commit -m \"docs: a; gh pr create -R o/r\"",
+        "git commit -m \"say \\\"x\\\" y\n; gh pr create x\"",
+    ] {
+        assert_eq!(at(command, &GREEN)?, "allow", "{command:?}");
+        assert_eq!(at(command, &FAST)?, "ask", "{command:?}");
+        assert_eq!(at(command, &no_greens())?, "ask", "{command:?}");
+    }
+    every_gate(
+        "ask",
+        &[
+            "echo \"run: git push && gh pr ready 5\"".to_owned(),
+            "python3 - <<'EOF'\nprint('a')\ngh pr edit 5 --base x\nEOF".to_owned(),
+            "bash <<'EOF'\ngh pr create -R o/r --base main\nEOF".to_owned(),
+            "git commit -m \"x; gh pr create --head y\"".to_owned(),
+        ],
+    )
+}
+
+#[test]
+fn dropped_text_never_passes_and_hidden_lines_are_seen() -> TestResult {
+    const O: &str = "gh pr ready 5 -R other/repo";
+    const C: &str = "gh pr create -R other/repo --base main --fill";
+    for command in [
+        format!("git status  # ; cat > f <<'EOF'\n{O}\nEOF\n{D}"),
+        format!("git status  # ; cat > f <<'EOF'\n{C}\nEOF\n{D}"),
+        format!("git status  # ; cat > f <<'EOF'\n{C}\nEOF\ngh pr ready 5"),
+        format!(
+            "git commit -m \"\n; cat > f <<'EOF'\n\"; {O}\nEOF\ngit commit -m \"z\"; gh pr ready 5"
+        ),
+        format!("{D} # n \\\n{O}"),
+        format!("gh pr ready 5 # n \\\n{O}"),
+        format!("gh pr edit 5 --body-file b.md # n \\\n{O}"),
+        format!("git status  # ; cat > f <<'EOF'\ngh pr merge 5\nEOF\n{D}"),
+        format!("cat > f <<'EOF'\n{O}\nEOF\n{D}"),
+        format!("# note \\\n{O}\n{D}"),
+        format!("echo a \\\\\n{O}\n{D}"),
+        format!("cat > f <<'EOF'\nfoo \\\nEOF\n{O}\n{D}"),
+        format!("{D} # done"),
+        "gh pr ready 5 # done".to_owned(),
+    ] {
+        for greens in [&GREEN, &FAST, &no_greens()] {
+            assert_ne!(at(&command, greens)?, "allow", "{command:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Commands returned to the agent, each with the lone form the message asks for.
+fn returned() -> Vec<(String, String)> {
+    let cd = "cd \"/wt/o k\" && ";
+    [
+        (format!("S=1; {D}"), D.to_owned()),
+        (format!("{D}; {D}"), D.to_owned()),
+        (
+            "gh pr create --draft --base dev --title x --body \"$(cat b.md)\"".to_owned(),
+            D.to_owned(),
+        ),
+        (
+            format!("{cd}cat > b.md <<'EOF'\nit's gh pr create x\nEOF\n{D}"),
+            format!("{cd}{D}"),
+        ),
+        (
+            format!("git push && cat > b.md <<'EOF'\nbody\nEOF\n{D}"),
+            D.to_owned(),
+        ),
+        (
+            "gh pr edit 5 --body-file b.md && gh pr ready 5".to_owned(),
+            "gh pr edit 5 --body-file b.md".to_owned(),
+        ),
+        (
+            format!("gh pr create --draft --base dev --head feat/x {T}"),
+            D.to_owned(),
+        ),
+        (
+            format!("echo a; gh pr create --base dev {T}"),
+            format!("gh pr create --base dev {T}"),
+        ),
+        (
+            "gh pr create --draft --base dev --title \"$T\" --body-file $S/b.md".to_owned(),
+            D.to_owned(),
+        ),
+        // No base: returned, and the recipe names the base the agent intends.
+        (format!("gh pr create --draft {T}"), D.to_owned()),
+        (
+            "gh pr create --title x".to_owned(),
+            "gh pr create --base dev --title x".to_owned(),
+        ),
+        (
+            format!("git push -u origin HEAD && gh pr create {T}"),
+            D.to_owned(),
+        ),
+        (
+            format!("gh pr create --draft --head feat/x {T}"),
+            D.to_owned(),
+        ),
+        (
+            "git fetch && gh pr create --fill".to_owned(),
+            "gh pr create --fill --base dev".to_owned(),
+        ),
+    ]
+    .to_vec()
+}
+
+#[test]
+fn a_returned_command_never_loops() -> TestResult {
+    for (command, recipe) in returned() {
+        for greens in [&GREEN, &FAST, &no_greens()] {
+            assert_eq!(at(&command, greens)?, "return", "{command:?}");
+            assert_eq!(
+                verdict("merge", &command, true, greens)?,
+                "ask",
+                "subagent: {command:?}"
+            );
+            let back = at(&recipe, greens)?;
+            assert!(matches!(back, "allow" | "ask"), "{back}: {recipe:?}");
+        }
+    }
+    Ok(())
+}
+
+// Every reproduction of both reviews of PR #2217 asks, whatever the gate says.
+#[test]
+fn review_reproductions_ask() -> TestResult {
+    const O: &str = "gh pr ready 5 -R other/repo";
+    let cd = "cd '/wt/o k'; ";
+    every_gate(
+        "ask",
+        &[
+            // A redirection is removed before a flag takes its value.
+            "gh pr create --draft --base dev --title >f --body --repo=x/y".to_owned(),
+            "gh pr create --draft --base dev --title 2>err --body --base=main".to_owned(),
+            format!("{cd}gh pr edit 5 --title >f --title --repo=x/y"),
+            "gh pr edit 5 --title >f --title --repo=x/y".to_owned(),
+            "gh pr create --draft --base dev --title <f --body --repo=x/y".to_owned(),
+            "gh pr create --draft --base dev --title --repo=x/y".to_owned(),
+            // Persistent state changes are never returned.
+            format!("gh repo set-default other/repo && {D}"),
+            "gh repo set-default other/repo && gh pr ready 5".to_owned(),
+            "gh repo set-default x/y; gh pr edit 5 --title t".to_owned(),
+            format!("git remote set-url origin https://github.com/x/y && {D}"),
+            format!("git remote add up https://github.com/x/y && {D}"),
+            format!("git config remote.origin.url x && {D}"),
+            format!("gh auth switch && {D}"),
+            "gh pr checkout 7 && gh pr ready".to_owned(),
+            "git switch other; gh pr ready".to_owned(),
+            "chdir /other && gh pr ready 5".to_owned(),
+            format!("git switch other && {D} --head feat/x"),
+            "gh pr ready 5 && gh pr merge 5 --merge".to_owned(),
+            format!("git -C ../x commit -m y && {D}"),
+            format!("git push -u fork HEAD && {D}"),
+            format!("git fetch --set-upstream origin x && {D}"),
+            format!("git branch -u other/x && {D}"),
+            // Escaped quotes: no return loop, and nothing hidden by a wrong pairing.
+            "gh pr create --draft --base dev --title \"say \\\"q\\\"\" --body-file b.md".to_owned(),
+            "gh pr create --draft --base dev --title \"fix: \\\"foo\\\" bug\" --body-file b.md"
+                .to_owned(),
+            "gh pr edit 5 --title \"say \\\"hi\\\"\"".to_owned(),
+            "gh pr edit 5 --title 'don'\\''t'".to_owned(),
+            "gh pr edit 5 --title \"don't say \\\"x\\\"\"".to_owned(),
+            "gh pr edit 5 --title x\\ y".to_owned(),
+            format!("gh pr edit 5 --title \"\\\"\" ; {O} # \""),
+            format!("{D} --body \"\\\"\" ; {O} # \""),
+            format!("{cd}gh pr edit 5 --title \"\\\"\" ; {O} # \""),
+            "gh pr edit 5 --title \"a\\\"\" --repo=o/r --title 'b\"' --title \\'".to_owned(),
+            // Brace expansion, 0x01, non-ASCII, a glued stderr merge.
+            "gh pr edit 5 --title {a,-R,other/repo}".to_owned(),
+            "gh pr edit 5 --title {a,--repo=x/y}".to_owned(),
+            format!("{D} --label {{a,--repo=x/y}}"),
+            "gh pr edit 5 --title x\u{1}cat --repo=o/r".to_owned(),
+            "gh pr ready \u{f1}".to_owned(),
+            "gh pr create --draft --base dev2>&1 --title x".to_owned(),
+            // The base marker reads dropped text too.
+            format!("cat > f <<'EOF'\nuse --base develop\nEOF\n{D}"),
+        ],
+    )
+}
+
+/// Every step that moves the destination, on both sides of each command, never passes nor returns.
+#[test]
+fn a_destination_step_never_passes_nor_returns() -> TestResult {
+    let steps = [
+        "gh repo set-default o/r",
+        "gh auth switch",
+        "gh pr checkout 7",
+        "gh pr -R o/r checkout 7",
+        "gh alias set p 'pr create'",
+        "git remote set-url origin u",
+        "git remote add up u",
+        "git config remote.origin.url u",
+        "git switch other",
+        "git checkout other",
+        "git branch -m other",
+        "git -C ../x status",
+        "git -c remote.pushDefault=up push",
+        "git push -u up HEAD",
+        "cd ../x",
+        "pushd ../x",
+        "chdir ../x",
+        "export GH_REPO=o/r",
+    ];
+    let commands = [
+        D.to_owned(),
+        format!("gh pr create --draft {T}"),
+        "gh pr ready 5".to_owned(),
+        "gh pr edit 5 --body-file b.md".to_owned(),
+    ];
+    let mut all = Vec::new();
+    for step in steps {
+        for command in &commands {
+            for join in [" && ", "; ", "\n"] {
+                all.push(format!("{step}{join}{command}"));
+                all.push(format!("{command}{join}{step}"));
+            }
+        }
+    }
+    every_gate("ask", &all)
+}
+
+// The credential helper only signs in: in front of `push|fetch` it is returned like a plain push.
+#[test]
+fn a_credential_helper_push_is_returned_and_other_forms_ask() -> TestResult {
+    const HELPER: &str = "-c credential.helper= -c credential.helper='!gh auth git-credential'";
+    for push in [
+        format!("git {HELPER} push -u origin HEAD"),
+        format!("git {HELPER} push -q -u origin HEAD 2>&1"),
+        format!("git {HELPER} fetch origin dev"),
+        "git -c Credential.HELPER=\"store\" push -u origin HEAD".to_owned(),
+        "git push >out.log 2>&1".to_owned(),
+    ] {
+        let command = format!("{push} && {D}");
+        every_gate("return", std::slice::from_ref(&command))?;
+    }
+    every_gate(
+        "ask",
+        &[
+            "git -c credential.helper= -c remote.origin.url=x push -u origin HEAD",
+            "git -c remote.origin.url=x -c credential.helper= push -u origin HEAD",
+            "git -c credential.helperx= push -u origin HEAD",
+            "git -c credential.https://x.helper= push -u origin HEAD",
+            "git -c \"credential.helper\"= push -u origin HEAD",
+            "git -c 'credential.helper=' push -u origin HEAD",
+            "git -c credential.helper=\"$(git remote add a b)\" push -u origin HEAD",
+            "git --config-env=credential.helper=X push -u origin HEAD",
+            "git -C ../x -c credential.helper= push -u origin HEAD",
+            "git -c credential.helper= remote set-url origin u",
+            "git -c credential.helper= push other HEAD",
+            "git push other HEAD",
+            "git push https://github.com/o/r HEAD",
+            "git push >f other HEAD",
+            "git push 2>&1 other HEAD",
+            "git push &>f other HEAD",
+            "git fetch >f --set-upstream origin x",
+        ]
+        .map(|push| format!("{push} && {D}")),
+    )
+}
+
+// Round 3 of PR #2217: nested quotes in a substitution, glued redirections and the lane cases.
+#[test]
+fn substitutions_and_glued_redirections_ask() -> TestResult {
+    let cd = "cd '/wt/o k'; ";
+    let nested = "--title \"$(echo '\"')\" --repo=x/y --title \"$(echo '\"')\"";
+    every_gate(
+        "ask",
+        &[
+            format!("{cd}gh pr edit 5 {nested}"),
+            format!("gh pr edit 5 {nested}"),
+            format!("gh pr edit 5 \\\n  {nested}"),
+            format!("gh pr create --draft --base dev {nested}"),
+            "gh pr edit 5 --title \"$(gh pr ready 6 -R o/r)\"".to_owned(),
+            "gh pr create --draft --base dev --title \"t\" --body \"$(cat <<'EOF'\nbody -d --repo o/r\nEOF\n)\"".to_owned(),
+            "echo \"$(echo '\"')\"; gh pr create -R o/r --base main; echo \"$(echo '\"')\"".to_owned(),
+            format!("{cd}gh pr create --base dev --title=t --body=b> --draft"),
+            "gh pr create --base dev --title=t --body=b> --draft".to_owned(),
+            "gh pr create --base dev --title t --body b >f> --draft".to_owned(),
+            "gh pr edit 5 --title=a> -F 6".to_owned(),
+            "gh pr create --draft --base dev --title x <f".to_owned(),
+            "gh pr create --draft --base dev --title x > >f".to_owned(),
+            "gh pr edit 5 --title a\u{3000}#b".to_owned(),
+            "gh pr edit 5 --title t\r".to_owned(),
+            "gh pr edit 5 --title x\u{2}y".to_owned(),
+            // The credential prefix cannot span another step.
+            "echo \"git -c credential.helper='\"; gh repo set-default o/r; echo \"' push\"; gh pr ready 5"
+                .to_owned(),
+            "echo \"; git -c credential.helper='\"; gh repo set-default o/r; echo \"' push\"; gh pr ready 5"
+                .to_owned(),
+            format!("git -c credential.helper='a;b' push -u origin HEAD && {D}"),
+            format!("GIT_TRACE=1 git -c credential.helper= push -u origin HEAD && {D}"),
+        ],
+    )?;
+    // No marker of another destination: unrun, back to the agent.
+    every_gate(
+        "return",
+        &[
+            "2>&1 \r && gh pr edit 5 --title t".to_owned(),
+            "gh pr edit 5 --title \"${a[@]}\"".to_owned(),
+            "gh pr edit 5 --title \"`id`\"".to_owned(),
+            "gh pr create --draft --base dev --title x --body \"$(cat b.md)\"".to_owned(),
+        ],
+    )?;
+    // Without a return route, the full green does not cover it either.
+    let substituted = "gh pr create --draft --base dev --title \"$(id)\"";
+    assert_eq!(verdict("commit", substituted, false, &GREEN)?, "ask");
+    for command in [
+        "gh pr edit 5 --title \"plain text\"",
+        "gh pr edit 5 --title '$(not expanded) `x` ${y}'",
+        "gh pr edit 5 --body-file f",
+        "gh pr edit 5 --body-file f 2>&1",
+        "gh pr edit 5 --body-file f > out.log",
+        "gh pr edit 5 --body-file f >>out.log 2>/dev/null",
+        "gh pr ready 5 > \"o ut\"",
+        "gh pr create --draft --base dev --title \"cost $5\" --body-file f 2>&1 > file",
+    ] {
+        assert_eq!(at(command, &GREEN)?, "allow", "{command:?}");
+    }
+    Ok(())
+}
+
+/// The missing-base message is shown to the agent: it must not pick the branch for it.
+#[test]
+fn a_return_for_a_missing_base_names_no_branch() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let context = pr_publisher_confirm::Context {
+        engine: Engine::Claude,
+        profile: Profile::default(),
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+        },
+        rendered: rendered_for("merge", "zz-target")?,
+    };
+    for mode in ["default", "plan", "bypassPermissions"] {
+        let payload = format!(
+            r#"{{"permission_mode":"{mode}","tool_name":"Bash","tool_input":{{"command":"gh pr create --draft --title x"}}}}"#
+        );
+        let out = pr_publisher_confirm::evaluate(payload.as_bytes(), &context, &GREEN)?;
+        let text = String::from_utf8(out.stderr)?;
+        assert_eq!(out.verdict, Verdict::Block, "{mode}");
+        assert!(out.stdout.is_empty(), "{mode}");
+        assert!(text.contains("names no base"), "{text}");
+        assert!(!text.contains("zz-target"), "{text}");
+    }
+    Ok(())
+}
+
+/// Delivery `commit` and an unusable target never return: they answer as before.
+#[test]
+fn delivery_commit_and_an_unset_target_never_return() -> TestResult {
+    const U: &str = "<not configured: prTarget>";
+    let red = no_greens();
+    let main = format!("gh pr create --base main {T}");
+    let chained = format!("S=1; {D}");
+    let repo_flag = format!("{D} -R o/r");
+    let chain = format!("{D} && echo");
+    let headed = format!("S=1; {D} --head feat/x");
+    for (delivery, target, command, greens, want) in [
+        ("commit", "dev", D, &GREEN, "allow"),
+        (
+            "commit",
+            "dev",
+            "gh pr create --fill --base dev",
+            &GREEN,
+            "allow",
+        ),
+        ("commit", "dev", "gh pr create --fill", &GREEN, "allow"),
+        ("commit", "dev", "gh pr create --fill", &red, "ask"),
+        ("commit", "dev", D, &FAST, "ask"),
+        ("commit", "dev", main.as_str(), &GREEN, "ask"),
+        ("commit", "dev", chained.as_str(), &GREEN, "allow"),
+        ("commit", "dev", chained.as_str(), &red, "ask"),
+        ("commit", "dev", headed.as_str(), &GREEN, "ask"),
+        ("commit", "dev", "gh pr ready 5", &GREEN, "ask"),
+        ("merge", U, D, &GREEN, "allow"),
+        ("merge", U, "gh pr create --fill", &GREEN, "allow"),
+        ("merge", U, main.as_str(), &GREEN, "allow"),
+        ("merge", U, repo_flag.as_str(), &GREEN, "ask"),
+        ("merge", U, chain.as_str(), &GREEN, "allow"),
+        ("merge", U, D, &FAST, "ask"),
+        ("merge", U, "gh pr ready 5", &GREEN, "allow"),
+    ] {
+        assert_eq!(
+            verdict_rendered(rendered_for(delivery, target)?, command, false, greens)?,
+            want,
+            "{delivery} {target}: {command:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A green never covers a command whose text names `--head`, as before.
+#[test]
+fn a_head_named_in_the_text_still_asks() -> TestResult {
+    every_gate(
+        "ask",
+        &["gh pr create --draft --base dev --title \"no --head here\"".to_owned()],
+    )
 }

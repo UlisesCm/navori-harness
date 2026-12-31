@@ -354,7 +354,7 @@ A real PR base other than `main` goes in `--target`. If `navori plan classify <f
 
 ## Gate
 
-A draft PR is decided by the fast gate: `pnpm lint` green and `navori gate probe --clean` exit 0 on the clean tree. At delivery `pr` or `merge`, a main-session `gh pr create --draft` with an explicit `--base main`, no `-R/--repo` and no `--head` then passes without a dialog; anything else asks, and a subagent always asks. CI is the draft's full gate. A PR opened ready needs `navori gate full` green; a cached green for the same bytes (probe hit) counts. The gate's first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
+A draft PR is decided by the fast gate: `pnpm lint` green and `navori gate probe --clean` exit 0 on the clean tree. At delivery `pr` or `merge`, a main-session `gh pr create --draft --base main`, alone and with literal values, then passes without a dialog. With other steps, variables, `--head` or `$(…)` inside double quotes (use `--body-file`) it comes back unrun: repeat the same command alone (that is its route, not a retry). Another repo or base asks, and a subagent always asks. CI is the draft's full gate. A PR opened ready needs `navori gate full` green; a cached green for the same bytes (probe hit) counts. The gate's first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
 
 ## Commit
 
@@ -372,7 +372,7 @@ Foreign modified files are reported, never discarded. Never `--amend`, `reset`, 
    When the fork point (`main`) is not the PR target, count `git rev-list --count origin/<target>..origin/main`; above 0, foreign commits ride along, so warn and suggest a rebase.
 2. Title in `conventional-es`, at most 70 chars. Body from the template below; every claim traces to the diff, the spec or the handoffs; no emojis, no AI attribution.
 3. `git push -u origin HEAD` (never force; a rejection is a stop report).
-4. Write the body to `.navori/state/publish/pr-body.md`, then create as a draft with an explicit base (and `--label <label>` if the pre-flight printed one); an inline `--body` with quotes makes the draft check ask:
+4. Write the body to `.navori/state/publish/pr-body.md`, then create as a draft with an explicit base (and `--label <label>` if the pre-flight printed one). One call per step; never chain it with the push or the body file:
 
    ```bash
    gh pr create --draft --base main --title "<title>" --body-file .navori/state/publish/pr-body.md
@@ -10425,15 +10425,17 @@ exit 2
 # navori:managed start id="pr-publisher-confirm-base" hash="<HASH>" version="<VERSION>" source="@navori/core"
 #!/usr/bin/env bash
 #
-# PreToolUse(Bash): a `gh pr create` without a green full gate for
-# the bytes it publishes is raised to a user confirmation.
+# PreToolUse(Bash): a `gh pr create|ready|edit` that the hook cannot prove safe is raised to a user
+# confirmation or returned to the agent.
 #
 # WHY (spec 0075 R10): opening a PR from the main session asks nothing when a green `full` gate
 # exists for the bytes being published (`navori gate probe --full`: clean tree, record of
 # `qualityGate.full`). Without it the call asks, naming the missing gate and the command that
-# produces it (`navori gate full`). A subagent always asks. It does NOT block where the host can
-# show a prompt: `ask` keeps the decision with the human. Where it cannot (bypassPermissions,
-# dontAsk, plan, unknown mode) a missing green is refused with exit 2 and never passes silently.
+# produces it (`navori gate full`). A subagent always asks. A prompt keeps the decision with the
+# human; where the host cannot show one (bypassPermissions, dontAsk, plan, unknown mode) the call is
+# refused with exit 2 and never passes silently. One exit 2 is not a refusal: a command whose
+# destination is proved but whose form cannot be read goes back to the agent, to be repeated alone
+# (see `navori_pr_decide`).
 # The hook id stays `pr-publisher-confirm` (the publisher it was named after is retired).
 # Blocking classification (#1117):
 #   - an unreadable `tool_input.command` or invalid UTF-8 (#1895, #1874): hard — fail closed, nothing was
@@ -11303,21 +11305,26 @@ navori_pr_scrubbed() {
     ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
     "$@"
 }
+navori_pr_cd=none
 navori_pr_dir=''
 navori_pr_body=$cmd
-# Spec 0082 R5: a FIRST segment `cd <path> &&` is accepted only when <path> is absolute and literal
-# (only A-Za-z0-9._/@+=,-, no `..`) and its canonical form is a worktree of the repository the hook
-# runs in (an entry of `git worktree list --porcelain`, canonicalized too). It then sets
+# Spec 0082 R5: a leading `cd <path>` is accepted only when <path> is absolute and literal
+# (A-Za-z0-9._/@+=,-, plus blanks inside one pair of quotes, no `..`), followed by `&&`, `;` or a
+# newline, and its canonical form is a worktree of the repository the hook runs in (an entry of
+# `git worktree list --porcelain`, canonicalized too). It then sets `navori_pr_cd=own`,
 # `navori_pr_dir` (canonical) and `navori_pr_body` (the rest); the gate probes run in that directory.
-# Every other `cd` stays in the body, where `navori_pr_companion_ok` refuses it. Same as the native
-# `lead_cd` and `worktree_dir`.
+# Any other leading `cd` is `stray`, which asks. Same as the native `lead_cd` and `worktree_dir`.
 navori_pr_canon() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
 navori_pr_split_cd() {
-  nv_cd_re='^[[:space:]]*cd[[:space:]]+(/[A-Za-z0-9._/@+=,-]+)[[:space:]]*&&'
+  nv_cd_re='^[[:space:]]*cd[[:space:]]'
+  [[ "$cmd" =~ $nv_cd_re ]] || return 0
+  navori_pr_cd=stray
+  nv_cd_re=$'^[[:space:]]*cd[ \t]+(/[A-Za-z0-9._/@+=,-]+|"/[A-Za-z0-9._/@+=, -]+"|\'/[A-Za-z0-9._/@+=, -]+\')[ \t]*(&&|;|\n)'
   [[ "$cmd" =~ $nv_cd_re ]] || return 0
   nv_cd_path=${BASH_REMATCH[1]}
-  case "$nv_cd_path" in *..*) return 0 ;; esac
   nv_cd_rest=${cmd#"${BASH_REMATCH[0]}"}
+  nv_cd_path=${nv_cd_path//[\"\']/}
+  case "$nv_cd_path" in *..*) return 0 ;; esac
   nv_cd_real=$(navori_pr_canon "$nv_cd_path") || return 0
   [ -n "$nv_cd_real" ] || return 0
   nv_cd_list=$(navori_pr_scrubbed git worktree list --porcelain 2>/dev/null) || return 0
@@ -11326,6 +11333,7 @@ navori_pr_split_cd() {
       'worktree '*)
         nv_cd_wt=$(navori_pr_canon "${nv_cd_line#worktree }") || continue
         if [ "$nv_cd_wt" = "$nv_cd_real" ]; then
+          navori_pr_cd=own
           navori_pr_dir=$nv_cd_real
           navori_pr_body=$nv_cd_rest
           return 0
@@ -11358,85 +11366,29 @@ navori_pr_fast_green() {
 }
 # Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
 # (always resolved: an absent key renders its default `pr`) and the PR target. Unrendered, they stay
-# a literal placeholder: never `pr`/`merge` and never a branch, so the draft arm asks.
+# a literal placeholder: never `pr`/`merge` and never a branch, so nothing returns or passes as a draft.
 navori_pr_delivery='pr'
 navori_pr_target='main'
-# The draft arm: succeeds only for ONE `gh pr create` segment that is a draft (`--draft`, `--draft=true`,
-# `-d`), names no repo or head, and whose EXPLICIT `--base`/`-B` equals the PR target (no base would open
-# against the repo default branch), with no other segment changing the repo or cwd. Quoted spans are
-# replaced by `_Q_` (a `--draft` inside a title is not a flag), a base spelled `"dev"` is unquoted
-# first, and anything the parse cannot read (a leftover quote, `$`, backtick, backslash, parenthesis,
-# a short cluster holding d, R, H or B) is NOT a draft. Every doubt asks: a false positive here would
-# skip a prompt. Same reading as the native `draft_form`.
-navori_pr_draft_form() {
-  case "$navori_pr_delivery" in
-    pr | merge) ;;
-    *) return 1 ;;
-  esac
-  case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
-  nv_s=${navori_pr_body//$'\n'/$'\x01'}
-  nv_s=$(printf '%s' "$nv_s" | sed -E \
-    -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
-    -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
-  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
-  nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
-  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
-  nv_count=0
-  nv_hit=''
-  while IFS= read -r nv_seg; do
-    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+create ]]; then
-      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
-      nv_count=$((nv_count + 1))
-      nv_hit=$nv_seg
-    elif ! navori_pr_companion_ok "$nv_seg"; then
-      return 1
-    fi
-  done <<EOF
-$nv_s
-EOF
-  [ "$nv_count" = 1 ] || return 1
-  nv_draft=0
-  nv_based=0
-  nv_want=''
-  while IFS= read -r nv_tok; do
-    [ -n "$nv_tok" ] || continue
-    if [ -n "$nv_want" ]; then
-      nv_want=''
-      [ -n "$navori_pr_target" ] && [ "$nv_tok" = "$navori_pr_target" ] || return 1
-      continue
-    fi
-    case "$nv_tok" in
-      --draft | --draft=true | -d) nv_draft=1 ;;
-      --draft=*) return 1 ;;
-      --base | -B) nv_want=1; nv_based=1 ;;
-      --base=* | -B=*)
-        nv_based=1
-        nv_val=${nv_tok#*=}
-        [ -n "$navori_pr_target" ] && [ "$nv_val" = "$navori_pr_target" ] || return 1
-        ;;
-      -B?*)
-        nv_based=1
-        nv_val=${nv_tok#-B}
-        [ -n "$navori_pr_target" ] && [ "$nv_val" = "$navori_pr_target" ] || return 1
-        ;;
-      --repo | --repo=* | -R | -R?* | --head | --head=* | -H | -H?*) return 1 ;;
-      -[A-Za-z][A-Za-z]*) case "$nv_tok" in *[dRHB]*) return 1 ;; esac ;;
-    esac
-  done <<EOF
-$(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
-EOF
-  [ -z "$nv_want" ] && [ "$nv_draft" = 1 ] && [ "$nv_based" = 1 ]
-}
-# Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
+# Whether a segment other than the `gh pr ...` ones is an allowed companion: empty, `git add ...`,
 # `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter (`tail`,
 # `head`, `cat`), or a read-only `gh pr view` (no `--web`/`-w`, no `-R`/`--repo`, no URL, also inside a
-# short-flag cluster). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the branch
-# asks. Same list as the native `companion_ok`.
+# short-flag cluster). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the
+# command is not readable. Same list as the native `companion_ok`.
 navori_pr_companion_ok() {
+  # zsh keeps an empty word after trailing blanks; bash does not. Only space and tab (C locale): a
+  # carriage return is a word to bash.
+  nv_c=${1%"${1##*[![:blank:]]}"}
+  [ -n "$nv_c" ] || return 0
   nv_w=()
-  read -ra nv_w <<EOF || :
-$1
+  if [ -n "${ZSH_VERSION:-}" ]; then
+    read -rA nv_w <<EOF || :
+$nv_c
 EOF
+  else
+    read -ra nv_w <<EOF || :
+$nv_c
+EOF
+  fi
   [ "${#nv_w[@]}" = 0 ] && return 0
   case "${nv_w[0]}" in
     git)
@@ -11461,115 +11413,312 @@ EOF
   esac
   return 1
 }
-# Succeeds only when the body is ONE `gh pr create` segment at a segment start plus allowed companions,
-# with no quote, `$`, backtick, backslash or parenthesis left once quoted spans are blanked: the chain
-# cannot change the repo or cwd. Gates the full-green pass after a `cd` into a worktree. Same reading
-# as the native `lone_create_chain`.
-navori_pr_create_chain() {
-  nv_s=${navori_pr_body//$'\n'/$'\x01'}
-  nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
-  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
-  nv_s=${nv_s//'2>&1'/ }
-  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
-  nv_count=0
-  while IFS= read -r nv_seg; do
-    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+create ]]; then
-      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
-      nv_count=$((nv_count + 1))
-    elif ! navori_pr_companion_ok "$nv_seg"; then
-      return 1
-    fi
-  done <<EOF
-$nv_s
-EOF
-  [ "$nv_count" = 1 ]
+# Drops the body of `cat > file <<'TAG'` (quoted tag, last on its line): text written to a file.
+# Same as the native `drop_bodies`.
+navori_pr_drop_bodies() {
+  LC_ALL=C awk -v q="'" '
+    inb { if ($0 == tag) inb = 0; next }
+    { print }
+    $0 ~ ("(^|[;&])[ \t]*cat[ \t]+>>?[ \t]*[^ \t;&|<>]+[ \t]*<<[ \t]*" q "[A-Za-z0-9_]+" q "[ \t]*$") {
+      tag = $0; sub(q "[ \t]*$", "", tag); sub(".*" q, "", tag); inb = 1 }'
 }
-# `gh pr ready`/`gh pr edit` (spec 0076 R9): succeeds only at delivery `pr`/`merge` (or unset) for ONE
-# such segment with no repo flag or URL (`:` in any token), no segment that changes the repo or cwd,
-# and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same reading as the native `edit_form`.
-navori_pr_edit_form() {
-  case "$navori_pr_delivery" in
-    pr | merge) ;;
-    *) return 1 ;;
-  esac
-  nv_s=${navori_pr_body//$'\n'/$'\x01'}
-  nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
-  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
-  nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
-  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
-  nv_count=0
-  nv_hit=''
-  while IFS= read -r nv_seg; do
-    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+(create|ready|edit) ]]; then
-      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(ready|edit)([[:space:]]|$) ]] || return 1
-      nv_count=$((nv_count + 1))
-      nv_hit=$nv_seg
-    elif ! navori_pr_companion_ok "$nv_seg"; then
-      return 1
-    fi
-  done <<EOF
-$nv_s
-EOF
-  [ "$nv_count" = 1 ] || return 1
-  nv_n=0
-  nv_edit=''
-  nv_val=''
+navori_pr_base_ok() { [ -z "$navori_pr_target" ] || [ "$1" = "$navori_pr_target" ]; }
+navori_pr_head_ok() {
+  # ASCII spelled out: a range follows the locale.
+  case "$1" in *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*) return 1 ;; esac
+  nv_current=$(navori_pr_in_dir navori_pr_scrubbed git symbolic-ref -q --short HEAD 2>/dev/null) || return 1
+  [ "$nv_current" = "$1" ]
+}
+# Reads the arguments of ONE `gh pr create|ready|edit` segment (quotes already blanked). Fails on
+# any doubt about where it goes: only listed flags are known. Sets nv_draft, nv_head and
+# nv_nobase. Same as the native `args_ok`.
+navori_pr_args() {
+  nv_verb=''
+  nv_based=0
+  nv_want=''
+  nv_i=0
+  nv_pos=0
+  nv_skip=0
+  # What bash still expands or re-reads hides where the call goes: a quote, backslash or backtick
+  # left over, or a brace expansion.
+  nv_re='(^|[^$])[{]'
+  case "$1" in *[\"\'\`\\]*) return 1 ;; esac
+  [[ "$1" =~ $nv_re ]] && return 1
+  # A non-ASCII or control byte outside quotes: what counts as a blank or a comment there is not
+  # certain (C locale, set by the caller).
+  nv_odd='[^[:print:][:blank:]]'
+  [[ "$1" =~ $nv_odd ]] && return 1
+  nv_redir='^[12]?>>?[^<>&]*$'
+  nv_bare='^[12]?>>?$'
   while IFS= read -r nv_tok; do
     [ -n "$nv_tok" ] || continue
-    nv_n=$((nv_n + 1))
-    [ "$nv_n" -gt 2 ] || continue
-    if [ "$nv_n" = 3 ]; then
-      [ "$nv_tok" = edit ] && nv_edit=1
+    nv_i=$((nv_i + 1))
+    if [ "$nv_i" -lt 4 ]; then
+      nv_verb=$nv_tok
       continue
     fi
-    if [ -n "$nv_val" ]; then
-      nv_val=''
+    if [ "$nv_skip" = 1 ]; then
+      nv_skip=0
+      case "$nv_tok" in *'<'* | *'>'*) return 1 ;; esac
       continue
     fi
-    case "$nv_tok" in *:* | --repo* | -R*) return 1 ;; esac
+    # A redirection is not an argument: the shell removes it BEFORE a flag takes its value. A token
+    # with `<` or `>` that is not exactly one whole output redirection is doubt: bash splits it, and
+    # a trailing `>` takes the next word as its file.
     case "$nv_tok" in
-      -*) ;;
-      *) continue ;;
+      *'<'* | *'>'*)
+        [[ "$nv_tok" =~ $nv_redir ]] || return 1
+        if [[ "$nv_tok" =~ $nv_bare ]]; then nv_skip=1; fi
+        continue
+        ;;
     esac
-    [ -n "$nv_edit" ] || return 1
-    case "$nv_tok" in
-      --body-file | -F | --title | -t) nv_val=1 ;;
-      --body-file=* | --title=*) ;;
+    # A value that looks like a flag is doubt.
+    if [ -n "$nv_want" ]; then
+      case "$nv_tok" in -*) return 1 ;; esac
+    fi
+    case "$nv_want" in
+      any) nv_want=''; continue ;;
+      base) nv_want=''; navori_pr_base_ok "$nv_tok" || return 1; continue ;;
+      head) nv_want=''; navori_pr_head_ok "$nv_tok" || return 1; continue ;;
+    esac
+    case "$nv_verb:$nv_tok" in
+      create:--draft | create:--draft=true | create:-d) nv_draft=1 ;;
+      create:--fill | create:--fill-first | create:--fill-verbose | create:-f | create:--no-maintainer-edit) ;;
+      create:--base | create:-B) nv_based=1; nv_want=base ;;
+      create:--base=* | create:-B=*) nv_based=1; navori_pr_base_ok "${nv_tok#*=}" || return 1 ;;
+      create:-B?*) nv_based=1; navori_pr_base_ok "${nv_tok#-B}" || return 1 ;;
+      create:--head | create:-H) nv_head=1; nv_want=head ;;
+      create:--head=*) nv_head=1; navori_pr_head_ok "${nv_tok#*=}" || return 1 ;;
+      create:--title | create:-t | create:--body | create:-b | create:--body-file | create:-F) nv_want=any ;;
+      create:--label | create:-l | create:--assignee | create:-a | create:--reviewer | create:-r) nv_want=any ;;
+      create:--milestone | create:-m | create:--project | create:-p) nv_want=any ;;
+      create:--title=* | create:--body=* | create:--body-file=* | create:--label=* | create:--assignee=*) ;;
+      create:--reviewer=* | create:--milestone=* | create:--project=*) ;;
+      edit:--title | edit:-t | edit:--body-file | edit:-F) nv_want=any ;;
+      edit:--title=* | edit:--body-file=*) ;;
+      # `ready|edit` take one plain number or branch.
+      ready:* | edit:*)
+        case "$nv_tok" in -* | *_Q_* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*) return 1 ;; esac
+        nv_pos=$((nv_pos + 1))
+        [ "$nv_pos" = 1 ] || return 1
+        ;;
       *) return 1 ;;
     esac
   done <<EOF
-$(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
+$(printf '%s\n' "$1" | tr -s ' \t' '\n\n')
 EOF
-  [ -z "$nv_val" ]
+  [ -z "$nv_want" ] && [ "$nv_skip" = 0 ] || return 1
+  if [ "$nv_verb" = create ] && [ "$nv_based" = 0 ] && [ "$nv_deliver" = 1 ] && [ -n "$navori_pr_target" ]; then
+    nv_nobase=1
+  fi
+  return 0
+}
+# Reads the command after its leading `cd`: drops file heredoc bodies, joins continuations, blanks
+# quoted spans and comments, splits into segments. Sets nv_n (segments that start with
+# `gh pr create|ready|edit`), nv_hidden (one that does not), nv_doubt, nv_nobase, nv_read (nothing
+# but allowed companions and one segment without `--head`, nothing unreadable), nv_whole (no quote
+# or backslash left over), nv_draft, nv_dropped (a comment or body was left out), nv_text and nv_raw.
+# Same as the native `read_command`.
+navori_pr_read() {
+  nv_text=$navori_pr_body
+  nv_raw=$navori_pr_body
+  nv_dropped=0
+  case "$nv_text" in
+    *'<<'*)
+      nv_kept=$(printf '%s\n' "$nv_text" | navori_pr_drop_bodies 2>/dev/null) || nv_kept=$nv_text
+      if [ "$nv_kept" != "$(printf '%s\n' "$nv_text")" ]; then
+        nv_dropped=1
+        nv_text=$nv_kept
+      fi
+      ;;
+  esac
+  # A backslash-newline is joined as bash does, unless a `#` outside quotes may make the backslash
+  # part of a comment: then the command is unreadable.
+  nv_commented=0
+  case "$navori_pr_body" in
+    *\\"$navori_pr_nl"*)
+      case "$(printf '%s' "$nv_text" | tr '\n' '\001' | sed -E "s/\"[^\"]*\"|'[^']*'//g")" in
+        *'#'*) nv_commented=1 ;;
+        *)
+          nv_text=${nv_text//\\$navori_pr_nl/}
+          nv_raw=${nv_raw//\\$navori_pr_nl/}
+          ;;
+      esac
+      ;;
+  esac
+  # A substitution inside double quotes opens its own quoting, so the pairing below cannot be
+  # trusted, and it may publish by itself: such a command never passes. The double-quoted spans are listed one per line, paired
+  # as the blanking pairs them.
+  nv_subst=0
+  printf '%s' "$nv_text" | tr '\n' '\001' |
+    sed -E "s/(\"[^\"]*\")|('[^']*')|(^|[[:space:];&|($navori_pr_soh])#[^$navori_pr_soh]*/$navori_pr_stx\\1$navori_pr_stx/g" |
+    tr '\002' '\n' | grep -E '^".*(\$\(|\$\{|`).*"$' >/dev/null && nv_subst=1
+  nv_s=$(printf '%s' "$nv_text" | tr '\n' '\001' | sed -E \
+    -e "s/(^|[[:space:]])(--base|-B|--head|-H)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2 \\4\\5/g" \
+    -e "s/(\"[^\"]*\"|'[^']*')|(^|[[:space:];&|($navori_pr_soh])(#)[^$navori_pr_soh]*/\\2\\3_Q_/g" \
+    -e "s/(^|[[:space:]$navori_pr_soh])2>&1/\\1 /g") # a stderr merge is no companion segment
+  nv_re="(^|[[:space:];&|($navori_pr_soh])#_Q_"
+  [[ "$nv_s" =~ $nv_re ]] && nv_dropped=1
+  nv_n=0
+  nv_hidden=0
+  nv_doubt=0
+  nv_nobase=0
+  nv_read=1
+  nv_whole=1
+  nv_draft=0
+  nv_head=0
+  [ "$nv_commented" = 0 ] || nv_read=0
+  case "$nv_s" in *[\"\'\`\\\$\(\)]* | *'<<'*) nv_read=0 ;; esac
+  case "$nv_s" in *[\"\'\`\\]*) nv_whole=0 ;; esac
+  nv_s=${nv_s//[\;\&\|$navori_pr_soh]/$navori_pr_nl}
+  nv_any='gh[[:space:]]+pr[[:space:]]+(create|ready|edit)'
+  nv_at='^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(create|ready|edit)([[:space:]]|$)'
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ $nv_any ]]; then
+      if [[ "$nv_seg" =~ $nv_at ]]; then
+        nv_n=$((nv_n + 1))
+        navori_pr_args "$nv_seg" || nv_doubt=1
+      else
+        nv_hidden=1
+      fi
+    elif ! navori_pr_companion_ok "$nv_seg"; then
+      nv_read=0
+    fi
+  done <<EOF
+$nv_s
+EOF
+  # An escaped quote makes the quote pairing above unreliable: it may have swallowed a flag.
+  case "$nv_text" in *\\\"* | *\\\'*) nv_doubt=1 ;; esac
+  [ "$nv_subst" = 0 ] || nv_read=0
+  [ "$nv_n" = 1 ] && [ "$nv_head" = 0 ] || nv_read=0
+}
+# Whether `$1` (dropped bodies and comments included, quotes removed) may name another destination:
+# another directory, repo or base. Same as the native `marker`.
+navori_pr_marker() {
+  nv_q=$(printf '%s' "$1" | tr -d "\"'")
+  nv_m='(^|[^A-Za-z0-9_./-])(cd|chdir|pushd|popd|eval|source|GH_REPO|GH_HOST|GIT_DIR|GIT_WORK_TREE)([^A-Za-z0-9_./-]|$)'
+  [[ "$nv_q" =~ $nv_m ]] && return 0
+  nv_m='(^|[^A-Za-z0-9_])(-R|--repo)|(^|[;&|(]|[[:space:]])[.][[:space:]]'
+  [[ "$nv_q" =~ $nv_m ]] && return 0
+  [ -n "$navori_pr_target" ] || return 1
+  # Every `--base`/`-B` naming exactly the target is removed; any other one is a marker.
+  nv_t=${navori_pr_target//./[.]}
+  nv_q=$(printf '%s' "$nv_q" | sed -E "s#(--base[ =]|-B[ =]?)$nv_t(\$|[^A-Za-z0-9._/-])#\\2#g")
+  nv_m='--base|(^|[^A-Za-z0-9_-])-B'
+  [[ "$nv_q" =~ $nv_m ]]
+}
+# Whether `$1` (dropped text included, quotes and backslashes removed) holds a `git`/`gh` call
+# outside the harmless list: it may change the remote, repo, branch or base, and that change stays
+# after the call, so running it alone first would hide it. A list, so anything new asks. `git push`
+# only to `origin`, `git fetch` only with plain names. `-c credential.helper=<value>` before them
+# changes only how git signs in, so it is removed first, while the quotes still tell a key from its
+# value. The prefix counts only at a segment start and with no separator in the value, so it cannot
+# span another step. Same as the native `unlisted`.
+# Known limits, returned rather than asked: a program named through a variable, a zsh autocd,
+# `c\d`, `hub`, `echo remote add x y | xargs git`, `git diff --output=.git/config`, and `git` split
+# by a backslash-newline in a command whose comment keeps the lines from being joined.
+navori_pr_unlisted() {
+  nv_key='[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll][.][Hh][Ee][Ll][Pp][Ee][Rr]'
+  nv_value='('\''[^'\'';&|]*'\''|"[^"$`\\;&|]*"|[A-Za-z0-9_./!=-])*'
+  nv_cred="(^|[;&|(])[[:blank:]]*git([[:blank:]]+-c[[:blank:]]+$nv_key=$nv_value)+[[:blank:]]+(push|fetch)"'($|[^A-Za-z0-9_-])'
+  ! printf '%s\n' "$1" | sed -E "s%$nv_cred%\\1 git \\4\\5%g" | tr -d "\"'\\\\" | LC_ALL=C awk '
+    BEGIN {
+      # Redirections may follow, but no further argument: the shell removes them.
+      end = "([ \t]*[0-9]*(>>|>|<<|<)(&[0-9-]|[ \t]*[^ \t;&|<>()]+))*[ \t]*(&&|&([^>]|$)|[;|)#`]|$)"
+      name = "[A-Za-z0-9_][A-Za-z0-9_./-]*"
+      git = "^((add|commit|status|diff|log|show|rev-parse|rev-list|ls-files)([^A-Za-z0-9_-]|$)" \
+        "|push([ \t]+(-u|-q|--quiet|--set-upstream))*([ \t]+origin([ \t]+" name ")?)?" end \
+        "|fetch([ \t]+(-q|--quiet|-p|--prune|--tags|" name "))*" end \
+        "|branch[ \t]+--show-current" end ")"
+      gh = "^(pr[ \t]+(create|ready|edit|view|list|checks|diff)|run[ \t]+(view|list|watch)|issue[ \t]+(view|list))([^A-Za-z0-9_-]|$)"
+    }
+    {
+      s = $0
+      while (match(s, /(^|[^A-Za-z0-9_.-])(git|gh)[ \t]+/)) {
+        head = substr(s, RSTART, RLENGTH)
+        s = substr(s, RSTART + RLENGTH)
+        if (s !~ (head ~ /git[ \t]+$/ ? git : gh)) exit 1
+      }
+    }'
+}
+# The main-session decision (spec 0075 R10, 0076 R3/R9, 0082 R5): doubt about the destination asks
+# the person, a proved destination in a form that cannot be read goes back to the agent (exit 2),
+# and nothing left out of the reading passes silently. Exits on a pass or a return; otherwise sets
+# `navori_pr_reason`. Same as the native `decide`.
+navori_pr_decide() {
+  # Blanks, comments and ranges are ASCII, as in the native lane, whatever locale the host has.
+  local -x LC_ALL=C
+  navori_pr_split_cd
+  case "$navori_pr_target" in '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
+  nv_deliver=0
+  case "$navori_pr_delivery" in pr | merge) nv_deliver=1 ;; esac
+  nv_place='outside this repo'
+  [ -z "$navori_pr_target" ] || nv_place='outside `'"$navori_pr_target"'` of this repo'
+  nv_dest="[navori] this call may publish $nv_place (another repo, base, head or directory, or a flag the hook does not know). Confirm to run it."
+  nv_gate='[navori] no green gate covers this PR. A draft needs `navori gate fast` (delivery pr or merge); any other PR needs `navori gate full`, on a clean tree. Run it and repeat, or confirm to open it without that green.'
+  nv_commit='[navori] delivery `commit` stops before the PR. Confirm to run it.'
+  navori_pr_reason=$nv_dest
+  # A literal 0x01 or 0x02 byte would read as a line break below.
+  case "$cmd" in *"$navori_pr_soh"* | *"$navori_pr_stx"*) return 0 ;; esac
+  [ "$navori_pr_cd" != stray ] || return 0
+  navori_pr_read
+  # Whether the full green of the hook's directory may still cover the call.
+  nv_coverable=0
+  [ "$navori_pr_creates" = 1 ] && [ "$navori_pr_cd" = none ] && [ "$navori_pr_names_head" = 0 ] && nv_coverable=1
+  if [ "$nv_n" = 0 ] && [ "$nv_hidden" = 0 ]; then
+    # The text only mentions the command: as before, a full green passes.
+    if [ "$nv_coverable" = 1 ] && [ "$nv_subst" = 0 ] && { [ "$nv_whole" = 1 ] || ! navori_pr_marker "$nv_text"; } && navori_pr_full_green; then exit 0; fi
+    navori_pr_reason='[navori] this command mentions `gh pr` in its text and the hook cannot rule out that it publishes. Confirm to run it.'
+    return 0
+  fi
+  [ "$nv_hidden" = 0 ] && [ "$nv_doubt" = 0 ] || return 0
+  if [ "$nv_read" = 1 ] && [ "$nv_dropped" = 0 ] && [ "$nv_nobase" = 0 ]; then
+    if [ "$navori_pr_creates" = 0 ]; then
+      [ "$nv_deliver" = 0 ] || exit 0
+      navori_pr_reason=$nv_commit
+      return 0
+    fi
+    # No green covers a command that names `--head`, a title included.
+    if [ "$navori_pr_names_head" = 0 ]; then
+      if navori_pr_full_green; then exit 0; fi
+      if [ "$nv_deliver" = 1 ] && [ "$nv_draft" = 1 ] && [ -n "$navori_pr_target" ] && navori_pr_fast_green; then exit 0; fi
+    fi
+    navori_pr_reason=$nv_gate
+    return 0
+  fi
+  if navori_pr_marker "$nv_raw"; then return 0; fi
+  if [ "$nv_deliver" = 1 ] && [ -n "$navori_pr_target" ]; then
+    if navori_pr_unlisted "$nv_raw"; then return 0; fi
+    if [ "$nv_nobase" = 1 ]; then
+      echo '[navori] Nothing ran; this is not a refusal. This `gh pr create` names no base, so it would open against the default branch. Run the same `gh pr create` alone, on one line, with literal values and without --head, adding --base with the branch you intend; keep its leading cd if it has one. Do not put it in a script.' >&2
+    else
+      echo '[navori] Nothing ran; this is not a refusal. Other steps, variables or quoting hide what this call publishes. Run the other steps in their own calls (push first), then the same `gh pr` command alone, on one line, with literal values and without --head; keep its leading cd if it has one. Example: `gh pr create --draft --base '"$navori_pr_target"' --title "..." --body-file <file>`. A draft needs only the fast gate. Do not put it in a script.' >&2
+    fi
+    exit 2
+  fi
+  # Delivery `commit` or no target: never returns.
+  if [ "$nv_coverable" = 1 ] && [ "$nv_dropped" = 0 ] && [ "$nv_subst" = 0 ]; then
+    if navori_pr_full_green; then exit 0; fi
+    navori_pr_reason=$nv_gate
+  elif [ "$nv_deliver" = 0 ]; then
+    navori_pr_reason=$nv_commit
+  fi
 }
 # `--head`/`-H` (any spelling, deliberately loose: a false positive only asks) may name a branch whose
-# bytes are not the local tree, so the green never covers it. Same pattern as the native `names_head`.
+# bytes are not the local tree, so no green covers it. Same pattern as the native `names_head`.
 navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
 navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
-# Main session only: a subagent never passes, so the split (a `git` call) is skipped for it.
-[ -n "$navori_pr_agent" ] || navori_pr_split_cd
-# A leading `cd` that is not a worktree of this repo is not covered by the green of this directory.
-navori_pr_stray_cd=0
-nv_cd_first='^[[:space:]]*cd[[:space:]]'
-[ -n "$navori_pr_dir" ] || ! [[ "$cmd" =~ $nv_cd_first ]] || navori_pr_stray_cd=1
-# Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
-navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
-if [ "$navori_pr_creates" = 0 ]; then
-  if [ -z "$navori_pr_agent" ] && navori_pr_edit_form; then
-    exit 0
-  fi
-  navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
+# A subagent asks first, before any reading.
+navori_pr_reason='[navori] a subagent does not publish a PR without confirmation.'
+if [ -z "$navori_pr_agent" ]; then
+  # zsh reads arrays and `BASH_REMATCH` like bash only with these options.
+  [ -z "${ZSH_VERSION:-}" ] || setopt KSH_ARRAYS BASH_REMATCH
+  navori_pr_nl=$'\n'
+  navori_pr_soh=$'\x01'
+  navori_pr_stx=$'\x02'
+  navori_pr_decide
 fi
-if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && [ "$navori_pr_stray_cd" = 0 ] && { [ -z "$navori_pr_dir" ] || navori_pr_create_chain; } && navori_pr_full_green; then
-  exit 0
-fi
-# Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast
-# green; a non-draft keeps the full-green rule above.
-if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_draft_form && navori_pr_fast_green; then
-  exit 0
-fi
-
 
 # The reason (set above) is ONE plain line (no quote, backslash or newline), so it travels inside JSON
 # without jq or node: the verdict is the same on every extraction lane.
