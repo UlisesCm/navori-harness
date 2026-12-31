@@ -612,6 +612,154 @@ fn nesting_deeper_than_the_guard_reads_asks_next_to_an_action() {
 }
 
 #[test]
+fn a_quoted_argument_with_a_line_break_does_not_hide_what_follows() {
+    expect_all(
+        ("ask", "opaque"),
+        &[
+            "bash -c \"sed -i '' '\ns/a/b/\ns/c/d/\n' .claude/hooks/x.sh\"",
+            "bash -lc 'cd \"$ROOT\" && perl -0pi -e \"\ns/a/b/;\ns/c/d/;\n\" navori.config.json'",
+            "sha=\"$(gh api repos/acme/app/pulls/1/merge --jq '\n  .sha\n' -X PUT)\"",
+            "id=\"$(gh api repos/other/app/issues --jq '\n  .number\n' -f title=x -f body=y)\"",
+            "bash -c 'git push -o \"a\nb\" origin main'",
+        ],
+    );
+}
+
+/// Every call with a multi-line quoted argument, in every wrapper, stops in the native lane and,
+/// for one shape in [`SHELL_STRIDE`], in the shell lane.
+#[test]
+fn every_wrapper_of_a_call_with_a_multi_line_argument_stops()
+-> Result<(), Box<dyn std::error::Error>> {
+    // `{}` is the argument; no call here holds a quote of its own.
+    let calls = [
+        "sed -i -e {} .claude/hooks/x.sh",
+        "perl -0pi -e {} navori.config.json",
+        "gh api repos/acme/app/pulls/1/merge --jq {} -X PUT",
+        "gh api repos/other/app/issues --jq {} -f title=x",
+        "git push -o {} origin HEAD:dev",
+    ];
+    let arguments = [
+        "'\ns/a/b/\n'",
+        "\"\ns/a/b/;\ns/c/d/;\n\"",
+        "'\n  .sha | .x\n'",
+    ];
+    let mut commands = Vec::new();
+    for call in calls {
+        for argument in arguments {
+            let body = call.replace("{}", argument);
+            let double = body.replace('"', "\\\"");
+            let single = body.replace('\'', "'\\''");
+            commands.extend([
+                format!("bash -c \"{double}\""),
+                format!("bash -c '{single}'"),
+                format!("eval \"{double}\""),
+                format!("x=\"$({body})\""),
+                format!("x=$({body})"),
+                format!("x=`{body}`"),
+            ]);
+        }
+    }
+    let host = repo("feature");
+    let passes: Vec<&String> = commands
+        .iter()
+        .filter(|cmd| run(cmd, false, &host).is_none())
+        .collect();
+    assert!(passes.is_empty(), "{} pass: {passes:#?}", passes.len());
+    #[cfg(unix)]
+    {
+        let dir = fixture_repo()?;
+        for cmd in commands.iter().step_by(SHELL_STRIDE) {
+            assert!(asks_or_denies(&run_shell(&dir, cmd, false)?), "{cmd:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_protected_path_reached_indirectly_is_a_write() {
+    for cmd in [
+        r#"for f in $(ls .claude/hooks/*.sh); do sed -i '' 's/a/b/' "$f"; done"#,
+        r#"for f in $(ls .claude/hooks/*.sh); do rm "$f"; done"#,
+        r#"for f in "$(pwd)"/.claude/hooks/*.sh; do sed -i '' "s|a|b|" "$f"; done"#,
+        "for f in .claude/hooks/*.sh\ndo\n  chmod +x \"$f\"\ndone",
+        r#"cd "$(git rev-parse --show-toplevel)/.claude/hooks" && cp /tmp/a x.sh"#,
+        "cd .claude/hooks && rm $(ls)",
+        r#"d="$(git rev-parse --show-toplevel)/.claude/hooks"; cp a "$d/a.sh""#,
+        "F=.claude/settings.json; echo $(date) > $F",
+        r#"F="$(ls .claude/hooks/x)"; rm "$F""#,
+        r#"find .claude/hooks -name '*.sh' | xargs -I{} sh -c 'sed -i "" "s|a|b|" {}'"#,
+        r#"ls "$(pwd)/.claude/hooks" | xargs rm"#,
+        r#"bash -c 'for f in .claude/hooks/*; do rm "$f"; done'"#,
+    ] {
+        let got = run(cmd, false, &repo("feature"));
+        assert!(matches!(got, Some(("ask", _))), "{cmd:?}: {got:?}");
+    }
+    for cmd in [
+        r#"for f in $(ls .claude/hooks/*.sh); do grep -c x "$f"; done"#,
+        r#"for f in .claude/hooks/*.sh; do bash -n "$f" 2>/dev/null; done"#,
+        r#"for f in .claude/hooks/*.sh; do cp "$f" /tmp/copies/; done"#,
+        "cd .claude/hooks && ls -la && cat x.sh > /tmp/copy",
+        r#"d=.claude/hooks; ls "$d""#,
+        "ls .claude/hooks | xargs wc -l",
+    ] {
+        assert_eq!(run(cmd, false, &repo("feature")), None, "{cmd:?}");
+    }
+}
+
+#[test]
+fn other_write_forms_over_a_protected_path_ask() {
+    for cmd in [
+        r#"find "$(pwd)/.claude/hooks" -name '*.bak' -delete"#,
+        "find .claude/hooks -type f -delete",
+        "find .claude/hooks -name '*.bak' -exec rm {} +",
+        r#"git checkout "$(git merge-base a b)" -- .claude/hooks"#,
+        "git restore --source=HEAD~1 -- navori.config.json",
+        r#"rsync -a "$(pwd)/a/" .claude/hooks/"#,
+        "rsync -a a/ .claude/hooks/ --delete",
+        "jq . navori.config.json | sponge navori.config.json",
+        "bash -c 'find .claude/hooks -type f -delete'",
+        "out=$(git checkout HEAD -- .claude/settings.json)",
+    ] {
+        let got = run(cmd, false, &repo("feature"));
+        assert!(matches!(got, Some(("ask", _))), "{cmd:?}: {got:?}");
+    }
+    for cmd in [
+        "find .claude/hooks -name '*.sh'",
+        "git checkout feature",
+        "git diff -- .claude/hooks",
+        "git log --oneline -- navori.config.json",
+        "rsync -a .claude/hooks/ /tmp/copy/",
+    ] {
+        assert_eq!(run(cmd, false, &repo("feature")), None, "{cmd:?}");
+    }
+}
+
+#[test]
+fn deep_nesting_asks_next_to_every_action() {
+    for action in [
+        "gh api repos/acme/app/releases -f tag_name=v1",
+        "gh api repos/acme/app/git/refs -f ref=x",
+        "gh api repos/other/app/issues -f title=x",
+        "gh issue create -R other/app -t x",
+        "(rm .claude/hooks/x.sh)",
+    ] {
+        let cmd = format!("x=\"$({action} $(a $(b $(c $(d $(e))))))\"");
+        let got = run(&cmd, false, &repo("feature"));
+        assert!(matches!(got, Some(("ask", _))), "{cmd:?}: {got:?}");
+    }
+    expect(
+        "out=\"$(gh api repos/acme/app/issues --jq '[.[] | select((.a | test(\"(x|y)\")) and .b)] | length' -f title=x -R other/app)\"",
+        Some(("ask", "opaque")),
+    );
+    for cmd in [
+        "out=\"$(gh api repos/acme/app/pulls --jq '\n  .[]\n  | .number\n')\"",
+        "bash -c \"gh pr view 1 --jq '\n  .title\n'\"",
+    ] {
+        assert_eq!(run(cmd, false, &repo("feature")), None, "{cmd:?}");
+    }
+}
+
+#[test]
 fn a_visible_action_keeps_its_own_rule_next_to_an_unrelated_substitution() {
     expect_all(("ask", "pr-merge"), &["gh pr merge 1; echo $(date)"]);
     expect_all(
@@ -641,8 +789,6 @@ fn known_limits_of_the_opaque_rule_stay_open() {
     for cmd in [
         // Variables are not followed, with or without an unrelated substitution.
         "X='gh pr merge 1'; $X $(date)",
-        "F=.claude/settings.json; echo $(date) > $F",
-        "F=.claude/settings.json; cp x $F $(date)",
         // Shell function and variable wrappers around a push.
         "g(){ git \"$@\"; }; g push origin main",
         "G=git; $G push origin main",
@@ -657,7 +803,6 @@ fn known_limits_of_the_opaque_rule_stay_open() {
         // A quoted parenthesis closes the substitution early.
         "echo \"$(echo ')'; gh pr merge 5 )\"",
         // A path the text does not spell next to the write.
-        "sh -c 'cd .claude/hooks && echo x > autonomy-guard.sh'",
         "echo .claude/settings.json | xargs -I{} sh -c 'echo x > {}'",
         // Allowed (or unseen) when visible, so the same inside `sh -c`.
         "sh -c 'navori merge 1'",

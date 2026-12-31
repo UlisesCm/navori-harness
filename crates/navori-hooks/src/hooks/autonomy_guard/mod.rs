@@ -64,7 +64,9 @@ const START: &str = r"(^|[;&|(]|[[:space:]]|/)";
 const SHELL_C: &str =
     r#"(sh|bash|zsh|dash|ksh)([[:space:]]+[^[:space:];&|<>"']+)*[[:space:]]+-[A-Za-z]*c[A-Za-z]*"#;
 /// The words of a publish or a merge.
-const DOUBT: &str = "(^|[^[:alnum:]_-])(publish|merge|push|release|tag)([^[:alnum:]_-]|$)|mergePullRequest|enablePullRequestAutoMerge";
+const DOUBT: &str = "(^|[^[:alnum:]_-])(publish|merge|push|release|tag)([^[:alnum:]_-]|$)|/releases|/git/refs|mergePullRequest|enablePullRequestAutoMerge";
+/// A `gh` call that writes, and may write to another repo.
+const DOUBT_GH: &str = r"(^|[^[:alnum:]_-])gh[[:space:]](.*[[:space:]])?(api[[:space:]].*(-[XfF]|--(method|field|raw-field|input))|(issue|pr|release|label|repo|secret|variable|workflow|run)[[:space:]]+(create|edit|comment|delete|close|set|run|rerun|cancel|review|upload)[[:space:]].*(-R|--repo))";
 /// A redirect into a substitution or a protected path; `2>/dev/null` is neither.
 const DOUBT_TARGET: &str = r#">[>|&[:space:]]*["']?(\$|[^[:space:];|&<>]*(flight-rules\.json|navori\.config\.json|\.claude/|\.navori/autonomy))"#;
 /// A command substitution (three levels of parentheses) or a backtick span.
@@ -78,7 +80,43 @@ const CUT: &str =
 const WORD: &str = r#"([^;&|[:space:]"'\\]|"(\\.|[^"\\])*"|'[^']*'|\\.)"#;
 const GRAPHQL_MERGE: &str = r"mergePullRequest|enablePullRequestAutoMerge";
 const PROTECTED: &str = r"(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)";
-const WRITE_VERB: &str = r"(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i";
+const WRITE_VERB: &str = r"(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown|sponge)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i";
+/// `find -delete` and a `git checkout` or `restore` of paths.
+const OTHER_WRITE: &str = r"(^|[[:space:]])find[[:space:]](.*[[:space:]])?-delete([[:space:]]|$)|(^|[[:space:]])git[[:space:]](.*[[:space:]])?(checkout|restore)[[:space:]](.*[[:space:]])?--([[:space:]]|$)";
+/// What may stand before a word of a command.
+const BEFORE: &str = r"(^|[;&|(]|[[:space:]])";
+/// Verbs that write any of their arguments, and those that write their last one.
+const ANY_ARG: &str = r"(rm|mv|truncate|chmod|chown|sponge|(sed|perl)[[:space:]]+([^;&|]*[[:space:]])?-[^[:space:]]*i[^[:space:]]*)";
+const LAST_ARG: &str = r"(cp|ln|install|tee|rsync)";
+const LAST_END: &str = r"[[:space:]]*($|[;&|)]|[0-9]?>)";
+/// A writer fed by `xargs`, its targets on the input.
+const BY_XARGS: &str = r"xargs[[:space:]]([^;&|]*[[:space:]])?((rm|mv|cp|ln|truncate|chmod|chown|tee|sponge)([[:space:]]|$)|(sed|perl)[[:space:]]+([^;&|]*[[:space:]])?-[^[:space:]]*i)";
+
+/// A protected path reached indirectly: named by a loop list, a `cd`, an assigned value or the
+/// input of `xargs`, then written through a name the text does not spell. It reads the whole
+/// command with its quoted separators masked and its quotes gone, lines joined with `;`.
+fn indirect_pattern() -> String {
+    let b = BEFORE;
+    let for_list = format!(
+        r"{b}for[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]+in[[:space:]][^;]*{PROTECTED}"
+    );
+    let assigned = format!(
+        r"{b}[A-Za-z_][A-Za-z0-9_]*=(\$\([^)]*\)|[^;&|[:space:]])*(\$\([^;)]*)?{PROTECTED}"
+    );
+    let entered = format!(r"{b}(cd|pushd)[[:space:]]+(\$\([^)]*\)|[^;&|[:space:]])*{PROTECTED}");
+    // Through an expansion or `{}`.
+    let by_expansion = format!(
+        r"{b}{ANY_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^;&|[:space:]]*(\$|\{{\}})|{b}{LAST_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^;&|[:space:]]*(\$|\{{\}})[^;&|[:space:]]*{LAST_END}|>[>|]?[[:space:]]*(\$|\{{\}})"
+    );
+    // Through a relative path, which a `cd` turns into the protected one.
+    let by_relative = format!(
+        r"{b}{ANY_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^-/~;&|<>[:space:]][^;&|<>[:space:]]*|{b}{LAST_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^-/~;&|<>[:space:]][^;&|<>[:space:]]*{LAST_END}|>[>|]?[[:space:]]*[^/~&;|>[:space:]]"
+    );
+    format!(
+        r"({for_list}|{assigned}).*({by_expansion}|{BY_XARGS})|{entered}.*({by_expansion}|{by_relative}|{BY_XARGS})|{PROTECTED}[^;]*[|_][[:space:]]*{BY_XARGS}"
+    )
+}
+
 /// `gh` command groups whose [`GH_READ_VERBS`] are known to only read.
 const GH_GROUPS: [&str; 12] = [
     "pr", "issue", "release", "run", "workflow", "repo", "label", "cache", "ruleset", "secret",
@@ -164,6 +202,7 @@ struct Rules {
     named_path: Regex,
     still_nested: Regex,
     doubt: Regex,
+    indirect: Regex,
     verb_write: Regex,
     backticks: Regex,
     hidden_release: Regex,
@@ -236,8 +275,9 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
             word = r#"[^'"();|&<>[:space:]]*"#
         ))?,
         still_nested: r(r"\$\([^()]*[()]")?,
-        doubt: r(DOUBT)?,
-        verb_write: r(&format!("{WRITE_VERB}|{DOUBT_TARGET}"))?,
+        doubt: r(&format!("{DOUBT}|{DOUBT_GH}"))?,
+        indirect: r(&indirect_pattern())?,
+        verb_write: r(&format!("{WRITE_VERB}|{OTHER_WRITE}|{DOUBT_TARGET}"))?,
         backticks: r("`[^`]*`")?,
         hidden_release: r(&format!(r"{GH}release[[:space:]]+(\$[[:space:]]|_Q_|`)"))?,
         hidden_api_word: r(&format!(
@@ -248,7 +288,10 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         ))?,
         graphql: r(GRAPHQL_MERGE)?,
         protected: r(PROTECTED)?,
-        write_verb: r(WRITE_VERB)?,
+        write_verb: r(&format!(
+            // The last: an `rsync` whose destination, its last word, is protected.
+            r"{WRITE_VERB}|{OTHER_WRITE}|(^|[[:space:]])rsync[[:space:]].*{PROTECTED}[^[:space:]]*([[:space:]]+(-[^[:space:]]*|[0-9]*>[^[:space:]]*))*[[:space:]]*$"
+        ))?,
         target_protected: r(&format!(">[>[:space:]]*[^[:space:];&|<>]*{PROTECTED}"))?,
         // A redirect target that is not the literal path: it asks when the text names one.
         target_unknown: r(r"(>[>[:space:]]*([^[:space:]<>]*(\$|`|_Q_|\\|\*|\?|\[)|$|<))")?,
@@ -564,9 +607,72 @@ fn mask_quoted_separators(text: &str) -> String {
     text.split('\n').map(mask).collect::<Vec<_>>().join("\n")
 }
 
-/// The segments the rules judge.
+/// The text with each closed quoted string on one line: a line break inside quotes is data, so
+/// what follows it belongs to the same command. A comment pairs no quote, and neither does what
+/// stands past a `\x05` line, which parts two readings of the hidden code. With `all`, `;`, `&`
+/// and `|` inside quotes turn into data too.
+fn fold_quoted_lines(text: &str, all: bool) -> String {
+    let mut chars: Vec<char> = text.chars().collect();
+    let (mut quote, mut start) = (None, 0);
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        if c == '\u{5}' {
+            quote = None;
+        } else if quote.is_none()
+            && c == '#'
+            && (at == 0 || chars[at - 1].is_ascii_whitespace() || ";&|(".contains(chars[at - 1]))
+        {
+            while at + 1 < chars.len() && chars[at] != '\n' {
+                at += 1;
+            }
+        } else if c == '\\' && quote != Some('\'') {
+            at += 1;
+        } else {
+            match quote {
+                None if c == '"' || c == '\'' => (quote, start) = (Some(c), at),
+                Some(open) if c == open => {
+                    for inner in &mut chars[start..at] {
+                        if *inner == '\n' {
+                            *inner = ' ';
+                        } else if all && matches!(*inner, ';' | '&' | '|') {
+                            *inner = '_';
+                        }
+                    }
+                    quote = None;
+                }
+                _ => {}
+            }
+        }
+        at += 1;
+    }
+    chars.into_iter().collect()
+}
+
+/// The segments the rules judge: those of the text and, when a quoted string spans lines, those
+/// of the text with it folded, so both readings are judged.
 fn segments_of(text: &str, locale: Locale) -> Result<Vec<String>, Failure> {
-    guard_segments(&mask_quoted_separators(&text.replace("\\\n", " ")), locale).map_err(Failure)
+    let split = |text: &str| {
+        guard_segments(&mask_quoted_separators(&text.replace("\\\n", " ")), locale).map_err(Failure)
+    };
+    let mut segments = split(text)?;
+    let folded = fold_quoted_lines(text, false);
+    if folded != text {
+        segments.extend(split(&folded)?);
+    }
+    Ok(segments)
+}
+
+/// One level of quoting taken off, as the shell does to a script.
+fn peel(text: &str, rules: &Rules) -> String {
+    let script = text.replace('\n', "\u{3}").replace("'\\''", "\u{4}");
+    let marked = rules.text.replace_all(&script, "\u{1}${0}\u{2}");
+    let stripped = rules.outer_quote.replace_all(&marked, "");
+    rules
+        .escaped
+        .replace_all(&stripped, "${1}")
+        .replace('\u{4}', "'")
+        .replace('\u{3}', "\n")
 }
 
 /// The text the segment rules may miss. Hidden code is read twice: without any quote, so every
@@ -592,15 +698,7 @@ fn hidden_code(joined: &str, rules: &Rules) -> String {
     let open = open.join("\n");
     let one_line = |text: &str| text.replace('\n', "\u{3}");
     let restore = |text: &str| text.replace('\u{3}', "\n");
-    let script = one_line(&open).replace("'\\''", "\u{4}");
-    let marked = rules.text.replace_all(&script, "\u{1}${0}\u{2}");
-    let stripped = rules.outer_quote.replace_all(&marked, "");
-    let peeled = restore(
-        &rules
-            .escaped
-            .replace_all(&stripped, "${1}")
-            .replace('\u{4}', "'"),
-    );
+    let peeled = peel(&open, rules);
     let code: Vec<String> = spans(joined)
         .into_iter()
         .chain([open.replace('`', ";")])
@@ -617,8 +715,30 @@ fn hidden_code(joined: &str, rules: &Rules) -> String {
         .chain([whole.as_str()])
         .chain(nested.iter().map(String::as_str))
         .collect();
-    let mut out = vec![code.clone(), peeled.clone()];
+    // Folded apart from the other readings: an odd quote in one must not pair into the next.
+    let apart = "\u{5}".to_owned();
+    let mut out = vec![
+        fold_quoted_lines(&peeled, false),
+        apart.clone(),
+        code.clone(),
+        peeled.clone(),
+    ];
     out.extend(spans(&both));
+    out.push(apart.clone());
+    // What a substitution that spans lines holds, its quoted strings folded; then one more level
+    // of quoting off, for a script inside a script.
+    if joined.contains('\n') {
+        let spanned: String = spans(&whole)
+            .iter()
+            .filter(|span| span.contains('\u{3}'))
+            .map(|span| format!("{}\n\u{5}\n", restore(span)))
+            .collect();
+        let again = peel(&format!("{peeled}\n\u{5}\n{spanned}"), rules);
+        out.push(fold_quoted_lines(&spanned, false));
+        out.push(apart.clone());
+        out.push(fold_quoted_lines(&again, false));
+        out.push(apart);
+    }
     // `git -C $(pwd) push` with its quotes gone, and `push "$(a 'b(c)')"` with them.
     out.extend(
         lines
@@ -877,9 +997,19 @@ pub fn classify(
         // Code nested past what is read is doubt when an action shows.
         let doubt = too_deep(&flat, &rules)
             && (rules.doubt.is_match(&flat)
-                || (rules.protected.is_match(&flat) && rules.verb_write.is_match(&flat)));
+                || (rules.protected.is_match(&flat)
+                    && rules.verb_write.is_match(&flat.replace(['(', ')'], " "))));
         if stops || script_is_expansion || graphql_merge || doubt {
             asks.push(OPAQUE_ASK);
+        }
+    }
+    // A protected path reached through a loop, a `cd`, a variable or `xargs`.
+    if rules.protected.is_match(&flat) {
+        let reach = fold_quoted_lines(&cmd.replace("\\\n", " "), true)
+            .replace(['\'', '"', '\\'], "")
+            .replace('\n', ";");
+        if rules.indirect.is_match(&reach) {
+            asks.push(PROTECTED_WRITE);
         }
     }
     // `>|` and `>&file` write too, but the segment split cuts them at the `|` or `&`.

@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:d4e10f7b6817392bab0f83e95af2b10a3fae35a6e9b8fee7ce87193e6aa57148 impl=sha256:401d15c5a8729d32b3f9a0051a352477722f655ae600754b0d9f3361b5d36c97
-# navori:managed start id="autonomy-guard-base" hash="ee17594d" version="0.13.4" source="@navori/core"
+# navori:native-hook v=1 file=sha256:455232ec077a88f2ac975c2dcb916763ee9b774b167ce8d55d9d171c9012b00b impl=sha256:8ee056c0847aef10ccd9f109f79984ae2017ebc75b3443c0b1b2aea3460b016c
+# navori:managed start id="autonomy-guard-base" hash="264a920d" version="0.13.4" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -353,18 +353,42 @@ CUT="(\"[^\"[:space:]]*[;&|][^\"[:space:]]*\"|'[^'[:space:]]*[;&|][^'[:space:]]*
 WORD="([^;&|[:space:]\"'\\\\]|\"(\\\\.|[^\"\\\\])*\"|'[^']*'|\\\\.)"
 QUOTE_CUT="(^|[^[:alnum:]_-])gh([[:space:]]+${WORD}+)*[[:space:]]+api([[:space:]]+${WORD}+)*[[:space:]]+${WORD}*${CUT}${WORD}*([[:space:]]+${WORD}+)*[[:space:]]+[\"']?[\$\`-]"
 # The words of a publish or a merge.
-DOUBT='(^|[^[:alnum:]_-])(publish|merge|push|release|tag)([^[:alnum:]_-]|$)|mergePullRequest|enablePullRequestAutoMerge'
+DOUBT='(^|[^[:alnum:]_-])(publish|merge|push|release|tag)([^[:alnum:]_-]|$)|/releases|/git/refs|mergePullRequest|enablePullRequestAutoMerge'
+# A `gh` call that writes, and may write to another repo.
+DOUBT_GH='(^|[^[:alnum:]_-])gh[[:space:]](.*[[:space:]])?(api[[:space:]].*(-[XfF]|--(method|field|raw-field|input))|(issue|pr|release|label|repo|secret|variable|workflow|run)[[:space:]]+(create|edit|comment|delete|close|set|run|rerun|cancel|review|upload)[[:space:]].*(-R|--repo))'
 # A redirect into a substitution or a protected path; `2>/dev/null` is neither.
 DOUBT_TARGET=">[>|&[:space:]]*[\"']?(\\\$|[^[:space:];|&<>]*(flight-rules\\.json|navori\\.config\\.json|\\.claude/|\\.navori/autonomy))"
 GRAPHQL_MERGE='mergePullRequest|enablePullRequestAutoMerge'
 PROTECTED='(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)'
-WRITE_VERB='(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i'
+WRITE_VERB='(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown|sponge)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i'
+# `find -delete`, a `git checkout` or `restore` of paths, and an `rsync` whose destination, its
+# last word, is protected.
+WRITE_VERB="$WRITE_VERB"'|(^|[[:space:]])find[[:space:]](.*[[:space:]])?-delete([[:space:]]|$)|(^|[[:space:]])git[[:space:]](.*[[:space:]])?(checkout|restore)[[:space:]](.*[[:space:]])?--([[:space:]]|$)|(^|[[:space:]])rsync[[:space:]].*'"${PROTECTED}"'[^[:space:]]*([[:space:]]+(-[^[:space:]]*|[0-9]*>[^[:space:]]*))*[[:space:]]*$'
 API_PATH='(^|/)pulls/[^/]*/merge([?/[:space:]]|$)|/git/refs|/releases([/?[:space:]]|$)'
 GH_API="${GH}api([[:space:]]|\$)"
 GH_ANY='(^|[[:space:]])gh([[:space:]]|$)'
 # Redirect targets: the protected path itself, or one that cannot be told.
 TARGET_PROTECTED=">[>[:space:]]*[^[:space:];&|<>]*${PROTECTED}"
 TARGET_UNKNOWN='(>[>[:space:]]*([^[:space:]<>]*(\$|`|_Q_|\\|\*|\?|\[)|$|<))'
+
+# A protected path reached indirectly: named by a loop list, a `cd`, an assigned value or the
+# input of `xargs`, then written through a name the text does not spell. Read over the whole
+# command with its quoted separators masked and its quotes gone, lines joined with `;`.
+B='(^|[;&|(]|[[:space:]])'
+FOR_LIST="${B}for[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]+in[[:space:]][^;]*${PROTECTED}"
+ASSIGNED="${B}[A-Za-z_][A-Za-z0-9_]*=(\\\$\([^)]*\)|[^;&|[:space:]])*(\\\$\([^;)]*)?${PROTECTED}"
+ENTERED="${B}(cd|pushd)[[:space:]]+(\\\$\([^)]*\)|[^;&|[:space:]])*${PROTECTED}"
+# Verbs that write any of their arguments, and those that write their last one.
+ANY_ARG='(rm|mv|truncate|chmod|chown|sponge|(sed|perl)[[:space:]]+([^;&|]*[[:space:]])?-[^[:space:]]*i[^[:space:]]*)'
+LAST_ARG='(cp|ln|install|tee|rsync)'
+LAST_END='[[:space:]]*($|[;&|)]|[0-9]?>)'
+# Through an expansion or `{}`.
+BY_EXPANSION="${B}${ANY_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^;&|[:space:]]*(\\\$|\{\})|${B}${LAST_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^;&|[:space:]]*(\\\$|\{\})[^;&|[:space:]]*${LAST_END}|>[>|]?[[:space:]]*(\\\$|\{\})"
+# Through a relative path, which a `cd` turns into the protected one.
+BY_RELATIVE="${B}${ANY_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^-/~;&|<>[:space:]][^;&|<>[:space:]]*|${B}${LAST_ARG}[[:space:]]+([^;&|]*[[:space:]])?[^-/~;&|<>[:space:]][^;&|<>[:space:]]*${LAST_END}|>[>|]?[[:space:]]*[^/~&;|>[:space:]]"
+# A writer fed by `xargs`, its targets on the input.
+BY_XARGS="xargs[[:space:]]([^;&|]*[[:space:]])?((rm|mv|cp|ln|truncate|chmod|chown|tee|sponge)([[:space:]]|\$)|(sed|perl)[[:space:]]+([^;&|]*[[:space:]])?-[^[:space:]]*i)"
+INDIRECT="(${FOR_LIST}|${ASSIGNED}).*(${BY_EXPANSION}|${BY_XARGS})|${ENTERED}.*(${BY_EXPANSION}|${BY_RELATIVE}|${BY_XARGS})|${PROTECTED}[^;]*[|_][[:space:]]*${BY_XARGS}"
 
 # Repository facts; any failure is "unknown" (an empty answer).
 nv_current() { git symbolic-ref --quiet --short HEAD 2>/dev/null || true; }
@@ -671,8 +695,51 @@ nv_mask() {
   fi
 }
 
-# One segment per line of the text given.
+# The text with each closed quoted string on one line: a line break inside quotes is data, so
+# what follows it belongs to the same command. A comment pairs no quote, and neither does what
+# stands past a `\005` line, which parts two readings of the hidden code. With a second
+# argument of 1, `;`, `&` and `|` inside quotes turn into data too.
+nv_fold() {
+  LC_ALL=C awk -v sq="'" -v all="${2:-0}" '
+    { n = split($0, t, ""); for (i = 1; i <= n; i++) c[++m] = t[i]; c[++m] = "\n" }
+    END { q = ""
+      for (i = 1; i <= m; i++) {
+        if (c[i] == "\005") { q = ""; continue }
+        if (q == "" && c[i] == "#" && (i == 1 || c[i - 1] ~ /[[:space:];&|(]/)) {
+          while (i < m && c[i] != "\n") i++
+          continue
+        }
+        if (c[i] == "\\" && q != sq) { i++; continue }
+        if (q == "") { if (c[i] == "\"" || c[i] == sq) { q = c[i]; s = i } }
+        else if (c[i] == q) {
+          for (j = s; j < i; j++) {
+            if (c[j] == "\n") c[j] = " "
+            else if (all == 1 && c[j] ~ /[;&|]/) c[j] = "_"
+          }
+          q = ""
+        }
+      }
+      for (i = 1; i < m; i++) printf "%s", c[i] }' <<<"$1"
+}
+
+# One segment per line of the text given; then, when a quoted string spans lines, the segments
+# of the text with it folded, so both readings are judged.
 nv_split() {
+  local folded
+  nv_segments_of "$1"
+  case "$1" in
+    *$'\n'*)
+      case "$1" in
+        *[\"\']*)
+          folded=$(nv_fold "$1")
+          if [ "$folded" != "$1" ]; then nv_segments_of "$folded"; fi
+          ;;
+      esac
+      ;;
+  esac
+}
+
+nv_segments_of() {
   local norm=${1//$'\\\n'/ }
   norm=$(nv_mask "$norm")
   printf '%s\n' "$norm" | sed -E \
@@ -794,6 +861,15 @@ $nv_segments
 EOF
 }
 
+# One level of quoting taken off, as the shell does to a script.
+nv_peel() {
+  local a=$'\001' b=$'\002' d=$'\004'
+  tr '\n' '\003' <<<"$1" \
+    | sed -E -e "s/'\\\\''/${d}/g" -e "s/$TEXT/${a}&${b}/g" -e "s/${a}[\"']//g" -e "s/[\"']${b}//g" \
+      -e 's/\\(["\\$`])/\1/g' -e "s/${d}/'/g" \
+    | tr '\003' '\n'
+}
+
 # The text of every substitution closed on its line, its own quotes kept.
 nv_spans() {
   grep -oE -- "$SPAN" <<<"$1" | sed 's/^\$(//' | tr '`' ';' || true
@@ -808,13 +884,10 @@ nv_spans() {
 # collapsed to `$`, or to the protected path it names, so what surrounds it keeps its shape.
 # `>|` and `>&` read as `>`.
 nv_hidden_code() {
-  local a=$'\001' b=$'\002' n=$'\003' d=$'\004' open peeled code both joined
+  local a=$'\001' b=$'\002' n=$'\003' e=$'\005' open peeled code both joined spanned
   open=$(awk -v script="$SCRIPT" 'f { print; next } { t = $0; while (gsub(/\([^()]*\)/, "", t)) ; gsub(/`[^`]*`/, "", t)
     if ($0 ~ script || index(t, "$(") || index(t, "`")) { f = 1; print } }' <<<"$nv_joined")
-  peeled=$(tr '\n' '\003' <<<"$open" \
-    | sed -E -e "s/'\\\\''/${d}/g" -e "s/$TEXT/${a}&${b}/g" -e "s/${a}[\"']//g" -e "s/[\"']${b}//g" \
-      -e 's/\\(["\\$`])/\1/g' -e "s/${d}/'/g" \
-    | tr '\003' '\n')
+  peeled=$(nv_peel "$open")
   code=$({
     nv_spans "$nv_joined"
     printf '%s\n' "$open" | tr '`' ';'
@@ -825,8 +898,23 @@ nv_hidden_code() {
   joined=$(printf '%s\n' "$both" && tr '\n' '\003' <<<"$both")
   joined=$joined$'\n'$(nv_spans "$joined")
   {
-    printf '%s\n' "$code" "$peeled"
+    # Folded apart from the other readings: an odd quote in one must not pair into the next.
+    nv_fold "$peeled"
+    printf '%s\n' "$e" "$code" "$peeled"
     nv_spans "$both"
+    printf '%s\n' "$e"
+    # What a substitution that spans lines holds, its quoted strings folded; then one more level
+    # of quoting off, for a script inside a script.
+    case "$nv_joined" in
+      *$'\n'*)
+        spanned=$(nv_spans "$(tr '\n' '\003' <<<"$both")" | grep -F -- "$n" \
+          | awk -v e="$e" '{ print; print e }' | tr '\003' '\n') || true
+        nv_fold "$spanned"
+        printf '%s\n' "$e"
+        nv_fold "$(nv_peel "$peeled"$'\n'"$e"$'\n'"$spanned")"
+        printf '%s\n' "$e"
+        ;;
+    esac
     # `git -C $(pwd) push` with its quotes gone, and `push "$(a 'b(c)')"` with them.
     sed -E -e "s/$SPAN/\$/g" <<<"$joined"$'\n'"$code" | tr '\003' '\n'
     # `rm "$(ls <protected>)"` writes the path it names.
@@ -864,7 +952,7 @@ if [ "$nv_gate" = 1 ] && [ -z "$nv_first_rule" ]; then
   nv_code=$(nv_hidden_code)
   nv_judge "$nv_code"
   # Code nested past what is read is doubt when an action shows.
-  if nv_too_deep "$nv_flat" && { G "$nv_flat" "$DOUBT" || { G "$nv_flat" "$PROTECTED" && G "$nv_flat" "$WRITE_VERB|$DOUBT_TARGET"; }; }; then
+  if nv_too_deep "$nv_flat" && { G "$nv_flat" "$DOUBT|$DOUBT_GH" || { G "$nv_flat" "$PROTECTED" && G "$(tr '()' '  ' <<<"$nv_flat")" "$WRITE_VERB|$DOUBT_TARGET"; }; }; then
     nv_ask opaque "$NV_OPAQUE"
   fi
   # A script that is an expansion, and a GraphQL merge behind a quote.
@@ -873,6 +961,12 @@ if [ "$nv_gate" = 1 ] && [ -z "$nv_first_rule" ]; then
     nv_ask opaque "$NV_OPAQUE"
   fi
   nv_hidden=0
+fi
+
+# A protected path reached through a loop, a `cd`, a variable or `xargs`.
+if [ -z "$nv_first_rule" ] && G "$nv_flat" "$PROTECTED" \
+  && G "$(nv_fold "${cmd//$'\\\n'/ }" 1 | tr -d "'\"\\\\" | tr '\n' ';')" "$INDIRECT"; then
+  nv_ask protected-write "a shell write to flight rules, project config, Claude settings, hooks or the consent store needs confirmation"
 fi
 
 # `>|` and `>&file` write too, but the segment split cuts them at the `|` or `&`.
