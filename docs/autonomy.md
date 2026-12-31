@@ -314,16 +314,19 @@ Ask:
   is a known read, such as `gh pr view`, `gh run list`, `gh search` or a `gh api` call with no write.
   A `gh api` call with a flag or an expansion after a quoted or escaped separator is not a known read.
 - `HOME=... navori merge`.
-- A shell write (`>`, `tee`, `cp`, `mv`, `rm`, `sed -i` and similar) to the flight rules, the project
+- A shell write (`>`, `tee`, `cp`, `mv`, `rm`, `sed -i`, `find -delete`, `git checkout|restore … --`,
+  `rsync`, `sponge` and similar) to the flight rules, the project
   config, Claude settings, hooks or the consent store. A redirect counts only when it can reach the
   protected path, so `cat <protected> > /tmp/copy` passes. A `$(...)` that names a
-  protected path counts as that path, quoted or not.
+  protected path counts as that path, quoted or not. A protected path that is the list of a `for`, the
+  target of a `cd`, an assigned value or the input of `xargs` asks when the same command writes through
+  an expansion or `{}` (after the `cd`, also a relative path).
 - Hidden code (rule `opaque`): the argument of `sh -c` or `eval`, a `$(...)` or a backtick span that
   contains something these rules would block or ask about. A visible action is judged by its own
   rule, so an unrelated `$(...)` next to it does not ask. When the end of the hidden code is not certain,
-  it is read to the end of the command. A `;`, `&` or `|` inside a quoted word is data, not a separator.
+  it is read to the end of the command. A `;`, `&`, `|` or line break inside quotes is data, not a separator.
   Code nested deeper than three levels of parentheses asks when the command names a publish, merge,
-  push, release or tag, or writes a protected path. A script that is itself an expansion (`sh -c "$X"`) asks. In the shell form, a command of more than 20 segments that takes over 6 seconds
+  push, release or tag, holds a `gh` write, or writes a protected path. A script that is itself an expansion (`sh -c "$X"`) asks. In the shell form, a command of more than 20 segments that takes over 6 seconds
   to judge also asks, instead of reaching the hook timeout, which does not block.
 - A command string the hook cannot read without `jq` or `node` (an escape such as `\u001b`), when the
   payload names a guarded word. As in `guard-destructive` (#1895), it asks where the host shows a hook
@@ -337,10 +340,12 @@ removed. The rules look for the command anywhere in a segment, so `env`, `sudo`,
 Known limits of `opaque`, because the guard is a seatbelt and not a boundary (`docs/DIRECTION.md`,
 invariant 9). These pass: a command built from variables (`X='gh pr merge 1'; $X`), one piped or
 redirected into a shell (`echo '...' | sh`, `bash <<< '...'`), a shell function or variable that wraps
-`git` (`g push`, `$G push`), a protected path held in a variable, a GraphQL query read from a file, code
+`git` (`g push`, `$G push`), a protected path in a variable assigned outside the command, a GraphQL query read from a file, code
 after an unbalanced parenthesis inside `$(...)`, quoted (`')'`) or not (`case a in a)`), a `git` or `gh`
-named with a path or a leading backslash next to hidden code, a protected directory entered first
-(`cd .claude/hooks && rm $(ls)`), `navori merge` after an `export`, a push whose `--repo` is a
+named with a path or a leading backslash next to hidden code, a protected path handed to an
+interpreter (`python3 - "$(pwd)/.claude/settings.json"`) or to a `while read` loop, `cd .claude && rm
+settings.json`, a `git checkout` or `restore` of a protected path without `--`, quotes that pair across
+commands (`echo "it's";npm publish;echo "it's"`), a multi-line argument under three nested shells, `navori merge` after an `export`, a push whose `--repo` is a
 substitution, a `gh release` whose verb is a variable, text sent to `ssh` or `tmux send-keys`, and, inside
 hidden code, a redirect to a quoted path with blanks. `sh -c 'navori
 merge 1'` passes in the main session because the visible form does.
