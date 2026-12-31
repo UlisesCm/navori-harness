@@ -316,12 +316,14 @@ Ask:
 - `HOME=... navori merge`.
 - A shell write (`>`, `tee`, `cp`, `mv`, `rm`, `sed -i` and similar) to the flight rules, the project
   config, Claude settings, hooks or the consent store. A redirect counts only when it can reach the
-  protected path, so `cat <protected> > /tmp/copy` passes. `sed -i` over a `$(...)` that names a
-  protected path asks.
+  protected path, so `cat <protected> > /tmp/copy` passes. A `$(...)` that names a
+  protected path counts as that path, quoted or not.
 - Hidden code (rule `opaque`): the argument of `sh -c` or `eval`, a `$(...)` or a backtick span that
   contains something these rules would block or ask about. A visible action is judged by its own
   rule, so an unrelated `$(...)` next to it does not ask. When the end of the hidden code is not certain,
-  it is read to the end of the command. A script that is itself an expansion (`sh -c "$X"`) asks. In the shell form, a command of more than 20 segments that takes over 6 seconds
+  it is read to the end of the command. A `;`, `&` or `|` inside a quoted word is data, not a separator.
+  Code nested deeper than three levels of parentheses asks when the command names a publish, merge,
+  push, release or tag, or writes a protected path. A script that is itself an expansion (`sh -c "$X"`) asks. In the shell form, a command of more than 20 segments that takes over 6 seconds
   to judge also asks, instead of reaching the hook timeout, which does not block.
 - A command string the hook cannot read without `jq` or `node` (an escape such as `\u001b`), when the
   payload names a guarded word. As in `guard-destructive` (#1895), it asks where the host shows a hook
@@ -336,8 +338,11 @@ Known limits of `opaque`, because the guard is a seatbelt and not a boundary (`d
 invariant 9). These pass: a command built from variables (`X='gh pr merge 1'; $X`), one piped or
 redirected into a shell (`echo '...' | sh`, `bash <<< '...'`), a shell function or variable that wraps
 `git` (`g push`, `$G push`), a protected path held in a variable, a GraphQL query read from a file, code
-after a quoted parenthesis inside `$(...)`, a `gh` named with a path inside `sh -c`, and, inside hidden
-code, a redirect to a quoted path with blanks. `sh -c 'navori
+after an unbalanced parenthesis inside `$(...)`, quoted (`')'`) or not (`case a in a)`), a `git` or `gh`
+named with a path or a leading backslash next to hidden code, a protected directory entered first
+(`cd .claude/hooks && rm $(ls)`), `navori merge` after an `export`, a push whose `--repo` is a
+substitution, a `gh release` whose verb is a variable, text sent to `ssh` or `tmux send-keys`, and, inside
+hidden code, a redirect to a quoted path with blanks. `sh -c 'navori
 merge 1'` passes in the main session because the visible form does.
 Text that only mentions a guarded command inside backticks still asks.
 
