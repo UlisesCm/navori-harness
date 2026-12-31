@@ -78,7 +78,12 @@ control character outside quotes. With delivery `commit` nothing goes back; it a
 
 Known limits, sent back to the agent although they may change the destination: a program named through
 a variable, a zsh autocd, `c\d`, `hub`, `echo remote add x y | xargs git`, `git diff --output=.git/config`,
-and a `git` split by a backslash-newline when a comment keeps the lines from being joined.
+a `git` split by a backslash-newline when a comment keeps the lines from being joined, and a step that
+writes into `.git/` or runs a script.
+
+The hook does not fire at all, as before, when `gh pr` follows a shell keyword or a wrapper (`if …; then
+gh pr …`, a loop, `{ …; }`, `! …`, `time`, `env`, `timeout`, `bash -c`), nor for `gh pr new` or a `-R` before
+the verb (#2218).
 
 A first segment `cd <path>`, followed by `&&`, `;` or a newline, is accepted only when the path is
 absolute and literal (no `$`, backtick, backslash, `~` or `..`; blanks only inside one pair of quotes)
