@@ -62,12 +62,34 @@ At `pr` or `merge`, the `pr-publisher-confirm` hook lets a main-session `gh pr c
 without a dialog when the fast gate is green for the clean tree (`navori gate probe --clean`), the
 command passes an explicit `--base` equal to `prTarget`, targets the own repo (no `-R`/`--repo`,
 no `--head`) and has no segment that changes the cwd or the repo. A PR opened ready still needs
-the full gate green. Anything else asks, and a subagent always asks.
+the full gate green, with the same repo and base. A subagent always asks.
 
-A first segment `cd <path> &&` is accepted only when the path is absolute and literal (no quotes,
-`$`, backtick, backslash, `~` or `..`) and its canonical form is the canonical form of an entry of
-`git worktree list --porcelain` run from the hook's cwd. The gates are then probed in that directory.
-A relative path, another repo, a `cd` later in the chain or `cd -` asks.
+What the hook cannot read is split in two. Doubt about the destination goes to the person: another
+repo, base, head or directory, or a flag the hook does not know, asks even with a green gate. A
+destination that is proved inside a form it cannot read (other steps in the same call, a variable, a
+`--head` equal to the current branch) goes back to the agent: the call exits 2, nothing runs, and the
+reason says to repeat the same `gh pr` command alone. A `gh pr create` whose only gap is `--base`
+also goes back, to name the base. In the same call, a `git` or `gh` step outside a short list (`unlisted`
+in `pr_publisher_confirm/mod.rs`: reads, `git add`, `git commit`, `git fetch` and a push to `origin`) also
+asks: it may change the remote, repo or branch, and that change would outlive the call. Text that the hook had to drop to read the command (a heredoc
+body, a comment) never lets it pass, and neither does a `$(`, `${` or backtick inside double quotes. An
+argument with `<` or `>` that is not one whole output redirection asks, and so does a non-ASCII or
+control character outside quotes. With delivery `commit` nothing goes back; it asks.
+
+Known limits, sent back to the agent although they may change the destination: a program named through
+a variable, a zsh autocd, `c\d`, `hub`, `echo remote add x y | xargs git`, `git diff --output=.git/config`,
+a `git` split by a backslash-newline when a comment keeps the lines from being joined, and a step that
+writes into `.git/` or runs a script.
+
+The hook does not fire at all, as before, when `gh pr` follows a shell keyword or a wrapper (`if …; then
+gh pr …`, a loop, `{ …; }`, `! …`, `time`, `env`, `timeout`, `bash -c`), nor for `gh pr new` or a `-R` before
+the verb (#2218).
+
+A first segment `cd <path>`, followed by `&&`, `;` or a newline, is accepted only when the path is
+absolute and literal (no `$`, backtick, backslash, `~` or `..`; blanks only inside one pair of quotes)
+and its canonical form is the canonical form of an entry of `git worktree list --porcelain` run from
+the hook's cwd. The gates are then probed in that directory. A relative path, another repo, a `cd`
+later in the chain or `cd -` asks.
 
 In every engine, `guard-destructive` blocks a push to `main`, and a push with no refspec or with
 `HEAD` while the current branch is `main` or the base branch (reason `push-base`).
@@ -314,20 +336,19 @@ Ask:
   is a known read, such as `gh pr view`, `gh run list`, `gh search` or a `gh api` call with no write.
   A `gh api` call with a flag or an expansion after a quoted or escaped separator is not a known read.
 - `HOME=... navori merge`.
-- A shell write (`>`, `tee`, `cp`, `mv`, `rm`, `sed -i`, `find -delete`, `git checkout|restore … --`,
-  `rsync`, `sponge` and similar) to the flight rules, the project
-  config, Claude settings, hooks or the consent store. A redirect counts only when it can reach the
-  protected path, so `cat <protected> > /tmp/copy` passes. A `$(...)` that names a
-  protected path counts as that path, quoted or not. A protected path that is the list of a `for`, the
-  target of a `cd`, an assigned value or the input of `xargs` asks when the same command writes through
-  an expansion or `{}` (after the `cd`, also a relative path).
+- A shell write to the flight rules, the project config, Claude settings, hooks or the consent store.
+  The writes it knows are a redirect, `rm`, `mv`, `tee`, `sed -i` and similar, the destination of `cp`,
+  `ln`, `install` and `rsync`, `dd of=`, `curl -o`, `sponge`, `find -delete`, and `git checkout` or
+  `restore` of a path. It follows assignments, `for`, `cd`, `pushd`, `read` and `xargs` inside the command
+  to the target of each write, so reading a protected file and writing elsewhere passes.
 - Hidden code (rule `opaque`): the argument of `sh -c` or `eval`, a `$(...)` or a backtick span that
   contains something these rules would block or ask about. A visible action is judged by its own
   rule, so an unrelated `$(...)` next to it does not ask. When the end of the hidden code is not certain,
-  it is read to the end of the command. A `;`, `&`, `|` or line break inside quotes is data, not a separator.
+  it is read to the end of the command. Quotes pair left to right, and
+  what is inside them is data, unless it names a protected path.
   Code nested deeper than three levels of parentheses asks when the command names a publish, merge,
-  push, release or tag, holds a `gh` write, or writes a protected path. A script that is itself an expansion (`sh -c "$X"`) asks. In the shell form, a command of more than 20 segments that takes over 6 seconds
-  to judge also asks, instead of reaching the hook timeout, which does not block.
+  push, release or tag, holds a `gh` write, or writes a protected path. A script that is itself an expansion (`sh -c "$X"`) asks. In the shell form, a long command that takes
+  over 6 seconds to judge also asks, instead of reaching the hook timeout, which does not block.
 - A command string the hook cannot read without `jq` or `node` (an escape such as `\u001b`), when the
   payload names a guarded word. As in `guard-destructive` (#1895), it asks where the host shows a hook
   ask and exits 2 elsewhere, instead of passing as "no command".
@@ -340,15 +361,14 @@ removed. The rules look for the command anywhere in a segment, so `env`, `sudo`,
 Known limits of `opaque`, because the guard is a seatbelt and not a boundary (`docs/DIRECTION.md`,
 invariant 9). These pass: a command built from variables (`X='gh pr merge 1'; $X`), one piped or
 redirected into a shell (`echo '...' | sh`, `bash <<< '...'`), a shell function or variable that wraps
-`git` (`g push`, `$G push`), a protected path in a variable assigned outside the command, a GraphQL query read from a file, code
-after an unbalanced parenthesis inside `$(...)`, quoted (`')'`) or not (`case a in a)`), a `git` or `gh`
-named with a path or a leading backslash next to hidden code, a protected path handed to an
-interpreter (`python3 - "$(pwd)/.claude/settings.json"`) or to a `while read` loop, `cd .claude && rm
-settings.json`, a `git checkout` or `restore` of a protected path without `--`, quotes that pair across
-commands (`echo "it's";npm publish;echo "it's"`), a multi-line argument under three nested shells, `navori merge` after an `export`, a push whose `--repo` is a
-substitution, a `gh release` whose verb is a variable, text sent to `ssh` or `tmux send-keys`, and, inside
-hidden code, a redirect to a quoted path with blanks. `sh -c 'navori
-merge 1'` passes in the main session because the visible form does.
+`git` (`g push`, `$G push`), a GraphQL query read from a file, code after an unbalanced parenthesis inside
+`$(...)`, quoted (`')'`) or not (`case a in a)`), a `git` or `gh` named with a path or a leading backslash
+next to hidden code, `navori merge` after an `export`, a push whose `--repo` is a substitution, a
+`gh release` whose verb is a variable, text sent to `ssh` or `tmux send-keys`, and a continued argument
+under three nested shells. For protected files: `tar -C`, `unzip -d`, `git apply` and `touch`; a path held in
+an array, a function parameter or a variable assigned outside the command; an interpreter given the path
+(`python3 - "$(pwd)/.claude/settings.json"`); `cd .claude && rm settings.json`; and a recursive copy into
+`.claude` itself. `sh -c 'navori merge 1'` passes in the main session because the visible form does.
 Text that only mentions a guarded command inside backticks still asks.
 
 ## Comment grant (E2, native only)
