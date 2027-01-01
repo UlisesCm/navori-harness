@@ -337,18 +337,15 @@ Ask:
   A `gh api` call with a flag or an expansion after a quoted or escaped separator is not a known read.
 - `HOME=... navori merge`.
 - A shell write to the flight rules, the project config, Claude settings, hooks or the consent store.
-  The writes it knows are a redirect, `rm`, `mv`, `tee`, `sed -i` and similar, the destination of `cp`,
-  `ln`, `install` and `rsync`, `dd of=`, `curl -o`, `sponge`, `find -delete`, and `git checkout` or
-  `restore` of a path. It follows assignments, `for`, `cd`, `pushd`, `read` and `xargs` inside the command
-  to the target of each write, so reading a protected file and writing elsewhere passes.
-- Hidden code (rule `opaque`): the argument of `sh -c` or `eval`, a `$(...)` or a backtick span that
-  contains something these rules would block or ask about. A visible action is judged by its own
-  rule, so an unrelated `$(...)` next to it does not ask. When the end of the hidden code is not certain,
-  it is read to the end of the command. Quotes pair left to right, and
-  what is inside them is data, unless it names a protected path.
-  Code nested deeper than three levels of parentheses asks when the command names a publish, merge,
-  push, release or tag, holds a `gh` write, or writes a protected path. A script that is itself an expansion (`sh -c "$X"`) asks. In the shell form, a long command that takes
-  over 6 seconds to judge also asks, instead of reaching the hook timeout, which does not block.
+  The writes it knows are a redirect, a write verb (`rm`, `mv`, `cp`, `tee`, `sed -i` and similar) and the
+  forms listed in the net below.
+- The net, when no other rule fires. It parses nothing: it reads the command as one text, with
+  continuations joined, the bodies of data heredocs removed and every quote and backslash deleted. It
+  asks for a protected path in a command that also holds a write verb (rule `protected-write`), and for
+  code to run (`$(...)`, a backtick, `sh -c`, `eval`) in a command that also names a guarded action, or
+  a script that is itself an expansion, such as `sh -c "$X"` (rule `opaque`). A command over 1 MiB asks.
+  The net never denies. It prefers a question to a gap, so a command that reads a protected file and
+  writes elsewhere may ask, and so may text that only mentions a guarded action next to a `$(...)`.
 - A command string the hook cannot read without `jq` or `node` (an escape such as `\u001b`), when the
   payload names a guarded word. As in `guard-destructive` (#1895), it asks where the host shows a hook
   ask and exits 2 elsewhere, instead of passing as "no command".
@@ -358,18 +355,11 @@ removed. The rules look for the command anywhere in a segment, so `env`, `sudo`,
 `timeout`, `xargs`, `exec` and `command` do not hide it. A quoted span without blanks is unquoted
 (`"main"` is `main`). Other quoted spans are data.
 
-Known limits of `opaque`, because the guard is a seatbelt and not a boundary (`docs/DIRECTION.md`,
-invariant 9). These pass: a command built from variables (`X='gh pr merge 1'; $X`), one piped or
-redirected into a shell (`echo '...' | sh`, `bash <<< '...'`), a shell function or variable that wraps
-`git` (`g push`, `$G push`), a GraphQL query read from a file, code after an unbalanced parenthesis inside
-`$(...)`, quoted (`')'`) or not (`case a in a)`), a `git` or `gh` named with a path or a leading backslash
-next to hidden code, `navori merge` after an `export`, a push whose `--repo` is a substitution, a
-`gh release` whose verb is a variable, text sent to `ssh` or `tmux send-keys`, and a continued argument
-under three nested shells. For protected files: `tar -C`, `unzip -d`, `git apply` and `touch`; a path held in
-an array, a function parameter or a variable assigned outside the command; an interpreter given the path
-(`python3 - "$(pwd)/.claude/settings.json"`); `cd .claude && rm settings.json`; and a recursive copy into
-`.claude` itself. `sh -c 'navori merge 1'` passes in the main session because the visible form does.
-Text that only mentions a guarded command inside backticks still asks.
+Known limits, because the guard is a seatbelt and not a boundary (`docs/DIRECTION.md`, invariant 9).
+These pass, and `known_limits_of_the_net_stay_open` pins them: an interpreter given a protected path
+(`python3 fix.py .claude/settings.json`), `rm` of a variable assigned outside the command, a recursive
+copy into the parent of a protected directory, a `gh release` whose verb is a variable, a command sent
+through `ssh`, and `git` named with its path. A command built in pieces from variables can also pass.
 
 ## Comment grant (E2, native only)
 
