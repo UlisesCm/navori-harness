@@ -731,7 +731,7 @@ fn reads_that_the_net_lets_pass_or_asks_about() {
     }
 }
 
-/// Passes that stay: a seatbelt, not a sandbox.
+/// The shell runs the body of an unquoted heredoc, and blanks do not hide a quoted target.
 #[test]
 fn an_unquoted_heredoc_body_runs_and_a_quoted_target_with_blanks_asks() {
     expect_asks(&[
@@ -749,6 +749,7 @@ fn an_unquoted_heredoc_body_runs_and_a_quoted_target_with_blanks_asks() {
     }
 }
 
+/// Passes that stay: a seatbelt, not a sandbox.
 #[test]
 fn known_limits_of_the_net_stay_open() {
     for cmd in [

@@ -340,14 +340,17 @@ Ask:
   The writes it knows are a redirect, a write verb (`rm`, `mv`, `cp`, `tee`, `sed -i` and similar) and the
   forms listed in the net below.
 - The net, when no other rule fires. It parses nothing: it reads the command as one text, with
-  continuations joined, the bodies of data heredocs removed and every quote and backslash deleted. It
+  continuations joined, the bodies of data heredocs removed and every quote and backslash deleted. A body
+  is data only when its tag is quoted or escaped (`<<'EOF'`) and `cat` reads it: the shell runs the
+  backticks and `$(...)` of the others. It
   asks for a protected path in a command that also holds a write verb (rule `protected-write`), and for
   code to run (`$(...)`, a backtick, `sh -c`, `eval`) in a command that also names a guarded action, or
   a script that is itself an expansion, such as `sh -c "$X"` (rule `opaque`). A command over 1 MiB asks.
   The net never denies. It prefers a question to a gap, so a command that reads a protected file and
   writes elsewhere may ask, and so may text that only mentions a guarded action next to a `$(...)`.
-- In the shell form only, a long command that takes over 6 seconds to judge, instead of reaching the hook
-  timeout, which does not block.
+- In the shell form only, a command still being judged after 6 seconds. The check runs between stages, so
+  it lowers the chance of reaching the hook timeout, which does not block, but does not rule it out. On a
+  loaded machine a short command may ask for this reason.
 - A command string the hook cannot read without `jq` or `node` (an escape such as `\u001b`), when the
   payload names a guarded word. As in `guard-destructive` (#1895), it asks where the host shows a hook
   ask and exits 2 elsewhere, instead of passing as "no command".
