@@ -733,6 +733,23 @@ fn reads_that_the_net_lets_pass_or_asks_about() {
 
 /// Passes that stay: a seatbelt, not a sandbox.
 #[test]
+fn an_unquoted_heredoc_body_runs_and_a_quoted_target_with_blanks_asks() {
+    expect_asks(&[
+        "cat > README.md <<EOF\nRun `npm publish` to release\nEOF",
+        "gh pr comment 1 --body \"$(cat <<EOF\nRun `gh pr merge 12 --squash`\nEOF\n)\"",
+        "cat > \"/u/My Repo/.claude/hooks/a.sh\" <<'EOF'\n$(date)\nEOF",
+        "jq --arg d \"$(date +%F)\" . a > \"/u/My Repo/navori.config.json\"",
+    ]);
+    for cmd in [
+        "cat > README.md <<'EOF'\nRun `npm publish` to release\nEOF",
+        "cat > README.md <<\\EOF\nRun `npm publish` to release\nEOF",
+        "gh pr comment 1 --body \"$(cat <<\"EOF\"\nRun `gh pr merge 12`\nEOF\n)\"",
+    ] {
+        expect(cmd, None);
+    }
+}
+
+#[test]
 fn known_limits_of_the_net_stay_open() {
     for cmd in [
         "python3 fix.py .claude/settings.json",
@@ -807,6 +824,11 @@ fn hostile_and_long_commands_end_in_time() -> std::io::Result<()> {
         format!(
             "cat > x.md <<EOF\n{}EOF\ngit push origin main",
             repeat("text line here\n", 70_000)
+        ),
+        // 190 KB of short lines in a quoted body, which the net removes.
+        format!(
+            "cat > x.md <<'EOF'\n{}EOF\ngit push origin main",
+            repeat("x\n", 97_000)
         ),
     ];
     let dir = fixture_repo()?;

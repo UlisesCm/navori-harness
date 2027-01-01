@@ -20,7 +20,7 @@
 #     another repo passes.
 #
 # THE NET. When no rule fired, nothing is parsed: the text with its continuations joined, the
-# bodies of data heredocs removed and every quote and backslash deleted is read as a whole. It
+# bodies of quoted data heredocs removed and every quote and backslash deleted is read as a whole. It
 # asks for a protected path next to a write verb, for code to run (`$(`, a backtick, `sh -c`,
 # `eval`) next to an action, and for a script that is an expansion. A read that also holds a
 # write verb may ask. Denies come only from the segment rules.
@@ -47,7 +47,6 @@ SECONDS=0
 nv_payload_fields="permission_mode tool_input.command"
 payload_load() { :; }
 # navori:include extract-cmd
-# navori:include gate-trigger
 
 # THE CHEAP GATE: a payload mentioning none of these words has nothing to classify.
 case "$payload" in
@@ -96,6 +95,9 @@ GH_ANY='(^|[[:space:]])gh([[:space:]]|$)'
 # Redirect targets: the protected path itself, or one that cannot be told.
 TARGET_PROTECTED=">[>[:space:]]*[^[:space:];&|<>]*${PROTECTED}"
 TARGET_UNKNOWN='(>[>[:space:]]*([^[:space:]<>]*(\$|`|_Q_|\\|\*|\?|\[)|$|<))'
+# A quoted redirect target that names a protected path: it may hold blanks, which the text
+# without quotes cuts.
+TARGET_QUOTED=">[>|&]*[[:space:]]*(\"[^\"]*|'[^']*)${PROTECTED}"
 # The net. Verbs that write, wherever they stand.
 NET_WRITE='(^|[[:space:];|&(`/])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown|sponge|rsync|patch|touch|unzip)([[:space:];)]|$)|(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i|-delete([[:space:];)]|$)|git[[:space:]][^;|&]*(checkout|restore|apply)([[:space:]]|$)|(curl|wget)[[:space:]](.*[[:space:]])?(-[A-Za-z]*[oO]|--output)|tar[[:space:]]+(-?[A-Za-z]*x|--extract)'
 # Under the net the `.claude` directory named by itself is protected too: a path may be built on
@@ -532,14 +534,49 @@ nv_joined=$(awk 'NR > 1 { if (sub(/\\$/, " ", held)) printf "%s", held; else pri
   { held = $0 } END { printf "%s", held }' <<<"$cmd")
 nv_flat=$(printf '%s' "$nv_joined" | tr '\n' ' ')
 
-# The text of the net: heredoc data out, then no quote and no backslash.
-nv_text=$nv_joined
-if [ "${#nv_text}" -le 200000 ]; then
-  navori_strip_heredoc_bodies "$nv_text"
-  nv_text=$navori_heredoc_stripped
-fi
-nv_text=$(printf '%s' "$nv_text" | tr -d "'\"\\\\" | sed -E -e 's/>\|/> /g' -e 's/[0-9]*>&[0-9-]//g' -e 's/>&/> /g')
-nv_one=$(printf '%s' "$nv_text" | tr '\n' ' ')
+# The text without data heredocs, in one linear pass. Only a body whose tag is quoted or escaped
+# is data: the shell runs `$(...)` and backticks in the others. The other conditions are those of
+# `navori_strip_heredoc_bodies`: `cat`, a known data consumer, nothing chained after the tag.
+nv_strip_data() {
+  LC_ALL=C awk '
+    { all[NR] = $0 }
+    inbody { line = $0; if (dash) sub(/^\t+/, "", line); if (line == tag) inbody = 0; next }
+    { kept[++n] = $0 }
+    (at = index($0, "<<")) {
+      before = substr($0, 1, at - 1); rest = substr($0, at + 2)
+      if (rest ~ /^</) next
+      dash = sub(/^-/, "", rest)
+      sub(/^[ \t\r]+/, "", rest)
+      q = substr(rest, 1, 1); rest = substr(rest, 2)
+      if (q == "\047" || q == "\042") {
+        end = index(rest, q)
+        if (!end) next
+        tag = substr(rest, 1, end - 1); rest = substr(rest, end + 1)
+      } else if (q == "\\") {
+        match(rest, /^[A-Za-z0-9_.-]*/)
+        tag = substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1)
+      } else next
+      if (tag == "" || rest ~ /[|;&]|<</) next
+      seg = before; pre = ""
+      if (index(before, "$(")) {
+        match(before, /.*[$][(]/); seg = substr(before, RLENGTH + 1); pre = substr(before, 1, RLENGTH - 2)
+      } else if (index(before, "`")) {
+        match(before, /.*`/); seg = substr(before, RLENGTH + 1); pre = substr(before, 1, RLENGTH - 1)
+      }
+      if (pre != "") {
+        if (index(pre, "&&")) sub(/.*&&/, "", pre)
+        if (index(pre, ";")) sub(/.*;/, "", pre)
+        if (index(pre, "|")) sub(/.*[|]/, "", pre)
+        sub(/^[ \t\r]+/, "", pre); sub(/[ \t\r].*/, "", pre)
+        if (pre !~ /^(gh|git|echo|printf)$/) next
+      }
+      sub(/^[ \t\r]+/, "", seg)
+      if (seg ~ /[|;&]/ || seg !~ /^cat([ \t\r]|$)/) next
+      inbody = 1
+    }
+    END { if (inbody) for (i = 1; i <= NR; i++) print all[i]; else for (i = 1; i <= n; i++) print kept[i] }
+  ' <<<"$1"
+}
 
 if G "$nv_flat" "$GRAPHQL_MERGE" && G "$nv_flat" "$GH_API"; then
   nv_ask graphql-merge "a GraphQL merge mutation needs confirmation"
@@ -552,8 +589,19 @@ nv_quotes_in_doubt() {
   awk '{ a = gsub("\047", "&"); b = gsub("\042", "&"); if ((a && b) || a % 2 || b % 2) f = 1 } END { exit !f }' <<<"$nv_joined"
 }
 
+# The text of the net, built only after every deny had its turn: data heredocs out, then no
+# quote and no backslash.
+nv_body=""
+nv_text=""
+nv_one=""
+if [ -z "$nv_first_rule" ] && ! nv_late; then
+  nv_body=$(nv_strip_data "$nv_joined")
+  nv_text=$(printf '%s' "$nv_body" | tr -d "'\"\\\\" | sed -E -e 's/>\|/> /g' -e 's/[0-9]*>&[0-9-]//g' -e 's/>&/> /g')
+  nv_one=$(printf '%s' "$nv_text" | tr '\n' ' ')
+fi
+
 # THE NET, only when no rule fired: over code to run, or a split that may be wrong.
-if [ -z "$nv_first_rule" ] && ! nv_late && { G "$nv_one" "$OPAQUE" || nv_quotes_in_doubt; }; then
+if [ -z "$nv_first_rule" ] && { G "$nv_one" "$OPAQUE" || nv_quotes_in_doubt; }; then
   # The segment rules once more over the text without quotes, a backtick also separating.
   nv_hidden=1
   nv_judge "$(nv_split "$(tr '`' ';' <<<"$nv_text")")"
@@ -570,7 +618,8 @@ if [ -z "$nv_first_rule" ] && {
   G "$nv_one" "$TARGET_PROTECTED" \
     || { G "$nv_one" "$NET_PROTECTED" && G "$nv_one" "$NET_WRITE"; } \
     || { G "$nv_one" "$NET_ASSIGNED" && G "$nv_one" "$NET_INTO_VAR"; } \
-    || { G "$nv_one" "$NET_CD" && G "$nv_one" "$NET_RELATIVE"; }
+    || { G "$nv_one" "$NET_CD" && G "$nv_one" "$NET_RELATIVE"; } \
+    || { G "$nv_body" "$TARGET_QUOTED" && G "$nv_flat" "$OPAQUE"; }
 }; then
   nv_ask protected-write "$NV_PROTECTED_WRITE"
 fi

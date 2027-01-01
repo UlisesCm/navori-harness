@@ -21,7 +21,6 @@ use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture;
 use crate::shell::inert::guard_segments;
-use crate::shell::landing::strip_heredoc_bodies;
 use crate::shell::payload;
 
 /// Eligibility planning, shared with every hook that extracts through `extract-cmd`.
@@ -151,6 +150,7 @@ struct Rules {
     origin: Regex,
     write_verb: Regex,
     target_protected: Regex,
+    target_quoted: Regex,
     target_unknown: Regex,
     redirect_dup: Regex,
     git_dir: Regex,
@@ -215,6 +215,7 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         origin: r(r"^.*[:/]([^/:]+/[^/]+)$")?,
         write_verb: r(WRITE_VERB)?,
         target_protected: r(&format!(">[>[:space:]]*[^[:space:];&|<>]*{PROTECTED}"))?,
+        target_quoted: r(&format!(r#">[>|&]*[[:space:]]*("[^"]*|'[^']*){PROTECTED}"#))?,
         target_unknown: r(TARGET_UNKNOWN)?,
         redirect_dup: r(r"[0-9]*>&[0-9-]")?,
         git_dir: r(r"(^|[[:space:]])git[[:space:]]+-C[[:space:]]+[^[:space:]]+")?,
@@ -694,12 +695,82 @@ fn quotes_in_doubt(text: &str) -> bool {
     })
 }
 
+const BLANK: [char; 3] = [' ', '\t', '\r'];
+
+/// The tag of the data heredoc a line opens, and whether it is `<<-`: a quoted or escaped tag
+/// (the shell runs `$(...)` and backticks in the other bodies) on `cat` or a known data consumer,
+/// with nothing chained after it. Mirrors `nv_strip_data` of the shell form.
+fn data_heredoc(line: &str) -> Option<(&str, bool)> {
+    let (before, rest) = line.split_once("<<")?;
+    let dash = rest.starts_with('-');
+    let rest = rest
+        .strip_prefix('-')
+        .unwrap_or(rest)
+        .trim_start_matches(BLANK);
+    let mut chars = rest.chars();
+    let (tag, after) = match chars.next()? {
+        quote @ ('\'' | '"') => chars.as_str().split_once(quote)?,
+        '\\' => {
+            let word = chars.as_str();
+            let end = word.find(|c: char| !(c.is_ascii_alphanumeric() || "_.-".contains(c)));
+            word.split_at(end.unwrap_or(word.len()))
+        }
+        _ => return None,
+    };
+    if tag.is_empty() || after.contains(['|', ';', '&']) || after.contains("<<") {
+        return None;
+    }
+    let (pre, seg) = before
+        .rsplit_once("$(")
+        .or_else(|| before.rsplit_once('`'))
+        .unwrap_or(("", before));
+    if !pre.is_empty() {
+        let last = pre.rsplit("&&").next()?.rsplit([';', '|']).next()?;
+        let first = last.trim_start_matches(BLANK).split(BLANK).next()?;
+        if !matches!(first, "gh" | "git" | "echo" | "printf") {
+            return None;
+        }
+    }
+    let seg = seg.trim_start_matches(BLANK);
+    let cat = seg.strip_prefix("cat")?;
+    let data = !seg.contains(['|', ';', '&']) && (cat.is_empty() || cat.starts_with(BLANK));
+    data.then_some((tag, dash))
+}
+
+/// `text` without the bodies of data heredocs, in one pass; all of it when one is unterminated.
+fn strip_data_heredocs(text: &str) -> String {
+    let mut kept = String::new();
+    let mut body: Option<(&str, bool)> = None;
+    for line in text.split('\n') {
+        if let Some((tag, dash)) = body {
+            let end = if dash {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            if end == tag {
+                body = None;
+            }
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+        body = data_heredoc(line);
+    }
+    if body.is_some() {
+        text.to_owned()
+    } else {
+        kept
+    }
+}
+
 /// THE NET: nothing is parsed. `text` is the joined command without data heredocs, quotes or
 /// backslashes; `one` is the same on one line.
 fn net(
     text: &str,
     one: &str,
     joined: &str,
+    body: &str,
     locale: Locale,
     judge: &Judge<'_>,
 ) -> Result<Option<Decision>, Failure> {
@@ -734,7 +805,11 @@ fn net(
     let writes = rules.target_protected.is_match(one)
         || (rules.net_protected.is_match(one) && rules.net_write.is_match(one))
         || (rules.net_assigned.is_match(one) && rules.net_into_var.is_match(one))
-        || (rules.net_cd.is_match(one) && rules.net_relative.is_match(one));
+        || (rules.net_cd.is_match(one) && rules.net_relative.is_match(one))
+        || (rules.opaque.is_match(&joined.replace('\n', " "))
+            && body
+                .split('\n')
+                .any(|line| rules.target_quoted.is_match(line)));
     Ok(writes.then_some(PROTECTED_ASK))
 }
 
@@ -783,10 +858,10 @@ pub fn classify(
         ));
     }
     if asks.is_empty() {
-        let text = strip_heredoc_bodies(&joined, locale).replace(['\'', '"', '\\'], "");
-        let text = segments_text(&text, &rules);
+        let body = strip_data_heredocs(&joined);
+        let text = segments_text(&body.replace(['\'', '"', '\\'], ""), &rules);
         let one = text.replace('\n', " ");
-        asks.extend(net(&text, &one, &joined, locale, &judge)?);
+        asks.extend(net(&text, &one, &joined, &body, locale, &judge)?);
     }
     Ok(asks.into_iter().next().unwrap_or(Decision::Pass))
 }
