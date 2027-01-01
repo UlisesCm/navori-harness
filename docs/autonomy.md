@@ -346,6 +346,8 @@ Ask:
   a script that is itself an expansion, such as `sh -c "$X"` (rule `opaque`). A command over 1 MiB asks.
   The net never denies. It prefers a question to a gap, so a command that reads a protected file and
   writes elsewhere may ask, and so may text that only mentions a guarded action next to a `$(...)`.
+- In the shell form only, a long command that takes over 6 seconds to judge, instead of reaching the hook
+  timeout, which does not block.
 - A command string the hook cannot read without `jq` or `node` (an escape such as `\u001b`), when the
   payload names a guarded word. As in `guard-destructive` (#1895), it asks where the host shows a hook
   ask and exits 2 elsewhere, instead of passing as "no command".
@@ -360,6 +362,10 @@ These pass, and `known_limits_of_the_net_stay_open` pins them: an interpreter gi
 (`python3 fix.py .claude/settings.json`), `rm` of a variable assigned outside the command, a recursive
 copy into the parent of a protected directory, a `gh release` whose verb is a variable, a command sent
 through `ssh`, and `git` named with its path. A command built in pieces from variables can also pass.
+
+The net also misses some writes into a protected directory (#2220): a redirect after a `cd` whose path holds
+a `$(...)` with blanks, a redirect to `./x.sh` or `../settings.json` after `cd .claude/hooks`, and a loop
+(`for` or `while read`) that redirects into its own variable. The issue lists the other known forms.
 
 ## Comment grant (E2, native only)
 
