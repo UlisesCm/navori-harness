@@ -328,14 +328,29 @@ Ask:
   `$`, a backslash or a quote; `-c push.*` or `-c remote.*` before `push`; an implicit push under a
   `push.default` other than simple, current, upstream or tracking; or an implicit push to a remote
   with `remote.<name>.push` configured.
-- A `gh api` write to `pulls/<n>/merge`, `git/refs` or `releases`. A write is a method other than
-  GET or HEAD, or data flags with no method.
+- A `gh api` write to `pulls/<n>/merge` (any id, a variable included), `git/refs` or `releases`. A
+  write is a method other than GET or HEAD, data flags with no method, or an expansion after `gh`, which
+  may hide one.
 - A GraphQL `mergePullRequest` or `enablePullRequestAutoMerge` through `gh api`.
-- A `gh` call that names a repo other than origin (`-R`, `--repo`, `repos/<owner>/<name>`).
+- A `gh` call that names a repo other than origin (`-R`, `--repo`, `repos/<owner>/<name>`), unless it
+  is a known read, such as `gh pr view`, `gh run list`, `gh search` or a `gh api` call with no write.
+  A `gh api` call with a flag or an expansion after a quoted or escaped separator is not a known read.
 - `HOME=... navori merge`.
-- A shell write (`>`, `tee`, `cp`, `mv`, `rm`, `sed -i` and similar) to the flight rules, the project
-  config, Claude settings, hooks or the consent store.
-- `sh -c`, `eval`, `$(...)` or backticks in a command that also names a guarded command.
+- A shell write to the flight rules, the project config, Claude settings, hooks or the consent store.
+  The writes it knows are a redirect, a write verb (`rm`, `mv`, `cp`, `tee`, `sed -i` and similar) and the
+  forms listed in the net below.
+- The net, when no other rule fires. It parses nothing: it reads the command as one text, with
+  continuations joined, the bodies of data heredocs removed and every quote and backslash deleted. A body
+  is data only when its tag is quoted or escaped (`<<'EOF'`) and `cat` reads it: the shell runs the
+  backticks and `$(...)` of the others. It
+  asks for a protected path in a command that also holds a write verb (rule `protected-write`), and for
+  code to run (`$(...)`, a backtick, `sh -c`, `eval`) in a command that also names a guarded action, or
+  a script that is itself an expansion, such as `sh -c "$X"` (rule `opaque`). A command over 1 MiB asks.
+  The net never denies. It prefers a question to a gap, so a command that reads a protected file and
+  writes elsewhere may ask, and so may text that only mentions a guarded action next to a `$(...)`.
+- In the shell form only, a command still being judged after 6 seconds. The check runs between stages, so
+  it lowers the chance of reaching the hook timeout, which does not block, but does not rule it out. On a
+  loaded machine a short command may ask for this reason.
 - A command string the hook cannot read without `jq` or `node` (an escape such as `\u001b`), when the
   payload names a guarded word. As in `guard-destructive` (#1895), it asks where the host shows a hook
   ask and exits 2 elsewhere, instead of passing as "no command".
@@ -344,6 +359,16 @@ Wrappers: each command is split on `;`, `|`, `&&`, `||` and `&`, and leading `VA
 removed. The rules look for the command anywhere in a segment, so `env`, `sudo`, `nohup`, `time`,
 `timeout`, `xargs`, `exec` and `command` do not hide it. A quoted span without blanks is unquoted
 (`"main"` is `main`). Other quoted spans are data.
+
+Known limits, because the guard is a seatbelt and not a boundary (`docs/DIRECTION.md`, invariant 9).
+These pass, and `known_limits_of_the_net_stay_open` pins them: an interpreter given a protected path
+(`python3 fix.py .claude/settings.json`), `rm` of a variable assigned outside the command, a recursive
+copy into the parent of a protected directory, a `gh release` whose verb is a variable, a command sent
+through `ssh`, and `git` named with its path. A command built in pieces from variables can also pass.
+
+The net also misses some writes into a protected directory (#2220): a redirect after a `cd` whose path holds
+a `$(...)` with blanks, a redirect to `./x.sh` or `../settings.json` after `cd .claude/hooks`, and a loop
+(`for` or `while read`) that redirects into its own variable. The issue lists the other known forms.
 
 ## Comment grant (E2, native only)
 

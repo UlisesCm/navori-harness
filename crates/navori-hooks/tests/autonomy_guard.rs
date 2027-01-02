@@ -327,12 +327,21 @@ fn every_gh_pr_merge_asks_and_gh_api_writes_ask() {
 fn another_repo_asks() {
     for cmd in [
         "gh issue create -R other/repo --title t",
-        "gh issue list --repo other/repo",
-        "gh issue list --repo=other/repo",
-        "gh api repos/other/repo/issues",
-        "gh api /repos/other/repo/issues",
+        "gh api repos/other/repo/issues -f title=x",
+        "gh api -X DELETE /repos/other/repo/issues/comments/1",
     ] {
         expect(cmd, Some(("ask", "other-repo")));
+    }
+    // A known read of another repo passes.
+    for cmd in [
+        "gh issue list --repo other/repo",
+        "gh issue list --repo=other/repo",
+        "gh pr view 1 -R other/repo",
+        "gh api repos/other/repo/issues",
+        "gh api /repos/other/repo/issues --jq '.[] | .id'",
+        "gh api -X GET repos/other/repo/issues -f per_page=1",
+    ] {
+        expect(cmd, None);
     }
     expect("gh issue create -R acme/app --title t", None);
     expect("gh api repos/acme/app/issues", None);
@@ -341,7 +350,7 @@ fn another_repo_asks() {
         ..repo("feature")
     };
     assert_eq!(
-        run("gh issue list -R acme/app", false, &no_origin),
+        run("gh issue close 1 -R acme/app", false, &no_origin),
         Some(("ask", "other-repo"))
     );
 }
@@ -394,7 +403,6 @@ fn seatbelt_limits_stay_open() {
     for cmd in [
         "npx some-publisher",
         "corepack pnpm run release",
-        "node -e \"require('child_process').execSync('git push origin main')\"",
         "make release",
         "./publish.sh",
     ] {
@@ -585,4 +593,438 @@ fn unusual_whitespace_around_push_takes_the_implicit_destination() {
             assert_eq!(got.ok(), Some(want), "{cmd:?} on {branch}");
         }
     }
+}
+
+/// A separator inside a quoted word cuts the segment: a `gh api` call that goes on after it
+/// may write with what was cut off, so it is not a known read.
+#[test]
+fn a_gh_api_call_that_goes_on_after_a_cut_is_not_a_known_read() {
+    for cmd in [
+        "gh api \"repos/other/repo/x?a=1&b=2\" -fbody=1",
+        "gh api 'repos/other/repo/x?a=1&b=2' -f body=1",
+        "gh api repos/other/repo/x?a=1\\&b=2 -fbody=1",
+        "gh api repos/other/repo/x --jq '.a|.b' -f body=1",
+        "gh api \"repos/other/repo/x?a&b\" $FLAGS",
+        "gh api \"repos/a/b?x&y\" -fbody=1",
+        "bash -c 'gh api \"repos/a/b?x&y\" -fbody=1'",
+    ] {
+        let got = run(cmd, false, &repo("feature"));
+        assert!(
+            matches!(got, Some(("ask", "other-repo" | "opaque"))),
+            "expected an ask for {cmd:?}, got {got:?}"
+        );
+    }
+    for cmd in [
+        "gh api repos/other/repo/pulls --jq '.[] | .title'",
+        "gh api repos/other/repo/pulls --jq '.[]|.title'",
+        "gh api \"repos/other/repo/pulls?state=open&per_page=5\"",
+        "gh api \"repos/other/repo/pulls?state=open&per_page=5\" | head -n 1",
+        "gh pr view 1 -R other/repo --jq '.a|.b' --json a",
+        "gh pr view 1 -R other/repo && grep \"a|b\" notes",
+        "echo \"a&b\"; gh issue list -R other/repo",
+    ] {
+        expect(cmd, None);
+    }
+}
+
+#[test]
+fn a_redirect_counts_only_when_it_targets_a_protected_path() {
+    for cmd in [
+        "cat .claude/hooks/x 2>/dev/null",
+        "cat .claude/hooks/x > /tmp/copy",
+        "grep autonomy navori.config.json >> out.txt",
+        "ls .claude/hooks >&2",
+        "diff navori.config.json x 2>&1 | head",
+        "jq . .claude/settings.json &>/dev/null",
+    ] {
+        expect(cmd, None);
+    }
+    for cmd in [
+        "echo x > \"$F\" .claude/hooks",
+        "F=.claude/settings.json echo x > \"$F\"",
+        "cat .claude/hooks/a > $OUT",
+        "cat .claude/hooks/a > \"my dir/f\"",
+        "cat .claude/hooks/a > x*",
+        "echo x >| .claude/settings.json",
+        "echo x >> .claude/settings.json",
+        "echo x &> .claude/settings.json",
+        "echo x &>> .claude/settings.json",
+        "echo x >& .claude/settings.json",
+        "echo x 2> .claude/settings.json",
+        "echo x >.claude/settings.json",
+        "echo x <> .claude/settings.json",
+    ] {
+        expect(cmd, Some(("ask", "protected-write")));
+    }
+}
+
+fn expect_asks(commands: &[&str]) {
+    for cmd in commands {
+        let got = run(cmd, false, &repo("feature"));
+        assert!(matches!(got, Some(("ask", _))), "{cmd:?}: {got:?}");
+    }
+}
+
+/// Quoting, naming and nesting the segment rules do not follow: the net asks.
+#[test]
+fn the_net_asks_for_what_the_segment_rules_miss() {
+    expect_asks(&[
+        r#"echo "it's"; git push origin main; echo "it's""#,
+        "git push -o \"a\nb\" origin main",
+        "gh api repos/acme/app/pulls/1/merge --jq \"\n.sha\n\" -X PUT",
+        "bash -c 'gh api repos/acme/app/pulls/1/merge --jq '\"'\"'.a | .b'\"'\"' -X PUT'",
+        "bash -c 'git push -o '\"'\"'a; b'\"'\"' origin main'",
+        "i=$((1<<2))\ngh api repos/acme/app/pulls/1/merge --jq '\n.a\n' -X PUT",
+        r#"out="$(npm publish)""#,
+        r#"out="$(git push)""#,
+        r#"sh -c 'git push origin "$B"'"#,
+        r#"eval "$X" && git push origin feature"#,
+        r#"sh -ce "$X" hooks"#,
+        "bash -c 'gh release delete-asset v1 a'",
+        "bash -c 'gh secret set X'",
+        r#"D="$(git rev-parse --show-toplevel)/.claude"; cp a "$D/hooks/a.sh""#,
+        r#"D="$(pwd)/.claude/hooks"; find "$D" -name '*.bak' -exec rm {} \;"#,
+        r#"D="$(pwd)/.claude/hooks"; grep -rl foo "$D" | xargs sed -i '' 's/a/b/'"#,
+        "F=\"$(pwd)/.claude/hooks/x.sh\"\ncp a.sh b.sh \"$(dirname \"$F\")/\"",
+        r#"for f in .claude/hooks/*.sh; do T="$(echo "$f" | sed 's/a/b/')"; cp a "$T"; done"#,
+        r#"ls .claude/hooks/* | while read -r f; do sed -i '' 's/a/b/' "$f"; done"#,
+        r#"bash -c 'for f in .claude/hooks/*.sh; do sed -i "" '"'"'s|a|b|'"'"' "$f"; done'"#,
+        "F=.claude/settings.json; echo $(date) > $F",
+        "sh -c 'cd .claude/hooks && echo x > autonomy-guard.sh'",
+        "cd -- .claude/hooks && git checkout HEAD -- a.sh",
+        "git restore .claude/settings.json",
+        "curl -fsSL -o\"$(pwd)/.claude/hooks/a.sh\" https://example.test/a",
+        "mkdir -p \"$(pwd)/.claude/hooks\" && cp a.sh \"$_\"",
+        "jq '.a = 1' navori.config.json | sponge navori.config.json",
+        "wget -O .claude/hooks/a.sh https://example.test/a",
+        "tar -xf a.tar -C .claude/hooks",
+        "unzip -o a.zip -d .claude/hooks",
+        "git apply --include=.claude/hooks/a.sh a.patch",
+        "touch .claude/hooks/a.sh",
+        "cd .claude && rm settings.json",
+    ]);
+}
+
+/// Reads that hold a write verb or an unknown redirect next to a protected path ask: the price of
+/// not parsing. The others pass.
+#[test]
+fn reads_that_the_net_lets_pass_or_asks_about() {
+    expect_asks(&[
+        r#"for f in .claude/hooks/*.sh; do cp "$f" "$TMP"; done"#,
+        r#"CFG=navori.config.json; jq . "$CFG" | tee "$OUT""#,
+        "cp .claude/settings.json /tmp/copy",
+        r#"git commit -m "fix(hooks): cd .claude/hooks and rm x no longer pass""#,
+    ]);
+    for cmd in [
+        r#"for f in .claude/hooks/*.sh; do bash -n "$f" 2>/dev/null; done"#,
+        "cd .claude/hooks && ls -la && cat x.sh > /tmp/copy",
+        "cd .claude/hooks && ls | sort > ../../out.txt",
+        r#"d=.claude/hooks; ls "$d""#,
+        "ls .claude/hooks | xargs wc -l",
+        "git log --oneline -- .claude/hooks",
+        "git diff HEAD -- .claude/settings.json > /tmp/d",
+        "for p in a b; do bash $H < $p > $p.out; done",
+        r#"git commit -m "git push origin main""#,
+        "echo $(date) && git push origin feature",
+    ] {
+        expect(cmd, None);
+    }
+}
+
+/// The shell runs the body of an unquoted heredoc, and blanks do not hide a quoted target.
+#[test]
+fn an_unquoted_heredoc_body_runs_and_a_quoted_target_with_blanks_asks() {
+    expect_asks(&[
+        "cat > README.md <<EOF\nRun `npm publish` to release\nEOF",
+        "gh pr comment 1 --body \"$(cat <<EOF\nRun `gh pr merge 12 --squash`\nEOF\n)\"",
+        "cat > \"/u/My Repo/.claude/hooks/a.sh\" <<'EOF'\n$(date)\nEOF",
+        "jq --arg d \"$(date +%F)\" . a > \"/u/My Repo/navori.config.json\"",
+    ]);
+    for cmd in [
+        "cat > README.md <<'EOF'\nRun `npm publish` to release\nEOF",
+        "cat > README.md <<\\EOF\nRun `npm publish` to release\nEOF",
+        "gh pr comment 1 --body \"$(cat <<\"EOF\"\nRun `gh pr merge 12`\nEOF\n)\"",
+    ] {
+        expect(cmd, None);
+    }
+}
+
+/// Passes that stay: a seatbelt, not a sandbox.
+#[test]
+fn known_limits_of_the_net_stay_open() {
+    for cmd in [
+        "python3 fix.py .claude/settings.json",
+        "rm \"$F\"",
+        "cp -r /tmp/x/. ~/.pi",
+        "gh release $ACTION v1",
+        "ssh host 'git push origin main'",
+        "/usr/bin/git push origin main",
+    ] {
+        expect(cmd, None);
+    }
+}
+
+/// Runs the rendered shell hook with `cmd` on stdin, from `dir`.
+#[cfg(unix)]
+fn run_shell(
+    shell: &str,
+    dir: &std::path::Path,
+    cmd: &str,
+    agent: bool,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let hook = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../.claude/hooks/autonomy-guard.sh"
+    );
+    let mut payload = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": cmd}});
+    if agent {
+        payload["agent_id"] = "a1".into();
+    }
+    let mut child = Command::new(shell)
+        .arg(hook)
+        .current_dir(dir)
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(payload.to_string().as_bytes())?;
+    }
+    child.wait_with_output()
+}
+
+/// The shells of the shell lane: zsh only where it is installed (the asset suite covers it).
+#[cfg(unix)]
+fn shells() -> Vec<&'static str> {
+    let zsh = std::process::Command::new("zsh")
+        .arg("-c")
+        .arg(":")
+        .status();
+    if zsh.is_ok_and(|status| status.success()) {
+        vec!["/bin/bash", "zsh"]
+    } else {
+        vec!["/bin/bash"]
+    }
+}
+
+/// No pattern or stage backtracks: unclosed nesting and megabytes answer in time, and a visible
+/// push to main behind them is still denied.
+#[cfg(unix)]
+#[test]
+fn hostile_and_long_commands_end_in_time() -> std::io::Result<()> {
+    let repeat = |text: &str, times: usize| text.repeat(times);
+    let denied = [
+        format!("# {}\ngit push origin main", repeat("$(", 40)),
+        format!("# {}\ngit push origin main", repeat("\"$(", 40)),
+        format!("# \"{}\ngit push origin main", repeat("$(a ", 6000)),
+        format!("echo push \"{}\ngit push origin main", repeat("$(a \"", 26)),
+        format!(
+            "cat > x.md <<EOF\n{}EOF\ngit push origin main",
+            repeat("text line here\n", 70_000)
+        ),
+        // 190 KB of short lines in a quoted body, which the net removes.
+        format!(
+            "cat > x.md <<'EOF'\n{}EOF\ngit push origin main",
+            repeat("x\n", 97_000)
+        ),
+    ];
+    let dir = fixture_repo()?;
+    for cmd in &denied {
+        assert_eq!(
+            run(cmd, false, &repo("feature")),
+            Some(("deny", "push-main"))
+        );
+        for shell in shells() {
+            let started = std::time::Instant::now();
+            let out = run_shell(shell, &dir, cmd, false)?;
+            assert_eq!(out.status.code(), Some(2), "{shell}: {} bytes", cmd.len());
+            assert!(
+                started.elapsed().as_secs() < 8,
+                "{shell}: {} bytes",
+                cmd.len()
+            );
+        }
+    }
+    let oversize = format!("echo \"{}\"", repeat("word ", 220_000));
+    assert_eq!(
+        run(&format!("{oversize} push"), false, &repo("feature")),
+        Some(("ask", "opaque"))
+    );
+    std::fs::remove_dir_all(&dir)
+}
+
+#[cfg(unix)]
+const SHELL_STRIDE: usize = 11;
+
+/// Quoted text a shell reads as data, to stand before a command: blanks, separators, a line
+/// break, an apostrophe inside double quotes, redirect characters and `#`.
+#[cfg(unix)]
+const QUOTED: [&str; 6] = [
+    "'a b'",
+    "'a;b && c|d'",
+    "'a\nb'",
+    "\"it's\"",
+    "'a > b <c'",
+    "'# no comment'",
+];
+
+#[cfg(unix)]
+fn asks_or_denies(out: &std::process::Output) -> bool {
+    out.status.code() == Some(2) || !out.stdout.is_empty()
+}
+
+/// A repository on the integration branch `dev` of `acme/app`, with [`CONFIG`].
+#[cfg(unix)]
+fn fixture_repo() -> std::io::Result<std::path::PathBuf> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp = std::env::temp_dir().join(format!("navori-guard-{}-{next}", std::process::id()));
+    std::fs::create_dir_all(temp.join(".git/objects"))?;
+    std::fs::create_dir_all(temp.join(".git/refs/heads"))?;
+    std::fs::write(temp.join(".git/HEAD"), "ref: refs/heads/dev\n")?;
+    std::fs::write(
+        temp.join(".git/config"),
+        "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = git@github.com:acme/app.git\n",
+    )?;
+    std::fs::write(temp.join("navori.config.json"), CONFIG)?;
+    Ok(temp)
+}
+
+/// Every corpus command that asks or denies still does inside the wrappers an agent writes, in
+/// both lanes. The cases are generated here instead of being corpus rows. The shell lane judges one
+/// case in [`SHELL_STRIDE`], which rotates over the shapes: a spawn each would take minutes, and the
+/// corpus replay and the fuzz already hold both lanes together.
+#[cfg(unix)]
+#[test]
+fn every_stopped_corpus_command_stays_stopped_when_wrapped()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let manifest = env!("CARGO_MANIFEST_DIR");
+    let corpus = std::fs::read_to_string(format!(
+        "{manifest}/../../packages/cli/src/__tests__/fixtures/hook-verdict-corpus/autonomy-guard.sh.jsonl"
+    ))?;
+    let mut commands = BTreeSet::new();
+    for line in corpus.lines() {
+        let row: serde_json::Value = serde_json::from_str(line)?;
+        let input = row["input"].as_str().ok_or("row without input")?;
+        let payload: serde_json::Value = serde_json::from_str(input)?;
+        if let Some(cmd) = payload["tool_input"]["command"].as_str() {
+            commands.insert((cmd.to_owned(), !payload["agent_id"].is_null()));
+        }
+    }
+    // On an integration branch, so an implicit push asks too.
+    let host = repo("dev");
+    let single = |cmd: &str| cmd.replace('\'', "'\\''");
+    let double = |cmd: &str| {
+        cmd.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('$', "\\$")
+            .replace('`', "\\`")
+    };
+    let temp = fixture_repo()?;
+    let shells = shells();
+    // The base set: what the rules stop unwrapped.
+    let mut stopped = BTreeSet::new();
+    for (cmd, agent) in &commands {
+        if run(cmd, *agent, &host).is_some() {
+            stopped.insert((cmd, *agent));
+        }
+    }
+    let mut cases = Vec::new();
+    // Known limit: inside a wrapper the quotes of a redirect target are gone, so a target with
+    // blanks reads as two words. The command only reads the protected file.
+    let limit = "cat .claude/hooks/a > \"my dir/f\"";
+    for (cmd, agent) in &commands {
+        if cmd == limit || !stopped.contains(&(cmd, *agent)) {
+            continue;
+        }
+        // A trailing comment would swallow the closing parenthesis.
+        let end = if cmd.contains('#') { "\n" } else { "" };
+        for wrapped in [
+            format!("out=\"$({cmd}{end})\""),
+            format!("bash -c '{}'", single(cmd)),
+            format!("bash -ce \"{}\"", double(cmd)),
+            format!("bash -c 'cd '\"$D\"' && {}'", single(cmd)),
+            format!("eval \"{}\"", double(cmd)),
+            format!("if x; then y=$({cmd}{end}); fi"),
+            format!("y=$(\n{cmd}\n)"),
+        ] {
+            cases.push((wrapped, cmd, *agent));
+        }
+        // Quoted data beside the command, in a wrapper, with or without a continued line: all
+        // three rotate over the commands, two quoted kinds each. Then a trailing comment.
+        let turn = cases.len() / 7;
+        for kind in [turn % 6, (turn + 3) % 6] {
+            let quoted = QUOTED[kind];
+            let line = if (turn + kind).is_multiple_of(2) {
+                cmd.replacen(' ', " \\\n  ", 1)
+            } else {
+                cmd.clone()
+            };
+            let body = format!("echo {quoted}; {line}");
+            let wrapped = match (turn + kind) % 3 {
+                0 => body,
+                1 => format!("x=\"$({body}{end})\""),
+                _ => format!("bash -c '{}'", single(&body)),
+            };
+            cases.push((wrapped, cmd, *agent));
+        }
+        // Not after a push: a comment there reads as a refspec, as on the base.
+        if !cmd.contains("<<") && !cmd.contains("push") {
+            cases.push((format!("{cmd}  # it's done; ok"), cmd, *agent));
+        }
+    }
+    assert!(cases.len() > 900, "{}", cases.len());
+
+    let next = AtomicUsize::new(0);
+    let passed = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+        for _ in 0..workers.min(8) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((cmd, bare, agent)) = cases.get(index) else {
+                        break;
+                    };
+                    let mut lanes = Vec::new();
+                    if run(cmd, *agent, &host).is_none() {
+                        lanes.push("native");
+                    }
+                    let shell = shells[index / SHELL_STRIDE % shells.len()];
+                    let shell_stops = |cmd: &str| {
+                        run_shell(shell, &temp, cmd, *agent).is_ok_and(|out| asks_or_denies(&out))
+                    };
+                    // The cheap gate passes a command with no guarded word, wrapped or not.
+                    if index.is_multiple_of(SHELL_STRIDE) && !shell_stops(cmd) && shell_stops(bare)
+                    {
+                        lanes.push("shell");
+                    }
+                    if !lanes.is_empty()
+                        && let Ok(mut passed) = passed.lock()
+                    {
+                        passed.push(format!("{lanes:?} agent={agent} {cmd:?}"));
+                    }
+                }
+            });
+        }
+    });
+    std::fs::remove_dir_all(&temp)?;
+    let mut passed = passed.into_inner().map_err(|e| e.to_string())?;
+    passed.sort();
+    assert!(
+        passed.is_empty(),
+        "{} of {} wrapped commands pass:\n{}",
+        passed.len(),
+        cases.len(),
+        passed.join("\n")
+    );
+    Ok(())
 }
