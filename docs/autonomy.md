@@ -378,9 +378,10 @@ pins them:
 - `prettier --write` on a protected file.
 - A script written in a quoted heredoc and run by the same command, or a heredoc body piped to a shell.
 - A quoted heredoc opened inside a comment or inside an unquoted heredoc.
-- Some guarded actions written in an unusual way: `gh api` with a quoted `;` before its method or with the
-  merge path after a variable, `bash -c"..."` with no blank, `npm --prefix "$p" publish`, `GH_REPO=` before
-  `gh`, and `HOME=` exported before `navori merge`.
+- Some guarded actions written in an unusual way: inside `bash -c`, `gh api` with a quoted `;` before its
+  method; `gh api` with the merge path after a variable; `gh release $(echo create)`; `bash -c"..."` with no
+  blank; `npm --prefix "$p" publish`; `GH_REPO=` before `gh issue comment`; `HOME=` exported before
+  `navori merge`; and, inside a `$(...)` of several lines, `git push` with a quoted `|` in an option.
 
 ## Comment grant (E2, native only)
 
