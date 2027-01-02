@@ -116,3 +116,4 @@
 {"date":"2026-12-30","op":"resign","id":"guard-destructive","reason":"6d ya no bloquea un heredoc con comillas ilegibles cuando el comando no nombra archivos gestionados ni sus carpetas, ningún cuerpo trae un verbo de copia y la lectura del texto exterior lo autoriza. PR #2215","pr":2215}
 {"date":"2026-12-30","op":"resign","id":"pr-publisher-confirm","reason":"el hook devuelve al agente las formas que no puede leer y pregunta cuando duda del destino","pr":2217}
 {"date":"2026-12-30","op":"resign","id":"autonomy-guard","reason":"pide confirmación solo cuando el comando de verdad publica, integra o escribe: el código oculto se juzga con las mismas reglas de segmento y una lectura gh de otro repo pasa. PR #2214","pr":2214}
+{"date":"2027-01-01","op":"resign","id":"autonomy-guard","reason":"pide confirmación cuando un comando escribe dentro de un directorio protegido por cd, ruta relativa o variable de un bucle. PR #2221","pr":2221}

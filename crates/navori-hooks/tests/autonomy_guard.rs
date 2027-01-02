@@ -705,6 +705,46 @@ fn the_net_asks_for_what_the_segment_rules_miss() {
     ]);
 }
 
+/// A write inside a protected directory reached through `cd`, a relative target or a variable that
+/// holds the path (#2220).
+#[test]
+fn the_net_asks_for_writes_inside_a_protected_directory() {
+    expect_asks(&[
+        r#"cd "$(git rev-parse --show-toplevel)/.claude/hooks" && cat > x.sh"#,
+        "cd \"$(git rev-parse --show-toplevel)/.claude/hooks\" && cat > x.sh <<'EOF'\nhi\nEOF",
+        r#"cd .claude/hooks && echo "$(date)" > ./x.sh"#,
+        r#"cd .claude/hooks; echo "$(date)" > ../settings.json"#,
+        "cd .claude/hooks && echo hi > ./x.sh",
+        r#"for f in .claude/hooks/*.sh; do printf "%s\n" "$(sed 1d "$f")" > "$f"; done"#,
+        r#"find .claude/hooks -name "*.sh" | while read -r f; do echo "$(cat h "$f")" > "$f"; done"#,
+        r#"for f in .claude/hooks/*.sh; do echo x > "$f"; done"#,
+        r#"for f in .claude/hooks/*.sh; do echo x > ${f}; done"#,
+        r#"for f in $(ls .claude/hooks/*.sh); do sed s/a/b/ "$f" > /tmp/x && cat /tmp/x > "$f"; done"#,
+        "bash -c 'for f in .claude/hooks/*.sh; do cat /tmp/h > $f; done'",
+        r#"for f in "$ROOT"/.claude/hooks/*.sh; do printf x >> $f; done"#,
+        r#"while read -r f; do echo x > "$f"; done < <(ls .claude/hooks/*.sh)"#,
+        r#"read -r f < .claude/hooks/list; echo x > "$f""#,
+        r#"pushd "$(git rev-parse --show-toplevel)/.claude/hooks" >/dev/null; echo hi > x.sh; popd"#,
+        r#"(cd "$(git rev-parse --show-toplevel)/.claude/hooks"; printf "%s" "$X" > x.sh)"#,
+        r#"cd .claude/hooks && echo hi > "$f""#,
+        r#"cd .claude/hooks && echo hi > "$(pwd)/x.sh""#,
+        r#"cd "$(git rev-parse --show-toplevel)/.claude" && echo "{}" > settings.json"#,
+        r#"cd .claude/ && echo "{}" > settings.json"#,
+        r#"cd "$(git rev-parse --show-toplevel)/.claude/" && echo "{}" > settings.json"#,
+        r#"D="$(git rev-parse --show-toplevel)/.claude"; echo "{}" > "$D/settings.json""#,
+        r#"D="$(pwd)/.claude/"; echo "{}" > "${D}settings.json""#,
+        "gh release download -R o/r -D .claude/hooks",
+        "gh run download 1 -D .claude/hooks",
+        "V=$(date); yq -i .a=1 .claude/settings.json",
+        "yq --inplace .a=1 navori.config.json",
+        "scp h:/a .claude/hooks/a.sh",
+        "ditto /tmp/a .claude/hooks",
+        "unlink .claude/hooks/a.sh",
+        // The price of not parsing.
+        r#"cd .claude/hooks && ls > "$S/out""#,
+    ]);
+}
+
 /// Reads that hold a write verb or an unknown redirect next to a protected path ask: the price of
 /// not parsing. The others pass.
 #[test]
@@ -720,6 +760,20 @@ fn reads_that_the_net_lets_pass_or_asks_about() {
         "cd .claude/hooks && ls -la && cat x.sh > /tmp/copy",
         "cd .claude/hooks && ls | sort > ../../out.txt",
         r#"d=.claude/hooks; ls "$d""#,
+        "cd .claude/hooks && ls 2>/dev/null",
+        "cd .claude/hooks && ls 2>&1",
+        "cd .claude/hooks && ls > /tmp/out 2>&1",
+        "cd /repo\ncat .claude/hooks/a.sh\nbun test > out.log",
+        "cd /repo\ncat .claude/hooks/a.sh\nbun test > ./out.log",
+        "cd /repo/.claude/worktrees/a && echo x > out.log",
+        r#"S=/tmp/s; cat .claude/hooks/a.sh; bun test > "$S/log""#,
+        r#"for f in .claude/hooks/*.sh; do diff "$f" x > "$S/out"; done"#,
+        r#"for f in .claude/hooks/*.sh; do wc -l "$f" >> "$S/count"; done"#,
+        r#"for f in .claude/hooks/*.sh; do wc -l "$f"; done > "$S/count""#,
+        r#"cat .claude/hooks/a.sh | grep -n read x > "$S/o""#,
+        r#"gh issue create --title "bug in .claude/hooks" --body-file b > "$S/url""#,
+        r#"echo "enough to download"; cat .claude/settings.json"#,
+        r#"echo "walk through the download"; ls .claude/hooks"#,
         "ls .claude/hooks | xargs wc -l",
         "git log --oneline -- .claude/hooks",
         "git diff HEAD -- .claude/settings.json > /tmp/d",
@@ -759,6 +813,34 @@ fn known_limits_of_the_net_stay_open() {
         "gh release $ACTION v1",
         "ssh host 'git push origin main'",
         "/usr/bin/git push origin main",
+        // Writes the net does not follow (#2220).
+        "V=$(date); npx prettier --write navori.config.json",
+        "python3 fix.py navori.config.json $(date) > /tmp/log",
+        "cat > /tmp/r.sh <<'EOF'\nF=.claude/settings.json; echo x > \"$F\"\nEOF\nbash /tmp/r.sh",
+        "echo \"$(cat <<'EOF'\nF=.claude/settings.json; echo x > $F\nEOF\n)\" | bash",
+        "cat a # <<'EOF'\nF=.claude/settings.json; echo x > $F\nEOF",
+        "cat > /tmp/a <<A\ncat <<'EOF'\n$(F=.claude/settings.json; echo x > $F)\nEOF\nA",
+        "cat > /tmp/a <<'EOF'\nx \\\nEOF\nF=.claude/settings.json; echo x > \"$F\"\nEOF",
+        r#"cd "$(git rev-parse --show-toplevel || pwd)/.claude/hooks" && echo hi > x.sh"#,
+        r#"cd "$(cd "$(dirname "$0")" && pwd)/.claude/hooks" && echo hi > x.sh"#,
+        r#"set -- .claude/hooks/*.sh; echo x > "$1""#,
+        r#"H=.claude/hooks; cd "$H" && echo hi > x.sh"#,
+        r#"mapfile -t files < <(ls .claude/hooks/*.sh); for f in "${files[@]}"; do echo x > "$f"; done"#,
+        r#"find .claude/hooks -name "*.sh" -exec ls {} \; | while read -r f; do echo x > "$f"; done"#,
+        r#"ls .claude/hooks/*.sh > /tmp/l; while read -r f; do echo x > "$f"; done < /tmp/l"#,
+        "cd .claude/hooks && echo x > ././x.sh",
+        "cd .claude/hooks && echo x > .x.sh",
+        r#"for f in .claude/hooks/*.sh; do echo x > "$dir/$f"; done"#,
+        r#"for f in .claude/hooks/*.sh; do echo x > "$f.new"; done"#,
+        // Actions the net does not follow.
+        r#"bash -c 'gh api --jq "x; y" -X PUT repos/acme/app/pulls/1/merge'"#,
+        r#"bash -c"gh pr merge 1""#,
+        "gh release $(echo create) v1",
+        r#"URL="repos/o/r/pulls/$(cat n)"; gh api -X PUT "$URL/merge""#,
+        "export HOME=$(mktemp -d); navori merge 1",
+        r#"npm --prefix "$p" publish"#,
+        "GH_REPO=acme/app gh issue comment 1 -b x",
+        "x=\"$(echo a\ngit push -o '.a|.b' origin main\n)\"",
     ] {
         expect(cmd, None);
     }
@@ -848,6 +930,28 @@ fn hostile_and_long_commands_end_in_time() -> std::io::Result<()> {
                 cmd.len()
             );
         }
+    }
+    // 950 KB of `cd` words with no separator: the pattern that crosses blanks stays linear.
+    let cds = format!(
+        "echo hooks; {}\ngit push origin main",
+        repeat("cd a ", 190_000)
+    );
+    assert_eq!(
+        run(&cds, false, &repo("feature")),
+        Some(("deny", "push-main"))
+    );
+    let quiet = format!("echo hooks; {}", repeat("cd a ", 190_000));
+    assert_eq!(run(&quiet, false, &repo("feature")), None);
+    for shell in shells() {
+        let started = std::time::Instant::now();
+        let out = run_shell(shell, &dir, &quiet, false)?;
+        assert_eq!(out.status.code(), Some(0), "{shell}: {} bytes", quiet.len());
+        assert!(out.stdout.is_empty(), "{shell}: {} bytes", quiet.len());
+        assert!(
+            started.elapsed().as_secs() < 8,
+            "{shell}: {} bytes",
+            quiet.len()
+        );
     }
     let oversize = format!("echo \"{}\"", repeat("word ", 220_000));
     assert_eq!(
