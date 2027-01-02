@@ -366,9 +366,21 @@ These pass, and `known_limits_of_the_net_stay_open` pins them: an interpreter gi
 copy into the parent of a protected directory, a `gh release` whose verb is a variable, a command sent
 through `ssh`, and `git` named with its path. A command built in pieces from variables can also pass.
 
-The net also misses some writes into a protected directory (#2220): a redirect after a `cd` whose path holds
-a `$(...)` with blanks, a redirect to `./x.sh` or `../settings.json` after `cd .claude/hooks`, and a loop
-(`for` or `while read`) that redirects into its own variable. The issue lists the other known forms.
+A redirect into a protected directory asks when the command enters it with `cd` or `pushd`, or when a
+variable takes its path from `=`, `for ... in` or `read` (#2220). These forms still pass, and the same test
+pins them:
+
+- The path reaches the redirect another way: `H=.claude/hooks; cd "$H"`, `set --` with `$1`, `mapfile`, a
+  list kept in a temporary file, or `find ... -exec ... \; | while read`.
+- The `$(...)` in the path of the `cd` holds a `;`, `&` or `|`.
+- The target of a loop is more than its variable (`> "$f.new"`, `> "$dir/$f"`), or the target after a `cd`
+  starts with `././` or is a dotfile.
+- `prettier --write` on a protected file.
+- A script written in a quoted heredoc and run by the same command, or a heredoc body piped to a shell.
+- A quoted heredoc opened inside a comment or inside an unquoted heredoc.
+- Some guarded actions written in an unusual way: `gh api` with a quoted `;` before its method or with the
+  merge path after a variable, `bash -c"..."` with no blank, `npm --prefix "$p" publish`, `GH_REPO=` before
+  `gh`, and `HOME=` exported before `navori merge`.
 
 ## Comment grant (E2, native only)
 
