@@ -377,7 +377,8 @@ pins them:
   starts with `././` or is a dotfile.
 - `prettier --write` on a protected file.
 - A script written in a quoted heredoc and run by the same command, or a heredoc body piped to a shell.
-- A quoted heredoc opened inside a comment or inside an unquoted heredoc.
+- A quoted heredoc opened inside a comment or inside an unquoted heredoc, or whose last body line ends in
+  `\` when the tag appears again later.
 - Some guarded actions written in an unusual way: inside `bash -c`, `gh api` with a quoted `;` before its
   method; `gh api` with the merge path after a variable; `gh release $(echo create)`; `bash -c"..."` with no
   blank; `npm --prefix "$p" publish`; `GH_REPO=` before `gh issue comment`; `HOME=` exported before

@@ -820,6 +820,7 @@ fn known_limits_of_the_net_stay_open() {
         "echo \"$(cat <<'EOF'\nF=.claude/settings.json; echo x > $F\nEOF\n)\" | bash",
         "cat a # <<'EOF'\nF=.claude/settings.json; echo x > $F\nEOF",
         "cat > /tmp/a <<A\ncat <<'EOF'\n$(F=.claude/settings.json; echo x > $F)\nEOF\nA",
+        "cat > /tmp/a <<'EOF'\nx \\\nEOF\nF=.claude/settings.json; echo x > \"$F\"\nEOF",
         r#"cd "$(git rev-parse --show-toplevel || pwd)/.claude/hooks" && echo hi > x.sh"#,
         r#"cd "$(cd "$(dirname "$0")" && pwd)/.claude/hooks" && echo hi > x.sh"#,
         r#"set -- .claude/hooks/*.sh; echo x > "$1""#,
