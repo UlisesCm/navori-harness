@@ -99,12 +99,15 @@ TARGET_UNKNOWN='(>[>[:space:]]*([^[:space:]<>]*(\$|`|_Q_|\\|\*|\?|\[)|$|<))'
 # without quotes cuts.
 TARGET_QUOTED=">[>|&]*[[:space:]]*(\"[^\"]*|'[^']*)${PROTECTED}"
 # The net. Verbs that write, wherever they stand.
-NET_WRITE='(^|[[:space:];|&(`/])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown|sponge|rsync|patch|touch|unzip)([[:space:];)]|$)|(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i|-delete([[:space:];)]|$)|git[[:space:]][^;|&]*(checkout|restore|apply)([[:space:]]|$)|(curl|wget)[[:space:]](.*[[:space:]])?(-[A-Za-z]*[oO]|--output)|tar[[:space:]]+(-?[A-Za-z]*x|--extract)'
+NET_WRITE='(^|[[:space:];|&(`/])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown|sponge|rsync|patch|touch|unzip|scp|ditto|unlink)([[:space:];)]|$)|(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i|-delete([[:space:];)]|$)|git[[:space:]][^;|&]*(checkout|restore|apply)([[:space:]]|$)|(curl|wget)[[:space:]](.*[[:space:]])?(-[A-Za-z]*[oO]|--output)|tar[[:space:]]+(-?[A-Za-z]*x|--extract)|yq[[:space:]]([^;|&]*[[:space:]])?(-i|--inplace)|(^|[^[:alnum:]_-])gh[[:space:]]([^;|&]*[[:space:]])?download([[:space:];)]|$)'
 # Under the net the `.claude` directory named by itself is protected too: a path may be built on
 # it. So is a relative redirect after a `cd` into a protected path.
 NET_PROTECTED="${PROTECTED}|\\.claude([[:space:];&|)]|\$)"
-NET_CD="(^|[[:space:];&|(])(cd|pushd)[[:space:]]+(--[[:space:]]+)?[^[:space:];&|]*${PROTECTED}"
-NET_RELATIVE='>[>[:space:]]*[A-Za-z0-9_]'
+# What a `cd` enters or a variable takes: the same, where `.claude/` counts as the directory.
+NET_INSIDE="${PROTECTED}|\\.claude/?([[:space:];&|)]|\$)"
+# Read per line, so a `cd` does not reach the paths of later lines.
+NET_CD="(^|[[:space:];&|(])(cd|pushd)[[:space:]]+(--[[:space:]]+)?[^;&|]*(${NET_INSIDE})"
+NET_RELATIVE='>[>[:space:]]*(\.\.?/|\$\(?)?[A-Za-z0-9_{]'
 # Actions that ask when the command also holds code to run.
 NET_GH='(^|[^[:alnum:]_-])gh[[:space:]]([^;|&]*[[:space:]])?'
 NET_ACTION="${NET_GH}(pr[[:space:]]+merge|release[[:space:]]+(create|edit|upload|delete)|secret[[:space:]]+(set|delete))"
@@ -121,8 +124,13 @@ NET_CUT="api[[:space:]][^;&|]*([\"'][^\"']*[;&|][^\"']*[\"']|\\\\[;&|])[^;&|]*[[
 # A `gh api` call of the net that writes, or names merges, refs or releases.
 NET_API="${NET_GH}api[[:space:]][^;&]*([[:space:]](-[XfF]|--(method|field|raw-field|input))|/pulls/[^/[:space:]]*/merge|/git/refs|/releases|${GRAPHQL_MERGE})"
 # A redirect into a variable while some assignment names a protected path.
-NET_ASSIGNED="=[^;&|]*${PROTECTED}"
+NET_ASSIGNED="=[^;&|]*(${NET_INSIDE})"
 NET_INTO_VAR='>[>[:space:]]*\$[A-Za-z_{]'
+# A loop or `read` variable that takes a protected path counts only when the whole target is one
+# variable: a log under `$S/` is not that path.
+NET_READ='(^|[[:space:];&|(])read[[:space:]]'
+NET_LOOPED="[[:space:]]in[[:space:]][^;&|]*(${NET_INSIDE})|${PROTECTED}[^;&]*\\|[^;&]*${NET_READ}|${NET_READ}.*<[^;&|]*${PROTECTED}"
+NET_INTO_BARE='>[>[:space:]]*\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)([[:space:];&|)<>]|$)'
 # Longer than this the command asks instead of being read whole.
 NV_LIMIT=1048576
 
@@ -618,7 +626,8 @@ if [ -z "$nv_first_rule" ] && {
   G "$nv_one" "$TARGET_PROTECTED" \
     || { G "$nv_one" "$NET_PROTECTED" && G "$nv_one" "$NET_WRITE"; } \
     || { G "$nv_one" "$NET_ASSIGNED" && G "$nv_one" "$NET_INTO_VAR"; } \
-    || { G "$nv_one" "$NET_CD" && G "$nv_one" "$NET_RELATIVE"; } \
+    || { G "$nv_one" "$NET_LOOPED" && G "$nv_one" "$NET_INTO_BARE"; } \
+    || { G "$nv_text" "$NET_CD" && G "$nv_one" "$NET_RELATIVE"; } \
     || { G "$nv_body" "$TARGET_QUOTED" && G "$nv_flat" "$OPAQUE"; }
 }; then
   nv_ask protected-write "$NV_PROTECTED_WRITE"

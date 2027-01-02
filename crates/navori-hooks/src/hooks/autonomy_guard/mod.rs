@@ -73,14 +73,19 @@ const LITERAL_METHOD: &str = r"^(GET|HEAD)$";
 const TARGET_UNKNOWN: &str = r"(>[>[:space:]]*([^[:space:]<>]*(\$|`|_Q_|\\|\*|\?|\[)|$|<))";
 
 // The net. Verbs that write, wherever they stand.
-const NET_WRITE: &str = r"(^|[[:space:];|&(`/])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown|sponge|rsync|patch|touch|unzip)([[:space:];)]|$)|(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i|-delete([[:space:];)]|$)|git[[:space:]][^;|&]*(checkout|restore|apply)([[:space:]]|$)|(curl|wget)[[:space:]](.*[[:space:]])?(-[A-Za-z]*[oO]|--output)|tar[[:space:]]+(-?[A-Za-z]*x|--extract)";
-const NET_RELATIVE: &str = r">[>[:space:]]*[A-Za-z0-9_]";
+const NET_WRITE: &str = r"(^|[[:space:];|&(`/])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown|sponge|rsync|patch|touch|unzip|scp|ditto|unlink)([[:space:];)]|$)|(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i|-delete([[:space:];)]|$)|git[[:space:]][^;|&]*(checkout|restore|apply)([[:space:]]|$)|(curl|wget)[[:space:]](.*[[:space:]])?(-[A-Za-z]*[oO]|--output)|tar[[:space:]]+(-?[A-Za-z]*x|--extract)|yq[[:space:]]([^;|&]*[[:space:]])?(-i|--inplace)|(^|[^[:alnum:]_-])gh[[:space:]]([^;|&]*[[:space:]])?download([[:space:];)]|$)";
+const NET_RELATIVE: &str = r">[>[:space:]]*(\.\.?/|\$\(?)?[A-Za-z0-9_{]";
 const NET_GH: &str = r"(^|[^[:alnum:]_-])gh[[:space:]]([^;|&]*[[:space:]])?";
 /// A push in the code itself: in a substitution, or after `sh -c` or `eval`. Read per line.
 const NET_PUSH_HIDDEN: &str = r"(\$\([^)]*|`[^`]*|(sh[[:space:]]+-[a-z]*c|eval)[[:space:]].*)git[[:space:]]([^;|&)]*[[:space:]])?push([[:space:]);`]|$)";
 /// A `gh api` call with a flag or an expansion after a quoted or escaped separator.
 const NET_CUT: &str = r#"api[[:space:]][^;&|]*(["'][^"']*[;&|][^"']*["']|\\[;&|])[^;&|]*[[:space:]]\\?(-[XfF]|--(method|field|raw-field|input)|\$)"#;
 const NET_INTO_VAR: &str = r">[>[:space:]]*\$[A-Za-z_{]";
+/// A redirect whose whole target is one variable.
+const NET_INTO_BARE: &str =
+    r">[>[:space:]]*\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)([[:space:];&|)<>]|$)";
+/// The `read` builtin, also as the first word.
+const NET_READ: &str = r"(^|[[:space:];&|(])read[[:space:]]";
 /// Longer than this the command asks instead of being read whole.
 const NV_LIMIT: usize = 1_048_576;
 const GH_GROUPS: [&str; 12] = [
@@ -167,11 +172,15 @@ struct Rules {
     net_api: Regex,
     net_assigned: Regex,
     net_into_var: Regex,
+    net_looped: Regex,
+    net_into_bare: Regex,
     branch_name: Regex,
 }
 
 fn rules(locale: Locale) -> Result<Rules, regex::Error> {
     let r = |text: &str| locale.ere(text);
+    // What a `cd` enters or a variable takes: `.claude/` counts as the directory.
+    let inside = format!(r"{PROTECTED}|\.claude/?([[:space:];&|)]|$)");
     Ok(Rules {
         push: r(&format!("{GIT}push([[:space:]]|$)"))?,
         merge: r(&format!("{GH}pr[[:space:]]+merge([[:space:]]|$)"))?,
@@ -223,7 +232,7 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         net_write: r(NET_WRITE)?,
         net_protected: r(&format!(r"{PROTECTED}|\.claude([[:space:];&|)]|$)"))?,
         net_cd: r(&format!(
-            r"(^|[[:space:];&|(])(cd|pushd)[[:space:]]+(--[[:space:]]+)?[^[:space:];&|]*{PROTECTED}"
+            r"(^|[[:space:];&|(])(cd|pushd)[[:space:]]+(--[[:space:]]+)?[^;&|]*({inside})"
         ))?,
         net_relative: r(NET_RELATIVE)?,
         net_action: r(&[
@@ -241,8 +250,12 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         net_api: r(&format!(
             r"{NET_GH}api[[:space:]][^;&]*([[:space:]](-[XfF]|--(method|field|raw-field|input))|/pulls/[^/[:space:]]*/merge|/git/refs|/releases|{GRAPHQL_MERGE})"
         ))?,
-        net_assigned: r(&format!("=[^;&|]*{PROTECTED}"))?,
+        net_assigned: r(&format!("=[^;&|]*({inside})"))?,
         net_into_var: r(NET_INTO_VAR)?,
+        net_looped: r(&format!(
+            r"[[:space:]]in[[:space:]][^;&|]*({inside})|{PROTECTED}[^;&]*\|[^;&]*{NET_READ}|{NET_READ}.*<[^;&|]*{PROTECTED}"
+        ))?,
+        net_into_bare: r(NET_INTO_BARE)?,
         branch_name: r(r"^[A-Za-z0-9._/-]+$")?,
     })
 }
@@ -805,7 +818,9 @@ fn net(
     let writes = rules.target_protected.is_match(one)
         || (rules.net_protected.is_match(one) && rules.net_write.is_match(one))
         || (rules.net_assigned.is_match(one) && rules.net_into_var.is_match(one))
-        || (rules.net_cd.is_match(one) && rules.net_relative.is_match(one))
+        || (rules.net_looped.is_match(one) && rules.net_into_bare.is_match(one))
+        || (text.split('\n').any(|line| rules.net_cd.is_match(line))
+            && rules.net_relative.is_match(one))
         || (rules.opaque.is_match(&joined.replace('\n', " "))
             && body
                 .split('\n')
